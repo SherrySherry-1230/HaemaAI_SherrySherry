@@ -1,0 +1,17 @@
+{
+  "name": "@haema/core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Haema — AI memory management system. An artificial hippocampus for AI.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test test/console.test.mjs test/sdk.test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^22.20.4",
+    "typescript": "^5.9.3"
+  }
+}
