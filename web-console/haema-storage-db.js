@@ -3,7 +3,7 @@
 // IndexedDB 기반 FileSystemDirectoryHandle 영속화 + 저장소 접근
 // ============================================================
 
-const HAEMA_STORAGE_DB = (function () {
+window.HAEMA_STORAGE_DB = (function () {
     const DB_NAME = 'haema-storage-db';
     const DB_VERSION = 1;
     const STORE_NAME = 'handles';
@@ -102,11 +102,7 @@ const HAEMA_STORAGE_DB = (function () {
             const jjumHandle = await getHandle(KEY_JJUM);
             const endUserHandle = await getHandle(KEY_ENDUSER);
 
-            return !!(
-                rootHandle &&
-                jjumHandle &&
-                endUserHandle
-            );
+            return !!(rootHandle && jjumHandle && endUserHandle);
         } catch (error) {
             console.error('[HaemaStorage] 저장소 연결 확인 실패:', error);
             return false;
@@ -122,7 +118,7 @@ const HAEMA_STORAGE_DB = (function () {
             if (!rootHandle || !jjumHandle || !endUserHandle) {
                 return {
                     connected: false,
-                    reason: '3개 저장소 폴더의 Handle이 모두 저장되어 있지 않습니다.'
+                    reason: '필수 폴더의 Handle이 모두 저장되어 있지 않습니다.'
                 };
             }
 
@@ -144,11 +140,7 @@ const HAEMA_STORAGE_DB = (function () {
     // Handle 저장 / 복구
     // ============================================================
 
-    async function saveHandles(
-        rootHandle,
-        jjumHandle,
-        endUserHandle
-    ) {
+    async function saveHandles(rootHandle, jjumHandle, endUserHandle) {
         await putHandle(KEY_ROOT, rootHandle);
         await putHandle(KEY_JJUM, jjumHandle);
         await putHandle(KEY_ENDUSER, endUserHandle);
@@ -167,11 +159,7 @@ const HAEMA_STORAGE_DB = (function () {
             const jjumHandle = await getHandle(KEY_JJUM);
             const endUserHandle = await getHandle(KEY_ENDUSER);
 
-            if (
-                !rootHandle ||
-                !jjumHandle ||
-                !endUserHandle
-            ) {
+            if (!rootHandle || !jjumHandle || !endUserHandle) {
                 return null;
             }
 
