@@ -179,7 +179,7 @@ function isStorageDraft(value: unknown): value is ExtractedDraft {
   if (typeof value !== 'object' || value === null) return false;
   const draft = value as Record<string, unknown>;
   return typeof draft.jjumName === 'string' && draft.jjumName.trim().length > 0
-    && typeof draft.type === 'string'
+    && typeof draft.type === 'string' && draft.type.trim().length > 0
     && isStringArray(draft.aliases) && isStringArray(draft.tags) && isStringArray(draft.factTexts)
     && (draft.eventSummary === undefined || typeof draft.eventSummary === 'string')
     && (draft.relatedNames === undefined || isStringArray(draft.relatedNames))
