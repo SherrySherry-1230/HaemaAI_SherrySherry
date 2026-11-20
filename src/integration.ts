@@ -464,6 +464,7 @@ export async function processConversationToStorage(
       // 모두의 ID를 정한 뒤 유효한 첫 계획(빈 계획 포함)을 새 발화와 같은 payload에 보존한다.
       const freshPlans = new Map<string, JJumMentionRelationTarget[]>();
       const relationMatches = (name: string): JJum[] => {
+        if (!name.trim()) return [];
         const direct = matches(name);
         if (direct.length) return direct;
         return [...(plannedBindings.get(normalize(name)) ?? [])]
