@@ -506,13 +506,16 @@ export class FileAdapter implements StorageAdapter {
 
     const oldFilename = this.jjumPath(ownerId, stored.jjumId);
     const newFilename = this.filenameFor(stored, oldFilename ? path.basename(oldFilename) : undefined);
-    atomicWrite(path.join(dir, newFilename), JSON.stringify(stored, null, 2));
+    const newPath = path.join(dir, newFilename);
+    atomicWrite(newPath, JSON.stringify(stored, null, 2));
     if (oldFilename && path.basename(oldFilename) !== newFilename) {
-      // jjumName이 바뀌면 파일명도 따라간다
       try {
-        fs.unlinkSync(oldFilename);
+        // 대소문자나 유니코드 표기만 다른 경로가 방금 저장한 같은 파일을 가리킬 수 있다.
+        const oldFile = fs.lstatSync(oldFilename, { bigint: true });
+        const newFile = fs.lstatSync(newPath, { bigint: true });
+        if (oldFile.dev !== newFile.dev || oldFile.ino !== newFile.ino) fs.unlinkSync(oldFilename);
       } catch {
-        /* 이미 없으면 무시 */
+        /* 이전 파일을 확인하거나 정리할 수 없으면 그대로 둔다. */
       }
     }
     this.registerInIndex(index, stored, newFilename);
