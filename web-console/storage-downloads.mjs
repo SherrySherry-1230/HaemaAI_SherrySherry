@@ -1,19 +1,23 @@
-// @editedBy SherrySherry 2026-11-20
+// @editedBy SherrySherry 2026-12-02
+// @editedBy SherrySherry 2026-11-30
+// @editedBy SherrySherry 2026-11-24
+// @editedBy YAONG1230 2026-11-23
+// @editedBy SherrySherry 2026-11-22
 const repository = 'SherrySherry-1230/HaemaAI_SherrySherry';
 const tag = 'console-installers';
 const releaseApi = 'https://api.github.com/repos/' + repository + '/releases/tags/' + tag;
 const downloadBase = 'https://github.com/' + repository + '/releases/download/' + tag + '/';
-const platforms = ['windows', 'macos'];
-// Use these fixed hrefs on a user gesture. The registered Windows app confirms the target folder.
-export const windowsLauncherHandles = Object.freeze({
+// Published assets are pinned by name and SHA-256.
+const installers = Object.freeze({});
+
+// Unpaired setup uses these handles. Paired controls also pin the active store and launcher.
+export const launcherHandles = Object.freeze({
     aiStart: 'haema-ai://ai-start',
     start: 'haema-ai://start',
     stop: 'haema-ai://stop',
 });
-const windowsDownload = Object.freeze({
-    url: downloadBase + 'haema-ai-windows.zip',
-    fileName: 'haema-ai-windows.zip',
-});
+// Keep the existing export for Windows console integrations.
+export const windowsLauncherHandles = launcherHandles;
 
 export function detectDownloadPlatform(navigator = globalThis.navigator) {
     const platform = navigator?.userAgentData?.platform || navigator?.platform || navigator?.userAgent || '';
@@ -27,14 +31,15 @@ export function parseInstallerRelease(release) {
     if (!release || release.tag_name !== tag || release.draft !== false || release.prerelease !== false ||
         !Array.isArray(release.assets)) return { state: 'unavailable', downloads };
 
-    for (const platform of platforms) {
-        const fileName = 'haema-ai-' + platform + '.zip';
-        const matches = release.assets.filter(asset => asset?.name === fileName);
+    for (const [platform, installer] of Object.entries(installers)) {
+        const matches = release.assets.filter(asset => asset?.name === installer.fileName);
         if (matches.length !== 1) continue;
-        const [asset] = matches;
-        const url = downloadBase + fileName;
+        const asset = matches[0];
+        const url = downloadBase + installer.fileName;
         if (asset.state === 'uploaded' && Number.isSafeInteger(asset.size) && asset.size > 0 &&
-            asset.browser_download_url === url) downloads[platform] = { url, fileName };
+            asset.digest === 'sha256:' + installer.sha256 && asset.browser_download_url === url) {
+            downloads[platform] = { ...installer, url };
+        }
     }
     return { state: Object.keys(downloads).length ? 'available' : 'unpublished', downloads };
 }
@@ -48,7 +53,8 @@ export async function loadDownloads(fetcher = globalThis.fetch) {
         });
         if (response.status === 404) return { state: 'unpublished', downloads: {} };
         if (response.ok) return parseInstallerRelease(await response.json());
-    } catch { /* The published Windows asset also has a stable download URL. */ }
-    // GitHub limits anonymous metadata requests independently of release downloads.
-    return { state: 'unavailable', downloads: { windows: windowsDownload } };
+    } catch {
+        // An unreachable catalog cannot confirm any downloads.
+    }
+    return { state: 'unavailable', downloads: {} };
 }
