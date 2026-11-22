@@ -77,7 +77,7 @@ export function createJJumsFromDrafts(
 
     // 사실 조각 매핑
     if (d.factTexts && d.factTexts.length > 0) {
-      jjum.facts = d.factTexts.map((text) => ({
+      jjum.facts = d.factTexts.filter((text) => text.trim().length > 0).map((text) => ({
         text,
         addedAt: now ?? Date.now(),
         source: 'conversation',
@@ -85,7 +85,7 @@ export function createJJumsFromDrafts(
     }
 
     // 사건 매핑
-    if (d.eventSummary) {
+    if (d.eventSummary?.trim()) {
       jjum.events = [
         {
           date: now ?? Date.now(),
