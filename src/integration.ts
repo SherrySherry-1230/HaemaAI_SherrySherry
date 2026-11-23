@@ -548,7 +548,11 @@ export async function processConversationToStorage(
           [jjum] = await summarizeJJums(aiAdapter, [candidate], options?.summarizeHint);
           // 요약 helper의 일반 오류 대체와 별개로 오래된 작업은 저장하지 않는다.
           assertCurrent();
-          if (jjum === candidate) failedSummaries++;
+          // 자동 요약에서 글이 돌아오지 않은 경우 기존 요약을 덮어쓰지 않는다.
+          if (jjum === candidate || (candidate.summary.trim() && !jjum.summary.trim())) {
+            jjum = candidate;
+            failedSummaries++;
+          }
         }
         const evidence = [...(evidenceByJJum.get(jjum.jjumId)?.values() ?? [])];
         if (contentChanged || (requestedReviews.has(jjum.jjumId) && evidence.length > 0)) {
