@@ -69,8 +69,8 @@ export function createJJumsFromDrafts(
       ownerId,
       jjumName: d.jjumName,
       type: d.type,
-      aliases: d.aliases,
-      jjtags: d.tags,
+      aliases: d.aliases?.filter((alias) => alias.trim().length > 0),
+      jjtags: d.tags?.filter((tag) => tag.trim().length > 0),
       sourceService,
       now,
     });
