@@ -426,18 +426,27 @@ export async function processConversationToStorage(
         }
         const additions: JJumMention[] = [];
         const freshEvidence = evidenceByJJum.get(jjum.jjumId) ?? new Map<string, PreparedConversationTurn>();
+        const requestedFingerprints = new Set<string>();
         for (const { turn } of evidence.values()) {
           if (!previousKeys?.has(mentionKey(prepared.conversationId, turn.utteranceId))) {
             freshEvidence.set(turn.utteranceId, turn);
+            if (draft.requestLayaReview && (!evidenceIds || evidenceIds.has(turn.utteranceId))) {
+              requestedFingerprints.add(utteranceFingerprint(turn));
+            }
           }
         }
         evidenceByJJum.set(jjum.jjumId, freshEvidence);
-        if (freshEvidence.size > 0) {
-          if (draft.updateMemo) updateMemos.set(jjum.jjumId, draft.updateMemo.trim());
-          if (draft.requestLayaReview) requestedReviews.add(jjum.jjumId);
+        if (freshEvidence.size && draft.updateMemo) updateMemos.set(jjum.jjumId, draft.updateMemo.trim());
+        const byKey = new Map<string, JJumMention>();
+        for (const mention of iterateMentionHistory(jjum)) {
+          const key = mentionKey(mention.conversationId, mention.utteranceId);
+          byKey.set(key, mention);
+          // 같은 대화에서 같은 화자가 반복한 원문은 언급으로 기록하되 새 검토 근거로 쓰지 않는다.
+          if (requestedFingerprints.size && mention.conversationId === prepared.conversationId && previousKeys?.has(key)) {
+            requestedFingerprints.delete(mention.fingerprint);
+          }
         }
-        const byKey = new Map(Array.from(iterateMentionHistory(jjum),
-          (mention) => [mentionKey(mention.conversationId, mention.utteranceId), mention] as const));
+        if (requestedFingerprints.size) requestedReviews.add(jjum.jjumId);
         for (const { turn, kind } of evidence.values()) {
           const key = mentionKey(prepared.conversationId, turn.utteranceId);
           const previous = byKey.get(key);
