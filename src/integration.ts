@@ -331,14 +331,23 @@ export async function processConversationToStorage(
         if (!isStorageDraft(draft)) continue;
         const candidates = matches(draft.jjumName);
         if (candidates.length > 1) continue;
-        const claimed = new Set(draft.mentions!.filter((mention) => {
-          const turn = evidenceTurns.get(mention?.utteranceId);
-          return turn && (evidenceIds === undefined || evidenceIds.has(turn.utteranceId))
-            && (turn.role === 'assistant' ? mention.kind === 'host'
-              : mention.kind === 'initiated' || mention.kind === 'prompted');
-        }).map((mention) => mention.utteranceId));
+        const evidence = new Map<string, { turn: PreparedConversationTurn; kind: JJumMention['kind'] }>();
+        const conflictingKinds = new Set<string>();
+        for (const mention of draft.mentions!) {
+          if (typeof mention !== 'object' || mention === null) continue;
+          const turn = evidenceTurns.get(mention.utteranceId);
+          if (!turn) continue;
+          if (!(turn.role === 'assistant' ? mention.kind === 'host'
+            : mention.kind === 'initiated' || mention.kind === 'prompted')) continue;
+          const previous = evidence.get(turn.utteranceId);
+          if (previous && previous.kind !== mention.kind) conflictingKinds.add(turn.utteranceId);
+          evidence.set(turn.utteranceId, { turn, kind: mention.kind });
+        }
+        // 재전송은 이번 처리 대상의 ID로 판단하고 첫 저장에는 함께 지목한 문맥도 남긴다.
+        const targetIds = [...evidence.keys()].filter((id) => !evidenceIds || evidenceIds.has(id));
+        if (targetIds.length === 0) continue;
         const boundIds = [...(plannedBindings.get(normalize(draft.jjumName)) ?? [])]
-          .filter(([, ids]) => [...ids].some((id) => claimed.has(id))).map(([id]) => id);
+          .filter(([, ids]) => targetIds.some((id) => ids.has(id))).map(([id]) => id);
         if (boundIds.length > 1) throw new Error('Ambiguous stored conversation relation identity');
         const boundId = boundIds[0];
         if (boundId && inactive.some((jjum) => jjum.jjumId === boundId)) continue;
@@ -352,32 +361,13 @@ export async function processConversationToStorage(
         }
         const existing = bound ?? candidates[0];
         const previousKeys = existing ? persisted.get(existing.jjumId) : undefined;
-        const evidence = new Map<string, { turn: PreparedConversationTurn; kind: JJumMention['kind'] }>();
-        const conflictingKinds = new Set<string>();
-        for (const mention of draft.mentions!) {
-          if (typeof mention !== 'object' || mention === null) continue;
-          const turn = evidenceTurns.get(mention.utteranceId);
-          if (!turn) continue;
-          if (!(turn.role === 'assistant' ? mention.kind === 'host'
-            : mention.kind === 'initiated' || mention.kind === 'prompted')) continue;
-          const previous = evidence.get(turn.utteranceId);
-          if (previous && previous.kind !== mention.kind) conflictingKinds.add(turn.utteranceId);
-          evidence.set(turn.utteranceId, { turn, kind: mention.kind });
-        }
-        if (evidence.size === 0) continue;
-        if (evidenceIds && ![...evidence.keys()].some((utteranceId) => evidenceIds.has(utteranceId))) continue;
         // 비활성 쩜에 이미 반영된 발화는 새 쩜으로 복제하거나 상태를 되살리지 않는다.
         const inactiveReplay = inactive.some((jjum) =>
           [jjum.jjumName, ...jjum.aliases].some((name) => normalize(name) === normalize(draft.jjumName))
-          && [...evidence.keys()].every((utteranceId) =>
+          && targetIds.every((utteranceId) =>
             persisted.get(jjum.jjumId)?.has(mentionKey(prepared.conversationId, utteranceId))));
         if (inactiveReplay) continue;
-        for (const utteranceId of conflictingKinds) {
-          if (!previousKeys?.has(mentionKey(prepared.conversationId, utteranceId))) {
-            throw new Error('Conflicting mention kinds');
-          }
-        }
-        const fullReplay = existing && [...evidence.keys()].every((utteranceId) =>
+        const fullReplay = existing && targetIds.every((utteranceId) =>
           previousKeys?.has(mentionKey(prepared.conversationId, utteranceId)));
         if (fullReplay) {
           // 직접 정정한 내용·삭제한 관계를 옛 요청으로 다시 만들지 않는다.
@@ -385,7 +375,8 @@ export async function processConversationToStorage(
           const ids = relationIds.get(existing.jjumId) ?? new Set<string>();
           let legacy = false;
           for (const mention of iterateMentionHistory(existing)) {
-            if (mention.conversationId !== prepared.conversationId || !evidence.has(mention.utteranceId)) continue;
+            if (mention.conversationId !== prepared.conversationId || !evidence.has(mention.utteranceId)
+              || (evidenceIds && !evidenceIds.has(mention.utteranceId))) continue;
             if (mention.relationTargets === undefined) { legacy = true; continue; }
             if (!isMentionRelationTargets(mention.relationTargets)) throw new Error('Invalid stored conversation relation plan');
             for (const target of mention.relationTargets) ids.add(target.jjumId);
@@ -400,6 +391,11 @@ export async function processConversationToStorage(
             reviewTargets.set(existing.jjumId, requested.utteranceIds.map((id) => evidenceTurns.get(id)!));
           }
           continue;
+        }
+        for (const utteranceId of conflictingKinds) {
+          if (!previousKeys?.has(mentionKey(prepared.conversationId, utteranceId))) {
+            throw new Error('Conflicting mention kinds');
+          }
         }
         const fresh = createJJumsFromDrafts(ownerId, [draft], options?.sourceService, now)[0];
         if (!existing && boundId) fresh.jjumId = boundId;
