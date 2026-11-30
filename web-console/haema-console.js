@@ -1,4 +1,5 @@
 // @editedBy SherrySherry 2026-11-30
+// @editedBy YAONG1230 2026-11-30: schedule host calendar pilot.
 // @editedBy YAONG1230 2026-11-30: numbered API setup and introduction completion.
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-24
@@ -655,34 +656,45 @@ HAEMA_CONSOLE.renderTestHostControls = function() {
     const name = globalThis.HAEMA_TEST_HOST.hosts.find(item => item.id === this.selectedTestHost)?.name || '';
     let controls = '<button type="button" class="conversation-retry" id="testHostReload">대화 상태 확인</button>';
     if (host.uncertain) controls += '<button type="button" class="conversation-retry" id="testHostRetry">같은 요청 다시 확인·전송</button>';
-    if (this.selectedTestHost === 'schedule') {
-        const labels = {
-            not_configured: '연결 설정이 필요함',
-            disconnected: 'Google 계정 연결 필요',
-            connected: 'Google 연결 완료',
-            reauth_required: 'Google 재연결 필요',
-            calendar_pending: '전용 달력 확인 중',
-        };
-        const state = host.calendar?.state;
-        const loading = host.calendarLoading === true;
-        const error = typeof host.calendarError === 'string' ? host.calendarError : '';
-        const confirmed = Object.prototype.hasOwnProperty.call(labels, state);
-        const displayState = loading ? 'loading' : error ? 'error' : confirmed ? state : 'unknown';
-        const label = loading ? 'Google 연결 상태 조회 중' : error ? 'Google 연결 상태 조회 실패' :
-            confirmed ? labels[state] : 'Google 연결 상태 확인 필요';
-        const busy = host.calendarBusy || loading ? ' disabled' : '';
-        const canConnect = !loading && !error && (state === 'disconnected' || state === 'reauth_required');
-        const canDisconnect = !loading && !error && state === 'connected';
-        controls += '<span role="status" data-calendar-state="' + displayState + '">' + label + '</span>' +
-            (canConnect ? '<button type="button" class="conversation-retry" id="calendarConnect"' + busy + '>' +
-                (state === 'reauth_required' ? 'Google 재연결' : 'Google 계정 연결') + '</button>' : '') +
-            '<button type="button" class="conversation-retry" id="calendarStatus"' + busy + '>' +
-                (loading ? '조회 중…' : '연결 상태 확인') + '</button>' +
-            (canDisconnect ? '<button type="button" class="conversation-retry" id="calendarDisconnect"' + busy + '>연결 해제</button>' : '') +
-            (error ? '<span role="alert">' + this.escapeHtml(error) + '</span>' : '') +
-            (host.calendarNotice ? '<span role="status">' + this.escapeHtml(host.calendarNotice) + '</span>' : '');
+    if (this.selectedTestHost === 'schedule' && host.scope && !globalThis.HAEMA_TEST_HOST.calendarRequest()) {
+        controls += '<button type="button" class="conversation-retry" id="calendarSettings" aria-expanded="' +
+            Boolean(host.calendarSettingsOpen) + '">캘린더 설정</button>';
     }
     return '<div class="test-host-controls"><strong>' + this.escapeHtml(name) + '</strong>' + controls + '</div>';
+};
+
+HAEMA_CONSOLE.renderScheduleCalendar = function(host) {
+    if (this.selectedTestHost !== 'schedule' || !host.scope) return '';
+    const turn = globalThis.HAEMA_TEST_HOST.calendarRequest();
+    if (!turn && !host.calendarSettingsOpen) return '';
+    const state = host.calendarLoading ? 'loading' : host.calendarError ? 'error' : host.calendar?.state || 'unknown';
+    const labels = {
+        loading: 'Google 캘린더 연결을 확인하고 있어요.',
+        unknown: 'Google 캘린더 연결 상태를 확인해 주세요.',
+        not_configured: '이 실행기에 Google 캘린더 연결 설정이 필요해요. 설정을 마치면 연결 상태를 다시 확인해 주세요.',
+        disconnected: '일정기억해,마가 일정을 관리할 전용 달력을 Google 계정에 연결해 주세요.',
+        reauth_required: '이 일정에 접근하려면 Google 계정을 다시 연결해 주세요.',
+        calendar_pending: 'Google에서 전용 달력을 준비하고 있어요.',
+        connected: turn?.state === 'pending' ? 'Google 계정이 연결됐어요. 원래 요청의 결과를 확인하고 있어요.' :
+            turn ? '연결됐어요. 이전 요청을 입력칸에서 확인하고 다시 보낼 수 있어요.' : 'Google 캘린더가 연결돼 있어요.'
+    };
+    const button = (id, label, disabled = false) => '<button type="button" class="conversation-retry" id="' + id + '"' +
+        (disabled ? ' disabled' : '') + '>' + label + '</button>';
+    let actions = '';
+    if (state === 'disconnected' || state === 'reauth_required') {
+        actions += button('calendarConnect', state === 'reauth_required' ? 'Google 계정 다시 연결' : 'Google 캘린더 연결', host.calendarBusy || host.calendarAuthorizing);
+    }
+    if (state === 'connected' && turn && turn.state !== 'pending') {
+        actions += button('calendarRestoreRequest', '이 일정 요청 불러오기', host.sending || Boolean(host.draft && host.draft !== turn.text));
+    }
+    actions += button('calendarStatus', '연결 상태 확인', host.calendarLoading || host.calendarBusy);
+    if (state === 'connected' && !turn) actions += button('calendarDisconnect', '연결 해제', host.calendarBusy);
+    const notice = host.calendarNotice ? '<p role="status">' + this.escapeHtml(host.calendarNotice) + '</p>' : '';
+    const keepDraft = state === 'connected' && turn && turn.state !== 'pending' && host.draft && host.draft !== turn.text
+        ? '<p>입력 중인 초안이 있어요. 입력칸을 비우면 이전 요청을 불러올 수 있어요.</p>' : '';
+    return '<section class="message-row test-host-reply" aria-label="일정기억해,마 Google 캘린더">' +
+        '<div class="message-stack"><div class="message-bubble" data-calendar-state="' + this.escapeHtml(state) + '">' +
+        '<p>' + this.escapeHtml(host.calendarError || labels[state]) + '</p>' + actions + keepDraft + notice + '</div></div></section>';
 };
 
 HAEMA_CONSOLE.hostMemorySummary = function(memory) {
@@ -733,7 +745,7 @@ HAEMA_CONSOLE.renderTestHostHistory = function() {
         return '<div class="message-row ' + (user ? 'user' : 'test-host-reply') + '" role="group" aria-label="' +
             (user ? '사용자' : '호스트') + '" data-test-host-role="' + (user ? 'user' : 'assistant') +
             '"><div class="message-stack"><div class="message-bubble">' + this.escapeHtml(turn.content) + (user ? this.submittedRecall(turn.turnId) : '') + '</div>' + memory + '</div></div>';
-    }).join('') + (host.status ? '<p class="message-meta" role="status">' + this.escapeHtml(host.status) + '</p>' : '') +
+    }).join('') + this.renderScheduleCalendar(host) + (host.status ? '<p class="message-meta" role="status">' + this.escapeHtml(host.status) + '</p>' : '') +
         (host.memoryNotice ? '<p class="message-meta" role="status">' + this.escapeHtml(host.memoryNotice) + '</p>' : '');
 };
 
@@ -1074,6 +1086,36 @@ function displayLayaReason(reason) {
         : explanation + ' No supporting passage could be identified.';
 }
 
+// Only the owner's expanded memory view presents access. Host previews receive their own projection.
+function memoryAccessFields(jjum, ownerId) {
+    if (!ownerId || ownerId !== jjum.ownerId) return [];
+    const field = value => [['기억 접근', value]];
+    const legacy = jjum.schemaVersion === 4 ? jjum.context?.hostAccess : undefined;
+    const oldAccess = jjum.schemaVersion === 5 ? jjum.visibility : legacy?.visibility;
+    const declarations = [jjum.memoryAccess, oldAccess].filter(value => value !== undefined);
+    if (declarations.length === 0) return field('미기록');
+
+    const hosts = globalThis.HAEMA_TEST_HOST?.hosts || [];
+    const normalise = access => {
+        if (!access || typeof access !== 'object' || Array.isArray(access)) return null;
+        if ((access.scope === 'public' || access.scope === 'private') && Object.keys(access).length === 1) return access.scope;
+        if (access.scope !== 'restricted' || Object.keys(access).length !== 2 || !Array.isArray(access.hostIds) || !access.hostIds.length ||
+            !access.hostIds.every(id => hosts.some(host => host.id === id)) || new Set(access.hostIds).size !== access.hostIds.length) return null;
+        return [...access.hostIds].sort().join(',');
+    };
+    const permissions = declarations.map(normalise);
+    if ((legacy !== undefined && legacy?.version !== 1) || !permissions[0] ||
+        !permissions.every(value => value === permissions[0])) return field('확인 필요');
+    if (permissions[0] === 'private') return field('사용자 전용');
+    if (jjum.sourceService === 'haema-console-host:schedule' && jjum.context?.scheduleHostTopic !== 'ordinary') {
+        const allowsSchedule = permissions[0] === 'public' || permissions[0].split(',').includes('schedule');
+        return field(allowsSchedule ? '일정기억해,마 전용' : '사용자 전용');
+    }
+    if (permissions[0] === 'public') return field('공용');
+    const allowed = permissions[0].split(',');
+    return field(hosts.filter(host => allowed.includes(host.id)).map(host => host.name).join(' · ') + ' 전용');
+}
+
 function layaReviewFields(tag) {
     const verdictNames = { '정상': 'normal', '이상함': 'suspicious', '정보 부족': 'insufficient information' };
     const review = ['pending', 'reviewed', 'failed'].includes(tag?.state) ? tag.state : 'unavailable';
@@ -1094,6 +1136,7 @@ HAEMA_CONSOLE.renderJJumDetails = function(jjum) {
     const statusLabels = { active: '활성', resting: '휴면', archived: '보관', merged: '병합' };
     const details = [
         ['쩜 파워', power === null ? '미계산' : power < 1 ? '확인 필요' : power],
+        ...memoryAccessFields(jjum, this.getConversationScope()?.ownerId),
         ...layaReviewFields(tag),
         ['검토 시각', reviewTime],
         ['쩜 상태', Object.hasOwn(statusLabels, jjum.status) ? statusLabels[jjum.status] : null],
@@ -1465,6 +1508,13 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
         if (host.memoryNotice) await this.refreshHostMemoryList(host, true);
     });
     document.getElementById('testHostRetry')?.addEventListener('click', () => this.isConversationReady() ? globalThis.HAEMA_TEST_HOST.retry() : this.handleInputAreaClick());
+    document.getElementById('calendarSettings')?.addEventListener('click', () => {
+        this.pendingConversationScroll = !globalThis.HAEMA_TEST_HOST.state.calendarSettingsOpen;
+        globalThis.HAEMA_TEST_HOST.toggleCalendarSettings();
+    });
+    document.getElementById('calendarRestoreRequest')?.addEventListener('click', () => {
+        if (globalThis.HAEMA_TEST_HOST.restoreCalendarRequest()) document.getElementById('userInput')?.focus();
+    });
     document.getElementById('calendarConnect')?.addEventListener('click', () => globalThis.HAEMA_TEST_HOST.connectCalendar());
     document.getElementById('calendarStatus')?.addEventListener('click', () => globalThis.HAEMA_TEST_HOST.calendarStatus());
     document.getElementById('calendarDisconnect')?.addEventListener('click', () => globalThis.HAEMA_TEST_HOST.disconnectCalendar());

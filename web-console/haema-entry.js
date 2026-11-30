@@ -16,7 +16,7 @@
     document.addEventListener("DOMContentLoaded", () => {
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20261130-memory-history";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20261130-schedule-access";
         document.body.append(entry);
     }, { once: true });
 })();

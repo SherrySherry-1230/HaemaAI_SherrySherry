@@ -9,7 +9,7 @@ const ROOT_KEYS = new Set([
   'jjumId', 'jjumName', 'aliases', 'type', 'jjtags', 'tags', 'summary', 'facts', 'events', 'context',
   'seons', 'mentionCount', 'mentionHistory', 'mentionHistoryChunks', 'firstSeen', 'lastMentioned',
   'recallCount', 'lastRecalled', 'pinned', 'status', 'mergedFrom', 'mergedInto', 'editHistory',
-  'layaTag', 'responseFeedback', 'meta', 'ownerId', 'sourceService', 'schemaVersion',
+  'layaTag', 'responseFeedback', 'meta', 'memoryAccess', 'ownerId', 'sourceService', 'schemaVersion',
 ]);
 
 export class V4ExtensionPreservationError extends Error {

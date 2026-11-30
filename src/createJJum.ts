@@ -16,6 +16,7 @@ export interface CreateJJumInput {
   tags?: string[];
   summary?: string;
   sourceService?: string;
+  memoryAccess?: JJum['memoryAccess'];
   /** 서비스별 자유 확장 — Haema는 내용을 해석하지 않는다 */
   meta?: Record<string, unknown>;
   now?: JJumTimestamp;
@@ -47,6 +48,7 @@ export function createJJum(input: CreateJJumInput): JJum {
     editHistory: [{ ...(input.creation ?? { action: 'create', by: 'batch' }), date: now }],
     layaTag: pendingLayaTag(now, 'Waiting for the first review of this memory.'),
     meta: input.meta ?? {},
+    memoryAccess: structuredClone(input.memoryAccess ?? { scope: 'public' }),
     ownerId: input.ownerId,
     sourceService: input.sourceService ?? 'unknown',
     schemaVersion: SCHEMA_VERSION,

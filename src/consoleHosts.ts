@@ -8,4 +8,5 @@ export const consoleHosts = [
   { id: 'creative', name: '창작해,마' },
   { id: 'pet', name: '키워달라해마해,마' },
 ] as const;
+export const SCHEDULE_HOST_MEMORY_SOURCE = 'haema-console-host:schedule';
 export type HostId = typeof consoleHosts[number]['id'];

@@ -1,4 +1,5 @@
 // @editedBy SherrySherry 2026-11-30
+// @editedBy YAONG1230 2026-11-30: schedule host calendar pilot.
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-23: verify the active API profile only on a new model reply.
 // @editedBy YAONG1230 2026-11-22
@@ -218,25 +219,30 @@ window.HAEMA_TEST_HOST = (() => {
             } else session.uncertain = true;
         }
         session.sending = result.turns.some(turn => turn.state === 'pending') || !!session.pending;
-        const pendingCalendar = result.turns.find(turn => turn.state === 'pending' && turn.calendar)?.calendar;
-        const calendarStatus = pendingCalendar && ({
+        const pendingCalendar = result.turns.find(turn => turn.state === 'pending' && calendarState(session, turn));
+        const calendarMessage = pendingCalendar && ({
             pending: 'Google 처리 결과를 확인하고 있어요. 확인될 때까지 같은 일정을 새로 등록하지 않아요.',
-            not_connected: 'Google 계정 연결이 필요해요. 연결 후 대화 상태를 확인해 주세요.',
+            not_connected: '이 일정 요청은 아직 처리되지 않았어요.',
             reauth_required: 'Google 계정을 다시 연결해야 해요. 재연결 후 대화 상태를 확인해 주세요.',
             conflict: '일정이 달라져 확인이 필요해요. 변경을 완료하지 않았어요.',
             failed: 'Google 일정을 처리하지 못했어요. 등록·변경 완료가 아니에요.'
-        }[pendingCalendar.state]);
+        }[pendingCalendar.calendar.state]);
         session.status = session.uncertain ? '전송 여부를 확인 중이에요. 상태 확인 후 같은 요청으로 다시 시도할 수 있어요.' :
-            calendarStatus || (session.sending ? '호스트가 답변을 작성하고 있어요.' : '');
+            calendarMessage || (session.sending ? '호스트가 답변을 작성하고 있어요.' : '');
         session.historyReady = true;
         updateReady(session);
+        const needsAccount = calendarRequest(session);
+        if (session === active && needsAccount && session.calendarCheckedTurn !== needsAccount.turnId) {
+            session.calendarCheckedTurn = needsAccount.turnId;
+            void calendarStatus(session);
+        }
     }
     function schedulePoll(session) {
         clearTimeout(session.timer);
         if (session !== active) return;
         if (!session.records.some(turn => turn.state === 'pending')) return;
         if (session.records.some(turn => turn.state === 'pending' &&
-            ['not_connected', 'reauth_required'].includes(turn.calendar?.state))) return;
+            ['not_connected', 'reauth_required'].includes(calendarState(session, turn)))) return;
         if (++session.pollCount > 180) { session.status = '처리가 계속되고 있어요. 잠시 뒤 상태를 다시 확인해 주세요.'; return; }
         session.timer = setTimeout(() => refresh(session, false), 1000);
     }
@@ -286,7 +292,6 @@ window.HAEMA_TEST_HOST = (() => {
         const session = active;
         if (session.unconnected) { changed(session); return; }
         refresh(session);
-        if (hostId === 'schedule') calendarStatus(session);
     }
     function reset() {
         finishObservation(active, 'closed');
@@ -483,6 +488,29 @@ window.HAEMA_TEST_HOST = (() => {
         if (session.ready && session.uncertain && session.pending && !session.records.some(turn => turn.turnId === session.pending.turnId)) return deliver(session);
         return true;
     }
+    function calendarState(session, turn) {
+        return session?.scope?.hostId === 'schedule' && ['create', 'update', 'list'].includes(turn?.calendar?.action)
+            ? turn.calendar.state : null;
+    }
+    function calendarRequest(session = active) {
+        const turn = session?.records?.at(-1);
+        return ['not_connected', 'reauth_required'].includes(calendarState(session, turn)) ? turn : null;
+    }
+    function toggleCalendarSettings() {
+        const session = active;
+        if (session?.scope?.hostId !== 'schedule') return;
+        session.calendarSettingsOpen = !session.calendarSettingsOpen;
+        changed(session);
+        if (session.calendarSettingsOpen) void calendarStatus(session);
+    }
+    function restoreCalendarRequest() {
+        const turn = calendarRequest();
+        if (!turn || turn.state === 'pending' || active.sending || active.calendar?.state !== 'connected' ||
+            active.calendarLoading || active.calendarError || (active.draft && active.draft !== turn.text)) return false;
+        setDraft(turn.text);
+        changed(active);
+        return true;
+    }
     function calendarScope(session) { const { storageId, ownerId } = session.scope; return { storageId, ownerId, hostId: 'schedule' }; }
     async function calendarStatus(session = active) {
         if (!session?.scope || session.scope.hostId !== 'schedule') return;
@@ -495,28 +523,52 @@ window.HAEMA_TEST_HOST = (() => {
                 result.configured !== (result.state !== 'not_configured') || result.connected !== (result.state === 'connected')) throw new Error('calendar response');
             session.calendar = { state: result.state, connected: result.connected, configured: result.configured,
                 ...(typeof result.timeZone === 'string' ? { timeZone: result.timeZone } : {}) };
-            session.calendarNotice = '';
-            if (session === active && result.state === 'connected' && session.records.some(turn => turn.state === 'pending' && turn.calendar)) refresh(session, false);
+            if (!session.calendarAuthorizing || result.connected) session.calendarNotice = '';
+            if (session === active && result.connected && session.records.some(turn => turn.state === 'pending' && calendarState(session, turn))) refresh(session, false);
             return true;
         } catch { session.calendarError = '캘린더 연결 상태를 확인하지 못했어요. 연결 상태 확인을 눌러 다시 확인해 주세요.'; return false; }
         finally { session.calendarLoading = false; changed(session); }
     }
+    function watchCalendarConnection(session, popup) {
+        const deadline = Date.now() + 180000;
+        session.calendarAuthorizing = true;
+        let checking = false;
+        const check = async () => {
+            if (checking) return;
+            checking = true;
+            try {
+                if (active === session) await calendarStatus(session);
+            } finally {
+                checking = false;
+                if (session !== active || session.calendar?.connected || popup.closed || Date.now() >= deadline) {
+                    clearInterval(timer);
+                    window.removeEventListener('focus', check);
+                    session.calendarAuthorizing = false;
+                    if (!session.calendar?.connected) session.calendarNotice = '연결을 마쳤다면 연결 상태를 다시 확인해 주세요.';
+                    changed(session);
+                }
+            }
+        };
+        const timer = setInterval(check, 2500);
+        window.addEventListener('focus', check);
+    }
     async function connectCalendar() {
         const session = active;
-        if (!session?.scope || session.scope.hostId !== 'schedule' || session.calendarBusy || session.calendarLoading) return;
+        if (!session?.scope || session.scope.hostId !== 'schedule' || session.calendarBusy || session.calendarAuthorizing || session.calendarLoading) return;
         if (session.calendar?.state === 'calendar_pending') {
             session.calendarNotice = '전용 달력 확인 중이에요. 새 연결을 만들지 않고 연결 상태를 다시 확인해 주세요.'; changed(session); return;
         }
-        const popup = window.open('about:blank', 'haema-google-calendar', 'popup,width=560,height=760');
+        const popup = window.open('about:blank', '_blank', 'popup,width=560,height=760');
         if (!popup) { session.calendarNotice = '팝업을 허용한 뒤 Google 계정을 연결해 주세요.'; changed(session); return; }
         session.calendarBusy = true; changed(session);
         try {
             const result = await request('calendar.connect', { ...calendarScope(session), timeZone: timeZone() });
+            if (session !== active) { popup.close(); return; }
             if (!globalThis.HAEMA_LOCAL_CONNECTION?.acceptsLocalNavigation?.(result.authorizationUrl)) throw new Error('invalid authorization URL');
             popup.opener = null;
             popup.location.href = result.authorizationUrl;
-            window.addEventListener('focus', () => { if (session === active) return calendarStatus(session); }, { once: true });
-            session.calendarNotice = 'Google 연결을 마친 뒤 연결 상태 확인을 눌러 주세요.';
+            watchCalendarConnection(session, popup);
+            session.calendarNotice = 'Google 창에서 전용 달력 접근을 허용하면 이 대화에서 연결을 확인해요.';
         } catch (error) { popup.close(); session.calendarNotice = message(error.code); }
         finally { session.calendarBusy = false; changed(session); }
     }
@@ -529,5 +581,5 @@ window.HAEMA_TEST_HOST = (() => {
         finally { session.calendarBusy = false; changed(session); }
     }
     return { hosts, get state() { return active || idle; }, loadHosts, activate, reset, send, retry, refresh, setDraft, observeComposition: text => observe(text, 'composing'), memoryResultText,
-        calendarStatus, connectCalendar, disconnectCalendar };
+        calendarRequest, toggleCalendarSettings, restoreCalendarRequest, calendarStatus, connectCalendar, disconnectCalendar };
 })();
