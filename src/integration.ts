@@ -199,6 +199,7 @@ function isStorageDraft(value: unknown): value is ExtractedDraft {
   const draft = value as Record<string, unknown>;
   return typeof draft.jjumName === 'string' && draft.jjumName.trim().length > 0
     && typeof draft.type === 'string' && draft.type.trim().length > 0
+    && (draft.referentRole === undefined || draft.referentRole === 'assistant' || draft.referentRole === 'user')
     && isStringArray(draft.aliases) && isStringArray(draft.tags) && isStringArray(draft.factTexts)
     && (draft.eventSummary === undefined || typeof draft.eventSummary === 'string')
     && (draft.relatedNames === undefined || isStringArray(draft.relatedNames))
@@ -221,6 +222,8 @@ export async function processConversationToStorage(
   options?: {
     sourceService?: string;
     summarizeHint?: string;
+    /** Stable identity supplied by the calling service, never by generated text. */
+    participant?: { role: 'assistant' | 'user'; id: string; jjumId: string; displayName: string };
     /** 묶음 하나의 크기. 가득 차면 같은 쩜의 다음 묶음으로 이어 저장한다. */
     maxMentionHistoryEntries?: number;
     /** 생성·실제 내용 수정 뒤 사용할 검토 엔진. 미연결 시 판정 없이 대기를 보존한다. */
@@ -232,6 +235,12 @@ export async function processConversationToStorage(
   },
 ): Promise<ConversationProcessingResult> {
   if (ownerId !== extractReq.ownerId) throw new Error('Conversation ownerId must match request ownerId');
+  const participant = options?.participant;
+  if (participant && (!['user', 'assistant'].includes(participant.role) ||
+    ![participant.id, participant.jjumId, participant.displayName].every(
+      value => typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= 512))) {
+    throw new TypeError('Invalid conversation participant');
+  }
   const isIntroduction = options?.sourceService === INTRODUCTION_SOURCE;
   if (isIntroduction && !introductionStagingStores.has(storageAdapter)) {
     throw new Error('Introduction extraction requires its scoped in-memory workspace');
@@ -360,7 +369,18 @@ export async function processConversationToStorage(
           rejectedDraftCount++;
           continue;
         }
-        const candidates = matches(draft.jjumName);
+        const subject = participant && draft.referentRole === participant.role ? participant : undefined;
+        const compatible = (jjum: JJum) => {
+          const binding = jjum.context?.conversationParticipant;
+          if (subject) {
+            if (!binding || typeof binding !== 'object' || Array.isArray(binding)) return false;
+            const { role, id } = binding as Record<string, unknown>;
+            return jjum.jjumId === subject.jjumId && role === subject.role && id === subject.id;
+          }
+          return binding === undefined && jjum.context?.conversationReferentRole === draft.referentRole
+            && (normalize(jjum.type) === normalize(draft.type) || jjum.type === 'unknown' || draft.type === 'unknown');
+        };
+        const candidates = subject ? [] : matches(draft.jjumName).filter(compatible);
         if (candidates.length > 1) {
           rejectedDraftCount++;
           continue;
@@ -384,13 +404,14 @@ export async function processConversationToStorage(
         // 재전송은 이번 처리 대상의 ID로 판단하고 첫 저장에는 함께 지목한 문맥도 남긴다.
         const targetIds = [...evidence.keys()].filter((id) => !evidenceIds || evidenceIds.has(id));
         if (targetIds.length === 0) continue;
-        const boundIds = [...(plannedBindings.get(normalize(draft.jjumName)) ?? [])]
+        const boundIds = subject ? [subject.jjumId] : [...(plannedBindings.get(normalize(draft.jjumName)) ?? [])]
           .filter(([, ids]) => targetIds.some((id) => ids.has(id))).map(([id]) => id);
         if (boundIds.length > 1) throw new Error('Ambiguous stored conversation relation identity');
         const boundId = boundIds[0];
         if (boundId && reservedIds.has(boundId)) { rejectedDraftCount++; continue; }
         if (boundId && inactive.some((jjum) => jjum.jjumId === boundId)) continue;
         const bound = boundId ? all.get(boundId) : undefined;
+        if (bound && !compatible(bound)) { rejectedDraftCount++; continue; }
         // 저장된 쩜선은 상대가 한 번 저장됐다는 근거다. 사라진 기억을 생성 중단으로 간주하지 않는다.
         if (boundId && !bound && stored.some((jjum) => jjum.seons.some((seon) => seon.targetId === boundId))) {
           throw new Error('Stored conversation relation target is unavailable');
@@ -401,7 +422,7 @@ export async function processConversationToStorage(
         const existing = bound ?? candidates[0];
         const previousKeys = existing ? persisted.get(existing.jjumId) : undefined;
         // 비활성 쩜에 이미 반영된 발화는 새 쩜으로 복제하거나 상태를 되살리지 않는다.
-        const inactiveReplay = inactive.some((jjum) =>
+        const inactiveReplay = inactive.some((jjum) => compatible(jjum) &&
           [jjum.jjumName, ...jjum.aliases].some((name) => normalize(name) === normalize(draft.jjumName))
           && targetIds.every((utteranceId) =>
             persisted.get(jjum.jjumId)?.has(mentionKey(prepared.conversationId, utteranceId))));
@@ -438,6 +459,12 @@ export async function processConversationToStorage(
         }
         const fresh = createJJumsFromDrafts(ownerId, [draft], options?.sourceService, now)[0];
         if (!existing && boundId) fresh.jjumId = boundId;
+        if (subject) {
+          fresh.jjumName = subject.displayName;
+          fresh.context = { conversationParticipant: { role: subject.role, id: subject.id } };
+        } else if (draft.referentRole) {
+          fresh.context = { conversationReferentRole: draft.referentRole };
+        }
         let jjum: JJum;
         if (existing) {
           const seenFacts = new Set(existing.facts.map((fact) => fact.text));

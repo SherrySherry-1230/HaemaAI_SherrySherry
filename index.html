@@ -1,4 +1,4 @@
-<!-- @editedBy SherrySherry 2026-11-24 -->
+<!-- @editedBy SherrySherry 2026-11-30 -->
 <!-- @editedBy YAONG1230 2026-11-23 -->
 <!-- @editedBy YAONG1230 2026-11-19: header launcher assets -->
 <!-- @editedBy YAONG1230 2026-11-10: full console layout and typography -->
@@ -9,29 +9,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#F7F3EA">
     <meta name="referrer" content="no-referrer">
-    <script>
-        (() => {
-            const MOBILE_CONSOLE_ENABLED = false;
-            const isMobileDevice = navigator.userAgentData?.mobile === true ||
-                /Android|iPhone|iPad|iPod|Windows Phone/i.test(navigator.userAgent) ||
-                (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-
-            if (!MOBILE_CONSOLE_ENABLED && isMobileDevice) {
-                document.documentElement.style.visibility = "hidden";
-                location.replace("./mobile-notice.html");
-                return;
-            }
-
-            if (!isMobileDevice) document.documentElement.classList.add("desktop-device");
-            // Load the console only after the entry decision and its mount point are ready.
-            document.addEventListener("DOMContentLoaded", () => {
-                const entry = document.createElement("script");
-                entry.type = "module";
-                entry.src = "./web-console/haema-bootstrap.mjs?v=20261130-storage-submit";
-                document.body.append(entry);
-            }, { once: true });
-        })();
-    </script>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' http://127.0.0.1:* https://api.github.com; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'">
+    <script src="web-console/haema-entry.js?v=20261130-first-connection"></script>
     <title>해마.ai | 기억 관리 웹 콘솔</title>
     <meta name="description" content="해마.ai 웹 콘솔. AI의 기억을 저장하고 연결하며 필요한 순간 회상하는 기억 관리 도구입니다.">
     <link rel="icon" href="Resources/favicon.ico?v=20261005" sizes="16x16 32x32 48x48 64x64">

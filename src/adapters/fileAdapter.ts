@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { JJum, JJumId, JJumStatus, LayaTag } from '../types/jjum.ts';
 import { validateJJum } from '../types/validateJJum.ts';
+import { validateJJumV5 } from '../types/validateJJumV5.ts';
 import { preserveStoredV4Extensions } from './preserveV4Extensions.ts';
 import { validateDisplayName, type Introduction } from '../introduction.ts';
 import { withIntroductionEvidence } from '../userIntroductionEvidence.ts';
@@ -40,6 +41,8 @@ export interface FileAdapterOptions {
   baseDir?: string;
   /** 기존 구조 사용 여부 (하위 호환성용) */
   useLegacyStructure?: boolean;
+  /** 같은 쩜통의 검증된 v5 파일은 전용 저장소가 관리한다. */
+  separateV5Records?: boolean;
 }
 
 export interface LoadError {
@@ -118,12 +121,14 @@ export class FileAdapter implements StorageAdapter {
   readonly storageRoot: string;
   readonly memoryRoot?: string;
   readonly useLegacyStructure: boolean;
+  private readonly separateV5Records: boolean;
   private loadErrors: LoadError[] = [];
 
   constructor(options?: FileAdapterOptions) {
     this.storageRoot = options?.storageRoot ?? options?.baseDir ?? path.join(process.cwd(), 'local-server', 'haema');
     this.memoryRoot = options?.memoryRoot;
     this.useLegacyStructure = options?.useLegacyStructure ?? false;
+    this.separateV5Records = options?.separateV5Records === true;
   }
 
   /** 같은 실제 저장 경로의 인스턴스가 검토 중복 방지와 무효화 상태를 공유한다. */
@@ -185,13 +190,13 @@ export class FileAdapter implements StorageAdapter {
   private jjumPath(ownerId: string, jjumId: JJumId): string | null {
     const index = this.loadIndex();
     const filename = index.owners[ownerId]?.files[jjumId];
-    if (typeof filename === 'string' && path.basename(filename) === filename && filename.endsWith('.jj') && !filename.startsWith('_')) {
+    if (!this.separateV5Records && typeof filename === 'string' && path.basename(filename) === filename && filename.endsWith('.jj') && !filename.startsWith('_')) {
       const candidate = path.join(this.ownerDir(ownerId), filename);
       const { jjum } = this.readJJumFile(candidate);
       if (jjum?.ownerId === ownerId && jjum.jjumId === jjumId) return candidate;
     }
     // 인덱스에 없으면 스캔으로 찾기 (fallback)
-    const { files } = this.scanOwner(ownerId);
+    const { files } = this.scanOwner(ownerId, jjumId);
     const fileName = files[jjumId];
     if (fileName) {
       return path.join(this.ownerDir(ownerId), fileName);
@@ -307,8 +312,10 @@ export class FileAdapter implements StorageAdapter {
 
   // ── 파일 입출력 ────────────────────────────────────────
 
-  private readJJumFile(filePath: string): {
+  private readJJumFile(filePath: string, separateForOwner?: string): {
     jjum?: JJum;
+    separateId?: string;
+    scopedId?: string;
     error?: string;
     invalidMentionHistory?: { ownerId: string; jjumId: string };
     invalidLayaReview?: { ownerId: string; jjumId: string };
@@ -326,11 +333,27 @@ export class FileAdapter implements StorageAdapter {
     } catch (e) {
       return { error: `JSON 파싱 실패: ${(e as Error).message}` };
     }
+    let scopedId: string | undefined;
+    if (separateForOwner !== undefined && data && typeof data === 'object') {
+      const record = data as Record<string, unknown>;
+      const version = record.schemaVersion;
+      if (record.ownerId === separateForOwner && typeof record.jjumId === 'string') scopedId = record.jjumId.trim();
+      if (version !== undefined && (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1 || version > 4)) {
+        if (typeof record.ownerId !== 'string' || !record.ownerId.trim()) throw new Error('Stored versioned JJum has no owner');
+        if (record.ownerId.trim() !== separateForOwner) return {};
+        if (record.ownerId !== separateForOwner) throw new Error('Invalid versioned JJum owner');
+        if (version !== 5 || typeof record.jjumId !== 'string' || record.jjumId !== scopedId ||
+            !validateJJumV5(record, { requireTypePolicies: false }).ok) {
+          throw new Error('Invalid or unsupported stored JJum version');
+        }
+        return { separateId: record.jjumId as string, scopedId };
+      }
+    }
     const result = validateJJum(data);
     if (!result.ok || !result.jjum) {
       const identity = data as { ownerId: string; jjumId: string };
       return {
-        error: `스키마 검증 실패: ${result.errors.join(' / ')}`,
+        scopedId, error: `스키마 검증 실패: ${result.errors.join(' / ')}`,
         ...(result.invalidMentionHistory ? {
           invalidMentionHistory: { ownerId: identity.ownerId.trim(), jjumId: identity.jjumId.trim() },
         } : {}),
@@ -342,7 +365,7 @@ export class FileAdapter implements StorageAdapter {
         } : {}),
       };
     }
-    return { jjum: result.jjum };
+    return { jjum: result.jjum, scopedId };
   }
 
   /** jjumName 기반 파일명 결정 — 다른 점과 충돌하면 jjumId 앞 8자리를 붙인다 */
@@ -367,11 +390,12 @@ export class FileAdapter implements StorageAdapter {
   }
 
   /** 소유자 폴더 전체 스캔 — 인덱스 자가 복구의 원천 */
-  private scanOwner(ownerId: string): { jjums: JJum[]; files: Record<JJumId, string> } {
+  private scanOwner(ownerId: string, targetId?: string): { jjums: JJum[]; files: Record<JJumId, string> } {
     this.loadErrors = [];
     const dir = this.ownerDir(ownerId);
     const jjums: JJum[] = [];
     const files: Record<JJumId, string> = Object.create(null);
+    const seen = new Set<string>();
     let entries: string[];
     try {
       entries = fs.readdirSync(dir);
@@ -380,7 +404,20 @@ export class FileAdapter implements StorageAdapter {
     }
     for (const entry of entries) {
       if (!entry.endsWith('.jj') || entry.startsWith('_')) continue;
-      const { jjum, error, invalidMentionHistory, invalidLayaReview, unsupportedSchemaVersion } = this.readJJumFile(path.join(dir, entry));
+      const filename = path.join(dir, entry);
+      if (this.separateV5Records && !fs.lstatSync(filename).isFile()) throw new Error('JJum path must be a regular file');
+      const { jjum, separateId, scopedId, error, invalidMentionHistory, invalidLayaReview, unsupportedSchemaVersion } =
+        this.readJJumFile(filename, this.separateV5Records ? ownerId : undefined);
+      if (this.separateV5Records) {
+        const id = scopedId ?? (jjum?.ownerId === ownerId ? jjum.jjumId : undefined);
+        if (id && seen.has(id)) throw new Error('Duplicate stored JJum identity requires review');
+        if (id) seen.add(id);
+        if (id && id === targetId && error) throw new Error('Stored JJum requires review before updating');
+        if (separateId) {
+          if (separateId === targetId) throw new UnsupportedJJumSchemaError(separateId);
+          continue;
+        }
+      }
       if (error) {
         this.loadErrors.push({ file: path.join(dir, entry), reason: error });
         // 중복 방지 이력을 제외한 채 새 쩜을 만드는 것을 막는다. 다른 소유자의 처리는 계속한다.
@@ -450,14 +487,14 @@ export class FileAdapter implements StorageAdapter {
   private getJJumSync(ownerId: string, jjumId: JJumId): JJum | null {
     const index = this.loadIndex();
     const filename = index.owners[ownerId]?.files[jjumId];
-    if (typeof filename === 'string' && path.basename(filename) === filename && filename.endsWith('.jj') && !filename.startsWith('_')) {
+    if (!this.separateV5Records && typeof filename === 'string' && path.basename(filename) === filename && filename.endsWith('.jj') && !filename.startsWith('_')) {
       const { jjum } = this.readJJumFile(path.join(this.ownerDir(ownerId), filename));
       if (jjum && jjum.jjumId === jjumId && jjum.ownerId === ownerId) return jjum;
     }
     // 인덱스 불일치 — 스캔으로 찾고 자가 복구
-    const { jjums, files } = this.scanOwner(ownerId);
+    const { jjums, files } = this.scanOwner(ownerId, jjumId);
     const found = jjums.find((n) => n.jjumId === jjumId) ?? null;
-    if (found) {
+    if (found && (!this.separateV5Records || filename !== files[found.jjumId])) {
       this.registerInIndex(index, found, files[found.jjumId]);
       this.saveIndex(index);
     }
@@ -470,6 +507,10 @@ export class FileAdapter implements StorageAdapter {
 
   private putJJumSync(ownerId: string, jjum: JJum): void {
     let stored: JJum = { ...jjum, ownerId };
+    if (this.separateV5Records && stored.schemaVersion !== undefined &&
+        (!Number.isSafeInteger(stored.schemaVersion) || stored.schemaVersion < 1 || stored.schemaVersion > 4)) {
+      throw new UnsupportedJJumSchemaError(stored.jjumId);
+    }
     const validation = validateJJum(stored);
     if (validation.invalidMentionHistory) {
       throw new Error(`Cannot store invalid mentionHistory: ${validation.errors.join(' / ')}`);
@@ -641,6 +682,12 @@ export class FileAdapter implements StorageAdapter {
     }
     this.removeFromIndex(index, ownerId, jjumId);
     this.saveIndex(index);
+  }
+
+  /** 파일명 검색은 하나의 소유자 스캔 결과로 처리한다. */
+  listJJumFiles(ownerId: string): { jjum: JJum; filename: string }[] {
+    const { jjums, files } = this.scanOwner(ownerId);
+    return jjums.map(jjum => ({ jjum, filename: files[jjum.jjumId] }));
   }
 
   async listJJums(ownerId: string, query?: JJumQuery): Promise<JJum[]> {

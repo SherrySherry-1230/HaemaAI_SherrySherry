@@ -162,6 +162,7 @@ jobs:
               "web-console/haema-console.js",
               "web-console/haema-conversation-session.js",
               "web-console/haema-dialog.js",
+              "web-console/haema-entry.js",
               "web-console/haema-incremental-client.js",
               "web-console/haema-incremental-controller.js",
               "web-console/haema-introduction-modal.js",
