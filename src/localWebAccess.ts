@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-11-18
 // @editedBy SherrySherry 2026-11-10
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -7,6 +8,14 @@ export type LocalWebSession = Readonly<{
   origin: string;
   runtimeScope: string;
   expiresAt: number;
+  bindingId?: string;
+}>;
+
+export type LocalWebRoute = Readonly<{
+  path: string;
+  method: 'POST';
+  authenticated: boolean;
+  handle(req: IncomingMessage, res: ServerResponse, session?: LocalWebSession): Promise<void> | void;
 }>;
 
 export type LocalWebAccessOptions = {
@@ -26,6 +35,9 @@ export type LocalWebAccessOptions = {
   maxPairingAttempts?: number;
   maxSessions?: number;
   maxPairingBodyBytes?: number;
+  extraRoutes?: readonly LocalWebRoute[];
+  isBindingActive?: (bindingId: string) => boolean;
+  onSessionRevoked?: (session: LocalWebSession) => Promise<void> | void;
   now?: () => number;
 };
 
@@ -94,6 +106,15 @@ export function createLocalWebAccess(options: LocalWebAccessOptions) {
   const revocationMethod = options.revocationMethod ?? 'DELETE';
   if (!['POST', 'DELETE'].includes(revocationMethod)) throw new TypeError('INVALID_LOCAL_ACCESS_METHOD');
   const methods = new Set(options.allowedMethods ?? ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
+  const extraRoutes = new Map<string, LocalWebRoute>();
+  for (const route of options.extraRoutes ?? []) {
+    if (canonicalPath(route.path) !== route.path || route.path === options.pairingPath
+        || route.path === options.revocationPath || extraRoutes.has(route.path) || route.method !== 'POST'
+        || typeof route.authenticated !== 'boolean' || typeof route.handle !== 'function') {
+      throw new TypeError('INVALID_LOCAL_ACCESS_ROUTE');
+    }
+    extraRoutes.set(route.path, route);
+  }
   if ([...methods].some(method => !/^[A-Z]+$/.test(method) || ['OPTIONS', 'TRACE', 'CONNECT'].includes(method))) {
     throw new TypeError('INVALID_LOCAL_ACCESS_METHOD');
   }
@@ -130,13 +151,54 @@ export function createLocalWebAccess(options: LocalWebAccessOptions) {
     const record = sessions.get(id);
     if (!record) return false;
     let valid = false;
-    try { valid = !closed && record.context.expiresAt > now() && record.context.runtimeScope === scope(); } catch { /* fail closed */ }
+    try { valid = !closed && record.context.expiresAt > now() && record.context.runtimeScope === scope()
+      && (!record.context.bindingId || options.isBindingActive?.(record.context.bindingId) !== false); } catch { /* fail closed */ }
     if (!valid) { sessions.delete(id); tokens.delete(record.token); }
     return valid;
   }
   function prune() { for (const id of sessions.keys()) isSessionActive(id); }
   function revokeAll() { pairingCode = undefined; sessions.clear(); tokens.clear(); }
   function close() { closed = true; revokeAll(); }
+  function issueSession(bindingId?: string, expiresAt?: number) {
+    if (closed || !webOrigin) throw new Error('LOCAL_WEB_ACCESS_DISABLED');
+    if (bindingId !== undefined && (typeof bindingId !== 'string' || !bindingId || bindingId.length > 1024)) {
+      throw new TypeError('INVALID_LOCAL_ACCESS_BINDING');
+    }
+    if (expiresAt !== undefined && (!Number.isSafeInteger(expiresAt) || expiresAt <= now())) {
+      throw new TypeError('INVALID_LOCAL_ACCESS_EXPIRY');
+    }
+    prune();
+    if (sessions.size >= maxSessions) throw new Error('LOCAL_WEB_SESSION_LIMIT');
+    const token = opaque();
+    const context = Object.freeze({ id: opaque(), origin: webOrigin, runtimeScope: scope(),
+      expiresAt: Math.min(now() + sessionTtl, expiresAt ?? Number.MAX_SAFE_INTEGER),
+      ...(bindingId === undefined ? {} : { bindingId }) });
+    const record = { token, context };
+    sessions.set(context.id, record); tokens.set(token, record);
+    return Object.freeze({ token, expiresAt: context.expiresAt, id: context.id });
+  }
+  function reuseSession(bindingId: string, minimumRemainingMs = 60_000) {
+    prune();
+    for (const record of sessions.values()) {
+      if (record.context.bindingId === bindingId && record.context.expiresAt - now() > minimumRemainingMs) {
+        return Object.freeze({ token: record.token, expiresAt: record.context.expiresAt, id: record.context.id });
+      }
+    }
+  }
+  function bindSession(id: string, bindingId: string, expiresAt?: number): boolean {
+    if (!isSessionActive(id) || typeof bindingId !== 'string' || !bindingId || bindingId.length > 1024
+        || expiresAt !== undefined && (!Number.isSafeInteger(expiresAt) || expiresAt <= now())) return false;
+    const record = sessions.get(id)!;
+    if (record.context.bindingId && record.context.bindingId !== bindingId) return false;
+    record.context = Object.freeze({ ...record.context, bindingId,
+      expiresAt: Math.min(record.context.expiresAt, expiresAt ?? Number.MAX_SAFE_INTEGER) });
+    return true;
+  }
+  function revokeBoundSessions(bindingId: string) {
+    for (const [id, record] of sessions) {
+      if (record.context.bindingId === bindingId) { sessions.delete(id); tokens.delete(record.token); }
+    }
+  }
   function issuePairingCode(): string {
     if (closed || !webOrigin) throw new Error('LOCAL_WEB_ACCESS_DISABLED');
     pairingCode = { value: opaque(), expiresAt: now() + codeTtl, attempts: 0, scope: scope() };
@@ -144,7 +206,7 @@ export function createLocalWebAccess(options: LocalWebAccessOptions) {
   }
   function sessionFor(req: IncomingMessage): LocalWebSession | undefined {
     const context = authorized.get(req);
-    return context && isSessionActive(context.id) ? context : undefined;
+    return context && isSessionActive(context.id) ? sessions.get(context.id)?.context : undefined;
   }
   function isRequestActive(req: IncomingMessage): boolean {
     if (!authorized.has(req)) return false;
@@ -158,6 +220,8 @@ export function createLocalWebAccess(options: LocalWebAccessOptions) {
   function permittedPath(path: string, method: string) {
     if (path === options.pairingPath) return method === 'POST';
     if (path === options.revocationPath) return method === revocationMethod;
+    const route = extraRoutes.get(path);
+    if (route) return method === route.method;
     return options.allowPath(path, method);
   }
   function reply(res: ServerResponse, status: number, code: string) {
@@ -215,14 +279,11 @@ export function createLocalWebAccess(options: LocalWebAccessOptions) {
       return reply(res, 401, 'PAIRING_REJECTED');
     }
     pairingCode = undefined;
-    prune();
-    if (sessions.size >= maxSessions) return reply(res, 429, 'LOCAL_WEB_SESSION_LIMIT');
-    const token = opaque();
-    const context = Object.freeze({ id: opaque(), origin: webOrigin!, runtimeScope: currentScope, expiresAt: now() + sessionTtl });
-    const record = { token, context };
-    sessions.set(context.id, record); tokens.set(token, record);
+    let issued: ReturnType<typeof issueSession>;
+    try { issued = issueSession(); }
+    catch { return reply(res, 429, 'LOCAL_WEB_SESSION_LIMIT'); }
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Pragma': 'no-cache' });
-    res.end(JSON.stringify({ token, expiresAt: context.expiresAt }));
+    res.end(JSON.stringify({ token: issued.token, expiresAt: issued.expiresAt }));
     return true;
   }
 
@@ -275,18 +336,25 @@ export function createLocalWebAccess(options: LocalWebAccessOptions) {
       return reply(res, 403, 'WEB_PATH_REJECTED');
     }
     if (path === options.pairingPath) return exchange(req, res);
+    const route = extraRoutes.get(path);
+    if (route && !route.authenticated) { await route.handle(req, res); return true; }
     const token = req.headers[sessionHeader];
     const record = typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token) ? tokens.get(token) : undefined;
     if (!record || !isSessionActive(record.context.id)) return reply(res, 401, 'LOCAL_WEB_SESSION_REQUIRED');
     if (path === options.revocationPath) {
       sessions.delete(record.context.id); tokens.delete(record.token);
+      // Remove live authority before an asynchronous revocation callback can yield.
+      try { await options.onSessionRevoked?.(record.context); }
+      catch { return reply(res, 503, 'LOCAL_WEB_REVOCATION_UNAVAILABLE'); }
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ disconnected: true }));
       return true;
     }
     authorized.set(req, record.context);
+    if (route) { await route.handle(req, res, record.context); return true; }
     return false;
   }
 
-  return Object.freeze({ handle, sessionFor, isRequestActive, issuePairingCode, revokeAll, close, isSessionActive });
+  return Object.freeze({ handle, sessionFor, isRequestActive, issuePairingCode, revokeAll, close, isSessionActive,
+    issueSession, reuseSession, bindSession, revokeBoundSessions });
 }
