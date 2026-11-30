@@ -1,3 +1,4 @@
+<!-- @editedBy YAONG1230 2026-11-30: memory feedback background -->
 <!-- @editedBy SherrySherry 2026-11-24 -->
 <!-- @editedBy YAONG1230 2026-11-23 -->
 <!-- @editedBy YAONG1230 2026-11-19: header launcher assets -->
@@ -242,7 +243,20 @@
         .haema-preview-group { width: calc(100% - 16px); max-width: 663.84px; min-width: 0; margin: 0 0 8px 16px; flex: 0 0 auto; }
         .haema-preview { position: relative; width: 100%; min-height: 146.58px; padding: 0; background: transparent; box-shadow: none; }
         .haema-preview-background { position: absolute; left: 1.8132%; top: -2.5px; width: 97.5786%; height: calc(100% - 3px); background: url("Resources/haema-design/haema-preview-background.svg") left top / 100% 100% no-repeat; pointer-events: none; }
-        .haema-preview-background::before { content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none; -webkit-backdrop-filter: blur(3.5px); backdrop-filter: blur(3.5px); -webkit-mask: url("Resources/haema-design/haema-preview-background.svg") center / 100% 100% no-repeat; mask: url("Resources/haema-design/haema-preview-background.svg") center / 100% 100% no-repeat; mask-mode: alpha; }
+        .haema-preview-background::before {
+            content: "";
+            position: absolute;
+            z-index: -1;
+            inset: 0;
+            pointer-events: none;
+            /* Through the 70% alpha mask, this tint raises the original 70% fill to 75%. */
+            background-color: rgb(255 250 222 / 24%);
+            -webkit-backdrop-filter: blur(8px);
+            backdrop-filter: blur(8px);
+            -webkit-mask: url("Resources/haema-design/haema-preview-background.svg") center / 100% 100% no-repeat;
+            mask: url("Resources/haema-design/haema-preview-background.svg") center / 100% 100% no-repeat;
+            mask-mode: alpha;
+        }
         .haema-preview-avatar { position: absolute; z-index: 1; left: 4.8231%; top: 65.58px; width: 12.4074%; aspect-ratio: 82.3647 / 82.36; transform: translateY(-50%); background: var(--sent-strong); -webkit-mask: url("Resources/haema-design/haema-preview-avatar-mask.svg") center / contain no-repeat; mask: url("Resources/haema-design/haema-preview-avatar-mask.svg") center / contain no-repeat; pointer-events: none; }
         .haema-preview-avatar img { position: absolute; left: -.3885%; top: -.3885%; width: 88.6302%; height: 160.272%; object-fit: cover; }
         .haema-preview-content { position: relative; z-index: 2; margin-left: 20%; padding: 20px 7% 30px 0; min-width: 0; color: var(--ink); }
