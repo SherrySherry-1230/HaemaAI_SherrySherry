@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-11-30
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-23: verify the active API profile only on a new model reply.
 // @editedBy YAONG1230 2026-11-22
@@ -125,10 +126,26 @@ window.HAEMA_TEST_HOST = (() => {
     }
     // The turn journal is authoritative for writes. A changed list size cannot
     // distinguish new memories from updates, retries, or other open sessions.
+    const count = value => Number.isSafeInteger(value) && value >= 0;
+    function readV5Outcome(value) {
+        if (!object(value) || !count(value.savedCount) || !count(value.pendingCount)) return null;
+        const expected = value.pendingCount > 0
+            ? (value.savedCount > 0 ? 'partial' : 'needs_information')
+            : (value.savedCount > 0 ? 'saved' : 'no_candidates');
+        if (value.status !== expected) return null;
+        return { status: value.status, savedCount: value.savedCount, pendingCount: value.pendingCount };
+    }
+    function memoryResultText(memory) {
+        const outcome = readV5Outcome(memory?.v5);
+        if (!outcome) return '';
+        const label = { saved: '저장 완료', partial: '일부 처리 미완료', needs_information: '추가 정보 필요', no_candidates: '후보 없음' }[outcome.status];
+        return `v5 쩜 · ${label} · 저장 ${outcome.savedCount}개 · 정보 보완 대기 ${outcome.pendingCount}개`;
+    }
     function readMemoryOutcome(memory) {
-        const count = value => Number.isSafeInteger(value) && value >= 0;
         if (!object(memory)) return null;
         const result = {};
+        const v5 = readV5Outcome(memory.v5);
+        if (v5) result.v5 = v5;
         const intro = memory.introduction;
         if (object(intro) && ['ready', 'partial', 'failed'].includes(intro.status) &&
             Number.isSafeInteger(intro.revision) && intro.revision > 0) {
@@ -136,7 +153,7 @@ window.HAEMA_TEST_HOST = (() => {
                 ...(intro.code === 'INTRODUCTION_TOO_LONG' ? { tooLong: true } : {}),
                 ...(count(intro.storedCount) ? { storedCount: intro.storedCount } : {}) };
         }
-        if (!['saved', 'partial'].includes(memory.status) || !count(memory.storedCount)) return result.introduction ? result : null;
+        if (!['saved', 'partial'].includes(memory.status) || !count(memory.storedCount)) return result.introduction || v5 ? result : null;
         Object.assign(result, { status: memory.status, storedCount: memory.storedCount });
         for (const field of ['draftCount', 'failedSummaries']) if (count(memory[field])) result[field] = memory[field];
         if (count(memory.rejectedDraftCount) && memory.rejectedDraftCount <= result.draftCount) result.rejectedDraftCount = memory.rejectedDraftCount;
@@ -160,10 +177,10 @@ window.HAEMA_TEST_HOST = (() => {
             ...(turn.timeZone === undefined ? {} : { timeZone: turn.timeZone }),
             ...(turn.state === 'complete' ? { reply: { text: turn.reply.text, usage: turn.reply.usage } } : {}),
             ...(turn.error ? { error: { code: turn.error.code } } : {}), ...(turn.calendar ? { calendar: turn.calendar } : {}) }));
-        session.turns = result.turns.flatMap(turn => [{ role: 'user', content: turn.text },
+        session.turns = session.records.flatMap(turn => [{ role: 'user', content: turn.text },
             ...(turn.state === 'complete' && turn.reply.text ? [{ role: 'assistant', content: turn.reply.text, turnId: turn.turnId }] : []),
             ...(turn.state === 'failed' ? [{ role: 'status', turnId: turn.turnId, content: turn.error?.code === 'UNAVAILABLE'
-                ? (turn.memory?.status === 'saved' || turn.memory?.status === 'partial'
+                ? (turn.memory?.status === 'saved' || turn.memory?.status === 'partial' || turn.memory?.v5
                     ? '기억 처리 후 호스트 답변을 완료하지 못했어요. 이 메시지는 쩜통에 남아 있어요.'
                     : '메시지를 받은 뒤 대화 처리를 완료하지 못했어요. 이 메시지는 쩜통에 남아 있어요.')
                 : message(turn.error?.code) }] : [])]);
@@ -407,6 +424,6 @@ window.HAEMA_TEST_HOST = (() => {
         catch (error) { session.calendarNotice = message(error.code); }
         finally { session.calendarBusy = false; changed(session); }
     }
-    return { hosts, get state() { return active || idle; }, loadHosts, activate, reset, send, retry, refresh, setDraft,
+    return { hosts, get state() { return active || idle; }, loadHosts, activate, reset, send, retry, refresh, setDraft, memoryResultText,
         calendarStatus, connectCalendar, disconnectCalendar };
 })();

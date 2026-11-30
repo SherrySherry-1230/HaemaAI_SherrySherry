@@ -110,19 +110,31 @@ export class FileJJumV5Store {
     return this.directory(this.bucket, create);
   }
 
-  private readFile(filename: string, scopedOwnerId?: string): DiskRecord {
+  private readFile(filename: string, scopedOwnerId?: string): DiskRecord;
+  private readFile(filename: string, scopedOwnerId: string, skipUnreadableLegacy: boolean): DiskRecord | null;
+  private readFile(filename: string, scopedOwnerId?: string, skipUnreadableLegacy = false): DiskRecord | null {
     let fd: number | undefined;
     try {
       fd = fs.openSync(filename, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
       if (!fs.fstatSync(fd).isFile()) throw new FileJJumV5StoreError('corrupt', 'A JJum record must be a regular file');
       const bytes = fs.readFileSync(fd);
-      const raw: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      let raw: unknown;
+      try { raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
+      catch (cause) {
+        // v5 저장소가 발급한 파일은 손상되어도 조회에서 조용히 제외하지 않는다.
+        if (skipUnreadableLegacy && !/-[a-f0-9]{64}\.jj$/.test(path.basename(filename))) return null;
+        throw cause;
+      }
+      const legacy = !object(raw) || raw.schemaVersion === undefined || (typeof raw.schemaVersion === 'number'
+        && Number.isSafeInteger(raw.schemaVersion) && raw.schemaVersion >= 1 && raw.schemaVersion <= 4);
       if (!object(raw) || typeof raw.ownerId !== 'string' || !raw.ownerId.trim()) {
+        if (skipUnreadableLegacy && legacy) return null;
         throw new FileJJumV5StoreError('corrupt', 'A stored JJum has no valid identity');
       }
       // 소유자가 식별된 다른 사용자의 손상 자료는 현재 사용자의 처리를 막지 않는다.
       if ((scopedOwnerId === undefined || raw.ownerId === scopedOwnerId)
         && (typeof raw.jjumId !== 'string' || !raw.jjumId.trim())) {
+        if (skipUnreadableLegacy && legacy) return null;
         throw new FileJJumV5StoreError('corrupt', 'A stored JJum has no valid identity');
       }
       return { filename, raw, etag: hash(bytes) };
@@ -132,7 +144,7 @@ export class FileJJumV5Store {
     } finally { if (fd !== undefined) fs.closeSync(fd); }
   }
 
-  private scan(ownerId: string): DiskRecord[] {
+  private scan(ownerId: string, skipUnreadableLegacy = false): DiskRecord[] {
     if (!this.ensureBucket(false)) return [];
     const records: DiskRecord[] = [];
     const seen = new Set<string>();
@@ -141,8 +153,8 @@ export class FileJJumV5Store {
       if (!entry.isFile() || entry.isSymbolicLink()) {
         throw new FileJJumV5StoreError('corrupt', 'JJum paths must be regular files');
       }
-      const record = this.readFile(path.join(this.bucket, entry.name), ownerId);
-      if (record.raw.ownerId !== ownerId) continue;
+      const record = this.readFile(path.join(this.bucket, entry.name), ownerId, skipUnreadableLegacy);
+      if (!record || record.raw.ownerId !== ownerId) continue;
       const id = record.raw.jjumId as string;
       if (seen.has(id)) throw new FileJJumV5StoreError('corrupt', 'Duplicate stored JJum identity requires review');
       seen.add(id);
@@ -251,12 +263,14 @@ export class FileJJumV5Store {
     return record ? this.checked(record) : null;
   }
 
-  async list(ownerId: string): Promise<FileJJumV5Record[]> {
+  async list(ownerId: string, options?: { skipUnreadableLegacy?: boolean }): Promise<FileJJumV5Record[]> {
     identity(ownerId);
-    return this.scan(ownerId).filter(record => {
+    return this.scan(ownerId, options?.skipUnreadableLegacy === true).filter(record => {
       const version = record.raw.schemaVersion;
       // 기존 버전과 버전 없는 자료는 이 경로의 대상이 아니다. 문자열 등 손상된 버전은 추정하지 않는다.
-      return version !== undefined && !(Number.isInteger(version) && (version as number) <= 4);
+      if (version === undefined) return false;
+      const legacy = typeof version === 'number' && Number.isInteger(version) && version <= 4;
+      return !legacy || (options?.skipUnreadableLegacy === true && version < 1);
     }).map(record => this.checked(record));
   }
 

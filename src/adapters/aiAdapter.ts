@@ -70,6 +70,8 @@ export interface DraftMention {
 
 /** 대화에서 추출된 쩜(JJum) 초안 — 저장 전 단계 (병합·저장은 코어/호스트가 결정) */
 export interface ExtractedDraft {
+  /** Evidence identifies the subject as a current participant. This is separate from the speaker's role. */
+  referentRole?: 'user' | 'assistant';
   jjumName: string;
   type: string;
   aliases: string[];
