@@ -1037,12 +1037,11 @@ HAEMA_CONSOLE.seonDisplay = function(weight) {
 HAEMA_CONSOLE.displayRelations = function(jjum, fallback = []) {
     const relations = jjum.seons ?? fallback;
     if (jjum.schemaVersion !== 5 || !jjum.seons) return Array.isArray(relations) ? relations : [];
-    const groups = [['general', '일반'], ['parentChild', '부모·자식'], ['upperLower', '상위·하위']];
-    return groups.flatMap(([key, kind]) => {
-        const entries = relations[key];
+    return ['general', 'parentChild', 'upperLower'].flatMap(kind => {
+        const entries = relations[kind];
         return Array.isArray(entries) ? entries.filter(item => item && typeof item.targetId === 'string').map(item => ({
             targetId: item.targetId, label: item.label, kind,
-            weight: key === 'upperLower' ? item.receivedWeight : item.weight
+            weight: kind === 'upperLower' ? item.receivedWeight : item.weight
         })) : [];
     });
 };
@@ -1089,7 +1088,7 @@ function displayLayaReason(reason) {
 // Only the owner's expanded memory view presents access. Host previews receive their own projection.
 function memoryAccessFields(jjum, ownerId) {
     if (!ownerId || ownerId !== jjum.ownerId) return [];
-    const field = value => [['기억 접근', value]];
+    const field = value => [['memoryAccess', value]];
     const legacy = jjum.schemaVersion === 4 ? jjum.context?.hostAccess : undefined;
     const oldAccess = jjum.schemaVersion === 5 ? jjum.visibility : legacy?.visibility;
     const declarations = [jjum.memoryAccess, oldAccess].filter(value => value !== undefined);
@@ -1121,8 +1120,9 @@ function layaReviewFields(tag) {
     const review = ['pending', 'reviewed', 'failed'].includes(tag?.state) ? tag.state : 'unavailable';
     const verdict = Object.hasOwn(verdictNames, tag?.verdict) ? verdictNames[tag.verdict] : tag?.verdict;
     return [
-        ['라야 검토', review + (review === 'reviewed' && verdict ? ' · ' + verdict : '')],
-        ['검토 사유', displayLayaReason(tag?.reason)]
+        ['layaTag.state', review],
+        ['layaTag.verdict', review === 'reviewed' ? verdict : null],
+        ['layaTag.reason', displayLayaReason(tag?.reason)]
     ];
 }
 
@@ -1135,25 +1135,25 @@ HAEMA_CONSOLE.renderJJumDetails = function(jjum) {
         ? reviewedAt.toLocaleString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) : null;
     const statusLabels = { active: '활성', resting: '휴면', archived: '보관', merged: '병합' };
     const details = [
-        ['쩜 파워', power === null ? '미계산' : power < 1 ? '확인 필요' : power],
+        ['jjumPower', power ?? '미계산'],
         ...memoryAccessFields(jjum, this.getConversationScope()?.ownerId),
         ...layaReviewFields(tag),
-        ['검토 시각', reviewTime],
-        ['쩜 상태', Object.hasOwn(statusLabels, jjum.status) ? statusLabels[jjum.status] : null],
-        ['언급 횟수', jjum.mentionCount], ['회상 횟수', jjum.recallCount],
-        ['언급 적합도', jjum.mentionSuitability],
-        ['최근 언급', jjum.lastMentioned && this.formatDate(jjum.lastMentioned)],
-        ['최근 회상', jjum.lastRecalled && this.formatDate(jjum.lastRecalled)]
+        ['layaTag.timestamp', reviewTime],
+        ['status', Object.hasOwn(statusLabels, jjum.status) ? statusLabels[jjum.status] : null],
+        ['mentionCount', jjum.mentionCount], ['recallCount', jjum.recallCount],
+        ['mentionSuitability', jjum.mentionSuitability],
+        ['lastMentioned', jjum.lastMentioned && this.formatDate(jjum.lastMentioned)],
+        ['lastRecalled', jjum.lastRecalled && this.formatDate(jjum.lastRecalled)]
     ];
     const typeFields = jjum.typeDetails && typeof jjum.typeDetails === 'object' && !Array.isArray(jjum.typeDetails)
         ? Object.entries(jjum.typeDetails) : [];
     const typeDetails = typeFields.length
-        ? '<section class="detail-section"><h3 class="detail-label">타입별 정보</h3><dl class="jjum-detail-fields">' +
+        ? '<section class="detail-section"><h3 class="detail-label">typeDetails</h3><dl class="jjum-detail-fields">' +
             typeFields.map(([label, value]) => '<dt>' + escape(label) + '</dt><dd>' +
                 escape(typeof value === 'object' ? JSON.stringify(value) : value) + '</dd>').join('') + '</dl></section>'
         : '';
     return '<dl class="jjum-detail-fields">' + details.filter(([, value]) => value != null && value !== '')
-        .map(([label, value]) => '<dt>' + label + '</dt><dd' + (label === '쩜 파워' && power !== null ? ' title="' + power + '"' : '') + '>' + escape(value) + '</dd>').join('') + '</dl>' + typeDetails;
+        .map(([label, value]) => '<dt>' + label + '</dt><dd' + (label === 'jjumPower' && power !== null ? ' title="' + power + '"' : '') + '>' + escape(value) + '</dd>').join('') + '</dl>' + typeDetails;
 };
 
 // Display only the progress of submitted turns in the selected storage, host and conversation.
@@ -1319,11 +1319,11 @@ HAEMA_CONSOLE.renderJJumListSection = function() {
         const tags = Array.isArray(jjum.jjtags) ? jjum.jjtags : Array.isArray(jjum.tags) ? jjum.tags : [];
         const types = Array.isArray(jjum.type) ? jjum.type : jjum.type ? [jjum.type] : [];
         const metadata = [
-            ...aliases.map(alias => ({ label: '별명', text: alias })),
-            ...types.filter(type => typeof type === 'string' && type).map(type => ({ label: '타입', text: type })),
-            ...tags.map(tag => ({ label: '태그', text: tag }))
+            ...aliases.map(alias => ({ label: 'aliases', text: alias })),
+            ...types.filter(type => typeof type === 'string' && type).map(type => ({ label: 'type', text: type })),
+            ...tags.map(tag => ({ label: 'jjtags', text: tag }))
         ];
-        const chip = item => '<span class="jjum-chip is-' + ({ '별명': 'alias', '타입': 'type', '태그': 'tag' })[item.label] + '" style="--chip-outline:url(\'Resources/haema-design/' + parts[2] + '\')"><span>' + item.label + ' · ' + escape(item.text) + '</span></span>';
+        const chip = item => '<span class="jjum-chip is-' + ({ aliases: 'alias', type: 'type', jjtags: 'tag' })[item.label] + '" style="--chip-outline:url(\'Resources/haema-design/' + parts[2] + '\')"><span>' + item.label + ' · ' + escape(item.text) + '</span></span>';
         const metadataHtml = metadata.map(chip).join('');
         const nameHtml = '<span class="jjum-name" style="--name-shape:url(\'Resources/haema-design/' + parts[1] + '\')"><span>' + escape(name) + '</span></span>';
         const recall = selectedResult || scoreById.size ? undefined : submittedScores.get(jjum.jjumId);
@@ -1343,25 +1343,27 @@ HAEMA_CONSOLE.renderJJumListSection = function() {
             const references = (Array.isArray(event.refJJumIds) ? event.refJJumIds : [])
                 .map(targetId => jjums.find(item => item.jjumId === targetId)?.jjumName || '목록 밖의 쩜');
             return '<p class="detail-text">' + (dateLabel != null && dateLabel !== '' ? '<span class="jjum-event-date">' + escape(dateLabel) + '</span> ' : '') + escape(event.summary) +
-                (references.length ? '<span class="jjum-event-references">함께한 쩜: ' + references.map(escape).join(' · ') + '</span>' : '') + '</p>';
+                (references.length ? '<span class="jjum-event-references">refJJumIds · ' + references.map(escape).join(' · ') + '</span>' : '') + '</p>';
         }).join('');
         const seons = this.displayRelations(jjum).filter(relation => relation && typeof relation === 'object').map(relation => {
             const target = jjums.find(item => item.jjumId === relation.targetId);
-            const display = this.seonDisplay(relation.weight);
+            const weightField = relation.kind === 'upperLower' ? 'receivedWeight' : 'weight';
+            const strength = relation.kind && Number.isFinite(relation.weight)
+                ? weightField + ' ' + relation.weight : this.seonDisplay(relation.weight).label;
             return '<div class="seon-item"><span class="seon-target">' + escape(target?.jjumName || '목록 밖의 쩜') + '</span><span class="seon-label">' + escape([relation.kind, relation.label].filter(Boolean).join(' · ') || '연결') + '</span>' +
-                '<span class="seon-strength">' + escape(relation.kind && Number.isFinite(relation.weight) ? '가중치 ' + relation.weight : display.label) + '</span></div>';
+                '<span class="seon-strength">' + escape(strength) + '</span></div>';
         }).join('');
         const regionKey = Array.from(id, char => char.codePointAt(0).toString(16)).join('-');
         const detailsId = 'jjum-content-' + regionKey;
         const actions = jjum.schemaVersion === 5 ? '' :
             '<div class="card-actions"><button class="card-action" type="button" data-action="edit">수정</button><button class="card-action" type="button" data-action="hide">목록에서 숨기기</button></div>';
-        const detailsHtml = isExpanded ? '<div class="jjum-card-content"><div class="jjum-content-scroll" id="' + detailsId + '" tabindex="0" role="region" aria-label="' + escape(name) + ' 내용" data-scroll-key="jjum-body:' + escape(id) + '"><div class="jjum-content-summary">' + summary + '</div>' +
+        const detailsHtml = isExpanded ? '<div class="jjum-card-content"><div class="jjum-content-scroll" id="' + detailsId + '" tabindex="0" role="region" aria-label="' + escape(name) + ' 내용" data-scroll-key="jjum-body:' + escape(id) + '"><h3 class="detail-label">summary</h3><div class="jjum-content-summary">' + summary + '</div>' +
             this.renderJJumDetails(jjum) +
-            (facts ? '<section class="detail-section"><h3 class="detail-label">사실</h3>' + facts + '</section>' : '') +
+            (facts ? '<section class="detail-section"><h3 class="detail-label">facts</h3>' + facts + '</section>' : '') +
             (globalThis.HAEMA_SOURCE_HISTORY?.render(jjum) || '') +
-            (events ? '<section class="detail-section"><h3 class="detail-label">사건</h3>' + events + '</section>' : '') +
-            (seons ? '<section class="detail-section"><h3 class="detail-label">쩜선 연결</h3><div class="seons-list">' + seons + '</div></section>' : '') +
-            '<div class="jjum-meta">' + (states[state] ? escape(states[state]) + ' · ' : '') + escape(this.formatDate(jjum.firstSeen)) + (jjum.pinned ? ' · 고정' : '') + '</div>' +
+            (events ? '<section class="detail-section"><h3 class="detail-label">events</h3>' + events + '</section>' : '') +
+            (seons ? '<section class="detail-section"><h3 class="detail-label">seons</h3><div class="seons-list">' + seons + '</div></section>' : '') +
+            '<div class="jjum-meta">' + (states[state] ? escape(states[state]) + ' · ' : '') + 'firstSeen · ' + escape(this.formatDate(jjum.firstSeen)) + (jjum.pinned ? ' · pinned · 고정' : '') + '</div>' +
             actions + '</div></div>' : '';
         return '<article class="jjum-card state-' + state + (lightParts ? ' has-light-card-parts' : '') + (isExpanded ? ' is-expanded' : '') + '" data-jjum-id="' + escape(id) + '">' +
             '<span class="jjum-card-art" data-card-shape="' + shapeAsset + '" style="--card-shape:url(\'Resources/haema-design/jjum-display/' + shapeAsset + '\')" aria-hidden="true"></span>' +

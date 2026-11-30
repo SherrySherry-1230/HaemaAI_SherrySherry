@@ -24,7 +24,7 @@ window.HAEMA_SOURCE_HISTORY = (() => {
 
     function render(jjum) {
         if (!Array.isArray(jjum.editHistory) || !jjum.editHistory.length) {
-            return '<section class="detail-section"><h3 class="detail-label">출처·수정 이력</h3><p class="detail-text">기록된 이력이 없어요.</p></section>';
+            return '<section class="detail-section"><h3 class="detail-label">editHistory</h3><p class="detail-text">기록된 이력이 없어요.</p></section>';
         }
         const rows = jjum.editHistory.map((entry, index) => {
             if (!entry || typeof entry !== 'object') return '';
@@ -38,7 +38,7 @@ window.HAEMA_SOURCE_HISTORY = (() => {
                 : '<span class="jjum-source-unlinked">연결된 원문 없음</span>';
             return '<li>' + action + ' · ' + actor + ' <time>' + when + '</time>' + source + '</li>';
         }).reverse().join('');
-        return rows ? '<section class="detail-section"><h3 class="detail-label">출처·수정 이력</h3><ol class="jjum-source-history">' + rows + '</ol></section>' : '';
+        return rows ? '<section class="detail-section"><h3 class="detail-label">editHistory</h3><ol class="jjum-source-history">' + rows + '</ol></section>' : '';
     }
 
     function isCurrent(view) {
