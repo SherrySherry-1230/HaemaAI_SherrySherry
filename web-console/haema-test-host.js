@@ -172,12 +172,13 @@ window.HAEMA_TEST_HOST = (() => {
         if (pendingTurn && (pendingTurn.text !== session.pending.text ||
             (session.pending.timeZone !== undefined && pendingTurn.timeZone !== undefined && pendingTurn.timeZone !== session.pending.timeZone))) throw new Error('turn conflict');
         if (result[httpStatus] === 202 && (!pendingTurn || pendingTurn.state !== 'pending')) throw Object.assign(new Error('invalid accepted response'), { code: 'HOST_RESPONSE_INVALID' });
+        session.memoryProgress = Array.isArray(result.memoryProgress) ? result.memoryProgress : null;
         session.records = result.turns.map(turn => ({ turnId: turn.turnId, text: turn.text, state: turn.state,
             memory: readMemoryOutcome(turn.memory),
             ...(turn.timeZone === undefined ? {} : { timeZone: turn.timeZone }),
             ...(turn.state === 'complete' ? { reply: { text: turn.reply.text, usage: turn.reply.usage } } : {}),
             ...(turn.error ? { error: { code: turn.error.code } } : {}), ...(turn.calendar ? { calendar: turn.calendar } : {}) }));
-        session.turns = session.records.flatMap(turn => [{ role: 'user', content: turn.text },
+        session.turns = session.records.flatMap(turn => [{ role: 'user', content: turn.text, turnId: turn.turnId },
             ...(turn.state === 'complete' && turn.reply.text ? [{ role: 'assistant', content: turn.reply.text, turnId: turn.turnId }] : []),
             ...(turn.state === 'failed' ? [{ role: 'status', turnId: turn.turnId, content: turn.error?.code === 'UNAVAILABLE'
                 ? (turn.memory?.status === 'saved' || turn.memory?.status === 'partial' || turn.memory?.v5
@@ -249,6 +250,7 @@ window.HAEMA_TEST_HOST = (() => {
             if (!Object.entries(scope).every(([key, value]) => result[key] === value) || result.ready !== true) {
                 throw Object.assign(new Error('invalid readiness'), { code: 'HOST_RESPONSE_INVALID' });
             }
+            session.inputSnapshots = result.inputSnapshots === true;
             session.hostReady = true;
             session.readinessNotice = '';
             return true;
@@ -274,15 +276,24 @@ window.HAEMA_TEST_HOST = (() => {
     }
     function activate(scope, hostId, onChange) {
         notify = onChange;
-        try { active = getSession(scope, hostId) || getUnconnectedDraft(hostId); }
-        catch { active = null; idle.status = '대화 식별자 또는 임시 입력을 읽지 못했어요. 기존 기록을 보존하고 전송을 멈췄어요.'; changed(null); return; }
+        try {
+            const next = getSession(scope, hostId) || getUnconnectedDraft(hostId);
+            if (next !== active) finishObservation(active, 'closed');
+            active = next;
+        }
+        catch { finishObservation(active, 'closed'); active = null; idle.status = '대화 식별자 또는 임시 입력을 읽지 못했어요. 기존 기록을 보존하고 전송을 멈췄어요.'; changed(null); return; }
         if (!active) { idle.status = '저장소를 연결하면 호스트와 대화할 수 있어요.'; return; }
         const session = active;
         if (session.unconnected) { changed(session); return; }
         refresh(session);
         if (hostId === 'schedule') calendarStatus(session);
     }
-    function reset() { active = null; notify = null; for (const session of sessions.values()) clearTimeout(session.timer); }
+    function reset() {
+        finishObservation(active, 'closed');
+        active = null; notify = null;
+        for (const session of sessions.values()) clearTimeout(session.timer);
+    }
+    window.addEventListener?.('pagehide', () => finishObservation(active, 'closed'));
     async function loadHosts() {
         if (!active?.scope) return catalogReady;
         if (catalogRequest) return catalogRequest;
@@ -307,8 +318,99 @@ window.HAEMA_TEST_HOST = (() => {
         })();
         try { return await catalogRequest; } finally { catalogRequest = null; }
     }
+    // At most one delivery per editor is in flight. Local sampling and sending a turn never await it.
+    function deliverSnapshot(session, observer) {
+        const sample = observer.pending;
+        if (!sample || observer.inFlight) return;
+        observer.pending = null;
+        const app = globalThis.HAEMA_CONSOLE;
+        const current = app?.getConversationScope?.();
+        const connection = globalThis.HAEMA_LOCAL_CONNECTION?.status?.();
+        if (!session.inputSnapshots || !session.hostReady || !app?.isStorageReady?.() ||
+            connection?.connection !== 'connected' || !connection.aiReady || !session.scope ||
+            current?.storageId !== session.scope.storageId || current?.ownerId !== session.scope.ownerId) return;
+        observer.inFlight = true;
+        request('host.input.snapshot', { ...session.scope, ...sample })
+            .then(result => {
+                if (session !== active || session.observer !== observer || observer.inputId !== sample.inputId ||
+                    observer.text !== sample.text || result.inputId !== sample.inputId || result.revision !== sample.revision ||
+                    result.storageId !== session.scope.storageId || result.ownerId !== session.scope.ownerId ||
+                    result.hostId !== session.scope.hostId || result.conversationId !== session.scope.conversationId ||
+                    !['paused', 'inactive'].includes(observer.state) || observer.revision !== sample.revision && observer.revision !== sample.revision + 1 ||
+                    !Array.isArray(result.tentativeScores) || !result.tentativeScores.every(it =>
+                        typeof it?.jjumId === 'string' && Number.isFinite(it.score) && it.score >= 0 && it.score <= 1)) return;
+                session.draftRecall = {inputId: sample.inputId, text: sample.text, values: result.tentativeScores};
+                app.updateHostDraftScores?.(session);
+            })
+            .catch(() => {}) // A snapshot failure cannot invalidate a draft or retry a turn.
+            .finally(() => { observer.inFlight = false; deliverSnapshot(session, observer); });
+    }
+    function capture(session, observer) {
+        const { inputId, revision, text, state, at } = observer;
+        const sample = { inputId, revision, text, state, at };
+        // Older runners also observe changes in this tab; only capable runners receive them.
+        session.inputSnapshot = sample;
+        observer.pending = sample;
+        deliverSnapshot(session, observer);
+    }
+    function observe(text, state) {
+        if (!active || typeof text !== 'string') return;
+        const session = active;
+        let observer = session.observer;
+        if (!observer) {
+            observer = { inputId: crypto.randomUUID(), revision: 0, sampleTimer: null, lastSampleAt: null };
+            session.observer = observer;
+        }
+        if (observer.text === text && observer.state === state) return;
+        session.draftRecall = null;
+        globalThis.HAEMA_CONSOLE?.updateHostDraftScores?.(session);
+        const editedAt = Date.now();
+        Object.assign(observer, { text, state, at: editedAt, composing: state === 'composing', revision: observer.revision + 1 });
+        const editRevision = observer.revision;
+        clearTimeout(observer.idleTimer);
+        // Keep the sampling deadline while the user is still editing.
+        if (observer.sampleTimer === null) {
+            const sinceSample = observer.lastSampleAt === null ? 500 : editedAt - observer.lastSampleAt;
+            const delay = sinceSample >= 500 || sinceSample < 0 ? 500 : 500 - sinceSample;
+            observer.sampleTimer = setTimeout(() => {
+                observer.sampleTimer = null;
+                if (session !== active || session.observer !== observer) return;
+                observer.lastSampleAt = Date.now();
+                capture(session, observer);
+            }, delay);
+        }
+        if (state === 'cleared') return;
+        // The two one-shot deadlines are measured from the last edit, independently of the 500ms samples.
+        observer.idleTimer = setTimeout(() => {
+            if (session !== active || session.observer !== observer || observer.revision !== editRevision) return;
+            clearTimeout(observer.sampleTimer);
+            observer.sampleTimer = null;
+            Object.assign(observer, { state: 'paused', at: Date.now(), revision: editRevision + 1 });
+            capture(session, observer);
+            observer.idleTimer = setTimeout(() => {
+                if (session !== active || session.observer !== observer || observer.revision !== editRevision + 1) return;
+                Object.assign(observer, { state: 'inactive', at: Date.now(), revision: editRevision + 2 });
+                capture(session, observer);
+            }, Math.max(0, editedAt + 5000 - Date.now()));
+        }, 1000);
+    }
+    function finishObservation(session, state, text) {
+        const observer = session?.observer;
+        if (!observer) return;
+        clearTimeout(observer.sampleTimer);
+        clearTimeout(observer.idleTimer);
+        Object.assign(observer, { text: text ?? observer.text, state, at: Date.now(), revision: observer.revision + 1 });
+        capture(session, observer);
+        session.draftRecall = null;
+        globalThis.HAEMA_CONSOLE?.updateHostDraftScores?.(session);
+        session.inputSnapshot = null;
+        session.observer = null;
+    }
     function setDraft(text) {
         if (!active || typeof text !== 'string') return;
+        // IME can emit a final input with the same text as compositionend.
+        if (text !== active.draft || active.observer?.composing) observe(text, text ? 'editing' : 'cleared');
+        if (text === active.draft && !active.persistenceFailed) return;
         active.draft = text; active.draftRevision += 1;
         try {
             persist(active); active.persistenceFailed = false;
@@ -368,6 +470,8 @@ window.HAEMA_TEST_HOST = (() => {
         session.pending = { turnId: crypto.randomUUID(), text, ...(zone === undefined ? {} : { timeZone: zone }), draftRevision: session.draftRevision };
         session.draft = text; session.pollCount = 0;
         try { persist(session); } catch { session.pending = null; session.persistenceFailed = true; session.ready = false; session.status = '전송 식별자를 보관하지 못해 메시지를 보내지 않았어요.'; changed(session); return Promise.resolve(false); }
+        if (!session.observer) observe(text, 'editing');
+        finishObservation(session, 'submitted', text);
         const proof = typeof HAEMA_API_KEY_MODAL !== 'undefined' && HAEMA_API_KEY_MODAL.captureAiConnection();
         if (proof) sentWithProfile.set(session.pending, proof);
         return deliver(session);
@@ -424,6 +528,6 @@ window.HAEMA_TEST_HOST = (() => {
         catch (error) { session.calendarNotice = message(error.code); }
         finally { session.calendarBusy = false; changed(session); }
     }
-    return { hosts, get state() { return active || idle; }, loadHosts, activate, reset, send, retry, refresh, setDraft, memoryResultText,
+    return { hosts, get state() { return active || idle; }, loadHosts, activate, reset, send, retry, refresh, setDraft, observeComposition: text => observe(text, 'composing'), memoryResultText,
         calendarStatus, connectCalendar, disconnectCalendar };
 })();

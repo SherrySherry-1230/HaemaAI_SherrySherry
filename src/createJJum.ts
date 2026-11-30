@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-11-30
 // @editedBy SherrySherry 2026-10-10
 /** 쩜(JJum) 생성 헬퍼 — 스키마 v4 기본값을 채워 새 쩜을 만든다. */
 
@@ -18,6 +19,8 @@ export interface CreateJJumInput {
   /** 서비스별 자유 확장 — Haema는 내용을 해석하지 않는다 */
   meta?: Record<string, unknown>;
   now?: JJumTimestamp;
+  /** The initiating caller knows the actor and provenance. SDK-created records default to batch. */
+  creation?: Pick<JJumEditEntry, 'action' | 'by' | 'field' | 'memo' | 'evidence' | 'introductionRevision'>;
 }
 
 export function createJJum(input: CreateJJumInput): JJum {
@@ -41,8 +44,8 @@ export function createJJum(input: CreateJJumInput): JJum {
     pinned: false,
     status: 'active',
     mergedFrom: [] as string[],
-    editHistory: [] as JJumEditEntry[],
-    layaTag: pendingLayaTag(now, '새로 생성된 쩜의 검토를 기다립니다.'),
+    editHistory: [{ ...(input.creation ?? { action: 'create', by: 'batch' }), date: now }],
+    layaTag: pendingLayaTag(now, 'Waiting for the first review of this memory.'),
     meta: input.meta ?? {},
     ownerId: input.ownerId,
     sourceService: input.sourceService ?? 'unknown',

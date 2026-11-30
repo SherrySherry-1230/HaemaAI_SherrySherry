@@ -247,7 +247,10 @@
                     ? '자기소개를 자아쩜에 반영했어요. 다음 호스트 대화에서 소개 속 기억을 확인해요.'
                     : '자기소개가 저장됐어요.';
             preserveDraft(record, !record.dirty);
-            if (result.ok && result.userSelfJJum?.status === 'synced') record.listNeedsRefresh = true;
+            if (result.ok && result.userSelfJJum?.status === 'synced') {
+                record.listNeedsRefresh = true;
+                consoleApp.refreshSelfReview?.(record.scope, true);
+            }
             await refreshSavedJJum(consoleApp, record);
             if (onboarding && onboarding === consoleApp.introductionOnboarding && isOpen(consoleApp, record) &&
                 isCurrent(consoleApp, record) && !record.dirty && !retrySaved) {

@@ -495,7 +495,7 @@ export function createLocalConnectionClient(input, options = {}) {
 
   function invoke(operation, input = {}, { signal } = {}) {
     if (!descriptor.requestPath || typeof operation !== 'string' || operation.length > 128
-        || !/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*){0,3}$/.test(operation)) throw fail('INVALID_CONNECTION_OPERATION');
+        || (operation !== 'settings.ai-state' && !/^[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*){0,3}$/.test(operation))) throw fail('INVALID_CONNECTION_OPERATION');
     return request(descriptor.requestPath, { method: 'POST', json: { operation, input }, signal, accept: 'application/json',
       stage: operation === 'settings.status' ? 'settings-status' : 'operation' });
   }
