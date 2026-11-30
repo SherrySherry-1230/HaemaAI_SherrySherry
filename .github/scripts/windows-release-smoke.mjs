@@ -138,7 +138,10 @@ async function run() {
       },
     };
     const deps = {
-      inspect:(_root, options) => entry.inspectWebControlTarget(root,{launcher,...options}),
+      inspect:async (_root, options) => {
+        if (phase === 'REGISTER_SELECTED_STORAGE') await step('START_REGISTERED_STORAGE');
+        return entry.inspectWebControlTarget(root,{launcher,...options});
+      },
       assertRegistered:registration.assertWebControlRegistration,
       fetchImpl:async (url, init) => {
         const official = new URL(native.PUBLIC_SERVICE_URL);
