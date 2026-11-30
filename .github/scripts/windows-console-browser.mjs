@@ -1,4 +1,4 @@
-// @editedBy YAONG1230 2026-11-29
+// @editedBy YAONG1230 2026-11-30
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
@@ -80,7 +80,7 @@ export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, l
     };
     const checkStoreView = async (scope, onboarding) => {
       await waitFor(`
-        const [path, id, runner, folder, onboarding] = arguments;
+        const [path, id, runner, folder, onboarding, published] = arguments;
         const identity = globalThis.HAEMA_CONSOLE?.storageIdentity;
         if (identity?.storageRoot !== path || identity.storageId !== id || identity.launcherId !== runner) return false;
         const overlay = document.querySelector('#storageModalOverlay.active');
@@ -88,18 +88,22 @@ export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, l
         const label = confirmed?.textContent.trim();
         if (!onboarding) return label === '연결된 쩜통 위치 · ' + path;
         const next = overlay?.querySelector('#storageNextApi');
+        const nextLabel = next?.textContent.trim();
         return overlay?.querySelector('#storageModalTitle')?.textContent.trim() === '① 쩜통 연결' &&
           confirmed?.title === path && overlay.querySelector('#storageContinueAction')?.hidden === false &&
-          label === '연결됨 · ' + folder && next?.textContent.trim() === '다음 · ② API 연결' &&
+          label === '연결됨 · ' + folder && (nextLabel === '다음 · ② 🔑API 🔑연결' || (!published && nextLabel === '다음 · ② API 연결')) &&
           !next.disabled && next.getClientRects().length > 0;
-      `, 'WINDOWS_CONSOLE_WRONG_STORE', scope.storageRoot, scope.storageId, scope.launcherId, win32.basename(scope.storageRoot), onboarding);
+      `, 'WINDOWS_CONSOLE_WRONG_STORE', scope.storageRoot, scope.storageId, scope.launcherId, win32.basename(scope.storageRoot), onboarding, checkPublished);
     };
     const checkNext = async () => {
       if (!checkPublished) return;
       await click('#storageNextApi');
       await waitFor(`
+        const modal = document.querySelector('#modalOverlay.active');
         return !document.querySelector('#storageModalOverlay.active') && globalThis.HAEMA_CONSOLE?.modalMode === 'apiKey' &&
-          !!document.querySelector('#modalOverlay.active #modalApiModel')?.getClientRects().length;
+          modal?.querySelector('#modalTitle')?.textContent.trim() === '② 🔑API 🔑연결' &&
+          !!modal.querySelector('#modalApiKey')?.getClientRects().length &&
+          modal.querySelector('#modalModelGroup')?.hidden === true;
       `, 'WINDOWS_CONSOLE_API_STEP_NOT_OPEN');
     };
     const readScope = async () => {

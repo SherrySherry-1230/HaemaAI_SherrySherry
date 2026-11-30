@@ -1,3 +1,4 @@
+// @editedBy YAONG1230 2026-11-30: finish optional introduction during onboarding.
 // @editedBy SherrySherry 2026-11-19
 // @editedBy YAONG1230 2026-10-31: distinguish saved introductions from pending self-JJum updates
 // @editedBy YAONG1230 2026-10-28: original SVG nine-slice artwork; server label and dialog behavior preserved
@@ -59,13 +60,16 @@
     function message(consoleApp, record) {
         if (!record.scope || !identified(consoleApp, record)) return '저장소를 연결한 뒤 자기소개를 저장할 수 있어요. 입력은 이 탭에 보관해요.';
         if (!isCurrent(consoleApp, record)) return '연결된 저장소가 바뀌었어요. 입력은 이전 저장소의 초안으로 보관해요.';
-        if (!consoleApp.canUseIntroduction()) return '저장소와 AI 설정을 확인해 주세요. 작성 중인 소개는 이 탭에 보관해요.';
+        if (!consoleApp.canUseIntroduction()) return consoleApp.introductionOnboarding && consoleApp.isStorageReady() && consoleApp.apiConfigured
+            ? '지금 완료하면 작성한 소개는 이 탭에 초안으로 남아요. 재생 버튼으로 AI 대화 모드를 연 뒤 자기소개에서 저장해 주세요.'
+            : '저장소와 AI 설정을 확인해 주세요. 작성 중인 소개는 이 탭에 보관해요.';
         if (record.saving) return '자기소개를 저장하고 있어요.';
         if (record.loading) return '저장된 자기소개를 확인하고 있어요. 먼저 작성하셔도 괜찮아요.';
         const detail = record.error || record.notice;
         if (record.pendingRetry) return '자기소개와 호칭은 저장됐지만 자아쩜 반영은 아직 완료되지 않았어요. ' +
             (detail || '저장된 내용으로 다시 반영할 수 있어요.');
-        return detail || '이름이나 원하는 호칭, 기억해 줬으면 하는 내용을 자유롭게 적어주세요.';
+        return detail || (consoleApp.introductionOnboarding ? '자기소개는 선택 사항이에요. 비워 두고 완료해도 돼요.'
+            : '이름이나 원하는 호칭, 기억해 줬으면 하는 내용을 자유롭게 적어주세요.');
     }
     function refresh(consoleApp, record) {
         if (!isOpen(consoleApp, record)) return;
@@ -77,8 +81,9 @@
         const warning = document.getElementById('introductionDraftWarning');
         if (text) text.disabled = record.saving;
         if (save) {
-            save.disabled = !consoleApp.canUseIntroduction() || record.saving || record.loading || !record.loaded || !isCurrent(consoleApp, record) || !record.text.trim();
-            save.textContent = record.saving ? '저장 중…' :
+            save.disabled = !isCurrent(consoleApp, record) || record.saving || !canFinishWithoutSave(consoleApp, record) &&
+                (!consoleApp.canUseIntroduction() || record.loading || !record.loaded || !record.text.trim());
+            save.textContent = record.saving ? '저장 중…' : consoleApp.introductionOnboarding ? '완료' :
                 record.pendingRetry && record.text === record.pendingRetry.text ? '자아쩜 반영 다시 시도' : '저장';
         }
         if (reload) reload.disabled = record.loading || record.saving || !identified(consoleApp, record) || !isCurrent(consoleApp, record);
@@ -159,9 +164,10 @@
         const label = hasIntroduction ? '👤: ' + record.displayName : unconfirmed ? '👤: 확인 필요' : '👤: 자신을 소개해주세요';
         return '<button class="tool-button introduction-button' + (hasIntroduction ? ' is-connected' : '') + '" id="introductionBtn" type="button" data-unconfirmed="' + Boolean(unconfirmed) + '" aria-haspopup="dialog" title="' + consoleApp.escapeHtml(label) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover has-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-connected-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-label">' + consoleApp.escapeHtml(label) + '</span></button>';
     }
-    function open(consoleApp) {
+    function open(consoleApp, onboarding = false) {
         const record = currentRecord(consoleApp);
-        consoleApp.modalReturnFocus = consoleApp.getFocusReference(document.activeElement);
+        consoleApp.introductionOnboarding = onboarding ? {} : null;
+        consoleApp.modalReturnFocus = consoleApp.getFocusReference(onboarding ? document.getElementById('introductionBtn') : document.activeElement);
         consoleApp.modalMode = 'introduction';
         consoleApp.modalData = record;
         consoleApp.render();
@@ -205,9 +211,19 @@
         });
         refresh(consoleApp, record);
     }
+    function canFinishWithoutSave(consoleApp, record) {
+        return consoleApp.introductionOnboarding && (!record.dirty || !consoleApp.canUseIntroduction() &&
+            consoleApp.isStorageReady() && consoleApp.apiConfigured && !consoleApp.apiStatusUnconfirmed && !record.draftWarning);
+    }
     async function save(consoleApp, retrySaved = false) {
         const record = consoleApp.modalData;
-        if (!consoleApp.canUseIntroduction() || !record || record.saving || record.loading || !record.loaded || !isCurrent(consoleApp, record)) return;
+        const onboarding = consoleApp.introductionOnboarding;
+        if (!record || !isCurrent(consoleApp, record) || record.saving) return;
+        if (canFinishWithoutSave(consoleApp, record) && !retrySaved) {
+            consoleApp.closeModal();
+            return;
+        }
+        if (!consoleApp.canUseIntroduction() || record.loading || !record.loaded) return;
         const pending = record.pendingRetry;
         if (retrySaved && !pending) return;
         const retry = pending && (retrySaved || record.text === pending.text);
@@ -233,6 +249,11 @@
             preserveDraft(record, !record.dirty);
             if (result.ok && result.userSelfJJum?.status === 'synced') record.listNeedsRefresh = true;
             await refreshSavedJJum(consoleApp, record);
+            if (onboarding && onboarding === consoleApp.introductionOnboarding && isOpen(consoleApp, record) &&
+                isCurrent(consoleApp, record) && !record.dirty && !retrySaved) {
+                if (record.pendingRetry) consoleApp.statusText = '자기소개를 저장했어요. 자아쩜 반영 상태는 자기소개에서 확인할 수 있어요.';
+                consoleApp.closeModal();
+            }
         } catch (error) {
             record.error = error.code === 'INTRODUCTION_CONFLICT'
                 ? '저장된 소개가 바뀌었어요. 입력은 유지했으니 저장된 소개를 다시 확인한 뒤 저장해 주세요.'

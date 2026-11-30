@@ -1,3 +1,4 @@
+// @editedBy YAONG1230 2026-11-30: numbered API setup and introduction completion.
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-24
 // @editedBy YAONG1230 2026-11-23: guide first use from storage through API settings.
@@ -841,6 +842,18 @@ HAEMA_CONSOLE.renderPreviewUsage = function(meter) {
     return '<div class="haema-preview-live-usage">' + section.outerHTML + '</div>';
 };
 
+HAEMA_CONSOLE.currentInputRecall = function() {
+    const local = this.incrementalState;
+    const session = local?.session;
+    const target = [local?.draft, session?.draft, local?.entries?.at(-1)?.input, session?.submissions?.at(-1)]
+        .filter(Boolean).sort((a, b) => b.sequence - a.sequence || b.revision - a.revision)[0];
+    const scores = session?.recallScores;
+    const matches = !!target && !!scores && scores.inputId === target.inputId &&
+        scores.revision === target.revision && scores.generation === session.analysisGeneration;
+    return { target, matches, status: matches ? scores.status : 'uncomputed',
+        values: matches && scores.status === 'ready' ? scores.values : [] };
+};
+
 HAEMA_CONSOLE.renderHostPreview = function() {
     const host = this.selectedTestHost ? globalThis.HAEMA_TEST_HOST.state : null;
     const result = host ? null : this.getPreviewResult();
@@ -864,11 +877,12 @@ HAEMA_CONSOLE.renderHostPreview = function() {
     } else if (state === 'incremental') {
         const local = this.incrementalState;
         const session = local?.session;
-        const target = local?.draft || local?.entries?.at(-1)?.input || session?.draft || session?.submissions?.at(-1);
-        const matches = target && session?.recallScores?.inputId === target.inputId && session.recallScores.revision === target.revision;
-        const recall = matches ? session.recallScores.status : 'uncomputed';
-        const recallLabel = { uncomputed: '미계산', pending: '탐색 중', ready: '잠정 탐색 완료', error: '탐색 확인 필요' }[recall] || '결과 대기';
-        body = '<p class="haema-preview-summary">현재 입력의 회상 점수 <strong>—</strong> · ' + recallLabel + '</p>' +
+        const { target, matches, status: recall, values } = this.currentInputRecall();
+        const recallLabel = { uncomputed: '미계산', pending: '탐색 중', ready: '해당 쩜 없음', error: '탐색 확인 필요' }[recall] || '결과 대기';
+        const names = new Map(this.allJJums.map(jjum => [jjum.jjumId, jjum.jjumName || jjum.name]));
+        const displayScores = values.map(({ jjumId, score }) =>
+            this.escapeHtml(names.get(jjumId) || '목록 밖의 쩜') + ' <strong>' + this.escapeHtml(String(score)) + '</strong>');
+        body = '<p class="haema-preview-summary">현재 입력의 회상 점수 · ' + (displayScores.join(' · ') || recallLabel) + '</p>' +
             '<p class="haema-preview-summary">회상 전달 대기 · 호스트 답변은 실행하지 않았어요.</p>';
         const candidates = matches ? (session?.candidates || []).filter(candidate => candidate.inputId === target.inputId && candidate.revision === target.revision && candidate.generation === session.analysisGeneration) : [];
         if (candidates.length) body += '<p class="haema-preview-topics">입력 중 임시 후보 ' + candidates.length + '개 · 저장된 쩜과 구분해 보관 중</p>';
@@ -895,7 +909,8 @@ HAEMA_CONSOLE.renderHostPreview = function() {
                 const available = shapes.filter(shape => shape !== previous);
                 const shape = available[Math.floor(Math.random() * available.length)];
                 this.recallShapeHistory.set(key, shape);
-                return '<span class="haema-preview-chip" data-recall-shape="' + shape + '" style="--recall-shape:url(Resources/haema-design/irregular/shape-' + shape + '.svg)"><span class="haema-preview-chip-label">' + this.escapeHtml(name) + '</span></span>';
+                const label = name + (Number.isFinite(candidate.score) ? ' · ' + candidate.score : '');
+                return '<span class="haema-preview-chip" data-recall-shape="' + shape + '" title="' + this.escapeHtml(label) + '" style="--recall-shape:url(Resources/haema-design/irregular/shape-' + shape + '.svg)"><span class="haema-preview-chip-label">' + this.escapeHtml(label) + '</span></span>';
             }).join('') + '</div>';
         }
         if (topics.length) {
@@ -945,8 +960,45 @@ HAEMA_CONSOLE.seonDisplay = function(weight) {
     return { weight, label: '연결 강도 ' + weight };
 };
 
+HAEMA_CONSOLE.jjumDisplaySummary = function(jjum) {
+    // Older summaries sometimes include this status as a separate sentence or leading clause.
+    // Only omit that explicit annotation from the card; keep the stored text available for editing.
+    return String(jjum.summary || '').replace(/(^|[.!?。]\s+)(?:이|해당) 쩜은 (?:현재 )?(?:라야 )?검토 대기 (?:중이며,\s*|중입니다\.\s*)/gu, '$1').trim();
+};
+
+HAEMA_CONSOLE.renderJJumDetails = function(jjum) {
+    const escape = value => this.escapeHtml(String(value));
+    const power = Number.isFinite(jjum.jjumPower) ? jjum.jjumPower : null;
+    const tag = jjum.layaTag;
+    const reviewLabels = { pending: '검토 대기', reviewed: '검토 완료', failed: '검토 실패' };
+    const review = Object.hasOwn(reviewLabels, tag?.state) ? reviewLabels[tag.state] : '상태 미제공';
+    const statusLabels = { active: '활성', resting: '휴면', archived: '보관', merged: '병합' };
+    let powerLabel = '미제공';
+    if (power !== null) {
+        powerLabel = power !== 0 && Math.abs(power) < 0.1 ? String(power) : power.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
+        if (power < 1 && jjum.schemaVersion === 5) powerLabel = power + ' · 값 확인 필요';
+    }
+    const details = [
+        ['쩜 파워', powerLabel],
+        ['라야 검토', review + (tag?.state === 'reviewed' && tag.verdict ? ' · ' + tag.verdict : '')],
+        ['검토 사유', tag?.reason],
+        ['검토 상태 기록', tag?.timestamp && this.formatDate(tag.timestamp)],
+        ['쩜 상태', Object.hasOwn(statusLabels, jjum.status) ? statusLabels[jjum.status] : null],
+        ['언급 횟수', jjum.mentionCount], ['회상 횟수', jjum.recallCount],
+        ['언급 매너', jjum.mentionSuitability],
+        ['최근 언급', jjum.lastMentioned && this.formatDate(jjum.lastMentioned)],
+        ['최근 회상', jjum.lastRecalled && this.formatDate(jjum.lastRecalled)]
+    ];
+    return '<dl class="jjum-detail-fields">' + details.filter(([, value]) => value != null && value !== '')
+        .map(([label, value]) => '<dt>' + label + '</dt><dd' + (label === '쩜 파워' && power !== null ? ' title="' + power + '"' : '') + '>' + escape(value) + '</dd>').join('') + '</dl>';
+};
+
 HAEMA_CONSOLE.renderJJumListSection = function() {
     const jjums = this.allJJums || [];
+    const selectedResult = !this.selectedTestHost && this.getPreviewResult();
+    const scores = selectedResult ? selectedResult.candidates :
+        !this.selectedTestHost && this.previewState === 'incremental' ? this.currentInputRecall().values : [];
+    const scoreById = new Map((scores || []).filter(item => Number.isFinite(item?.score)).map(item => [item.jjumId, item.score]));
     const visibleIds = new Set(jjums.map(jjum => jjum.jjumId));
     for (const id of this.cardShapeHistory.keys()) {
         if (!visibleIds.has(id)) this.cardShapeHistory.delete(id);
@@ -989,18 +1041,22 @@ HAEMA_CONSOLE.renderJJumListSection = function() {
         const name = String(jjum.jjumName || jjum.name || '이름 없는 쩜');
         const aliases = Array.isArray(jjum.aliases) ? jjum.aliases : [];
         const tags = Array.isArray(jjum.jjtags) ? jjum.jjtags : Array.isArray(jjum.tags) ? jjum.tags : [];
+        const types = Array.isArray(jjum.type) ? jjum.type : jjum.type ? [jjum.type] : [];
         const metadata = [
             ...aliases.map(alias => ({ label: '별명', text: alias })),
-            ...(jjum.type ? [{ label: '유형', text: jjum.type }] : []),
+            ...types.map(type => ({ label: '타입', text: type })),
             ...tags.map(tag => ({ label: '태그', text: tag }))
         ];
-        const chip = item => '<span class="jjum-chip is-' + ({ '별명': 'alias', '유형': 'type', '태그': 'tag' })[item.label] + '" style="--chip-outline:url(\'Resources/haema-design/' + parts[2] + '\')"><span class="sr-only">' + item.label + ': </span><span>' + escape(item.text) + '</span></span>';
+        const chip = item => '<span class="jjum-chip is-' + ({ '별명': 'alias', '타입': 'type', '태그': 'tag' })[item.label] + '" style="--chip-outline:url(\'Resources/haema-design/' + parts[2] + '\')"><span>' + item.label + ' · ' + escape(item.text) + '</span></span>';
         const metadataHtml = metadata.map(chip).join('');
         const nameHtml = '<span class="jjum-name" style="--name-shape:url(\'Resources/haema-design/' + parts[1] + '\')"><span>' + escape(name) + '</span></span>';
-        const scoreHtml = '<span class="score-slot"><img src="Resources/haema-design/' + parts[0] + '" width="32" height="32" alt=""><span aria-label="' + (state === 'new' ? '새 쩜' : '회상 점수 미제공') + '">' + (state === 'new' ? 'New' : '—') + '</span></span>';
+        const score = scoreById.get(jjum.jjumId);
+        const scoreLabel = score !== undefined ? '회상 점수 ' + score : state === 'new' ? '새 쩜' : '회상 점수 미제공';
+        const shortScore = score?.toLocaleString('ko-KR', { maximumSignificantDigits: 2 });
+        const scoreHtml = '<span class="score-slot" title="' + scoreLabel + '"><img src="Resources/haema-design/' + parts[0] + '" width="32" height="32" alt=""><span aria-label="' + scoreLabel + '">' + (shortScore ?? (state === 'new' ? 'New' : '—')) + '</span></span>';
         const ellipsisHtml = !isExpanded && metadata.length
             ? '<span class="jjum-menu" aria-hidden="true"><img src="Resources/haema-design/' + parts[3] + '" width="38.2605" height="22.9574" alt=""><span>...</span></span>' : '';
-        const summary = escape(jjum.summary || '요약 없음');
+        const summary = escape(this.jjumDisplaySummary(jjum) || '요약 없음');
         const summaryHtml = '<span class="jjum-summary" style="--summary-outline:url(\'Resources/haema-design/' + parts[4] + '\')"><span>' + summary + '</span></span>';
         const facts = (Array.isArray(jjum.facts) ? jjum.facts : []).map(fact => '<p class="detail-text">' + escape(fact.text) + '</p>').join('');
         const events = (Array.isArray(jjum.events) ? jjum.events : []).map(event => {
@@ -1021,6 +1077,7 @@ HAEMA_CONSOLE.renderJJumListSection = function() {
         const regionKey = Array.from(id, char => char.codePointAt(0).toString(16)).join('-');
         const detailsId = 'jjum-content-' + regionKey;
         const detailsHtml = isExpanded ? '<div class="jjum-card-content"><div class="jjum-content-scroll" id="' + detailsId + '" tabindex="0" role="region" aria-label="' + escape(name) + ' 내용" data-scroll-key="jjum-body:' + escape(id) + '"><div class="jjum-content-summary">' + summary + '</div>' +
+            this.renderJJumDetails(jjum) +
             (facts ? '<section class="detail-section"><h3 class="detail-label">사실</h3>' + facts + '</section>' : '') +
             (events ? '<section class="detail-section"><h3 class="detail-label">사건</h3>' + events + '</section>' : '') +
             (seons ? '<section class="detail-section"><h3 class="detail-label">쩜선 연결</h3><div class="seons-list">' + seons + '</div></section>' : '') +
@@ -1342,10 +1399,10 @@ HAEMA_CONSOLE.isConversationReady = function() {
     return this.isStorageReady() && this.isApiKeyReady();
 };
 
-HAEMA_CONSOLE.openIntroduction = function() {
+HAEMA_CONSOLE.openIntroduction = function(onboarding = false) {
     if (!this.isStorageReady()) return HAEMA_STORAGE_MODAL.open();
     if (!this.apiConfigured || this.apiStatusUnconfirmed) return this.openApiKeyModal();
-    return HAEMA_INTRODUCTION_MODAL.open(this);
+    return HAEMA_INTRODUCTION_MODAL.open(this, onboarding);
 };
 
 HAEMA_CONSOLE.refreshApiStatus = async function() {
@@ -1438,7 +1495,7 @@ HAEMA_CONSOLE.handleInputAreaClick = async function() {
         const confirmed = await HAEMA_DIALOG.confirm(
             storage ? '대화를 시작하려면 쩜통을 먼저 연결해 주세요.' : '대화를 시작하려면 이 쩜통의 API를 연결해 주세요.',
             { title: storage ? '쩜통을 연결할까요?' : 'API를 연결할까요?',
-                cancelText: '나중에', confirmText: storage ? '① 쩜통 연결' : '② API 연결' }
+                cancelText: '나중에', confirmText: storage ? '① 쩜통 연결' : '② 🔑API 🔑연결' }
         );
         if (!confirmed || step !== this.chatSetupStep()) return;
         // Returning from setup should focus its toolbar button without opening another prompt.
@@ -1803,14 +1860,16 @@ HAEMA_CONSOLE.receiveIncrementalResult = async function(controller, event) {
     if (event.result?.tokenUsage) this.receiveTokenUsage(event.scope, request, event.result.tokenUsage, {
         conversationUsage: event.result.conversationUsage, usagePersistence: event.result.usagePersistence
     });
-    // Superseded processing can still consume tokens. Read the authoritative
-    // ledger instead of guessing its cost from whether a result was applied.
-    await this.restoreTokenUsage(event.scope, event.conversationId);
-    if (!current()) return;
+    // Refresh committed memory independently of the usage ledger.
+    const usageRead = this.restoreTokenUsage(event.scope, event.conversationId);
     if (event.processing.status === 'completed') {
-        try { await this.loadLocalServerData(); }
+        try {
+            await this.loadLocalServerData();
+            if (current()) this.incrementalListWarning = '';
+        }
         catch { if (current()) this.incrementalListWarning = '기억 처리는 끝났지만 목록을 새로 읽지 못했어요.'; }
     }
+    await usageRead;
     if (current()) { this.scheduleIncrementalUsage(controller); this.render(); }
 };
 
@@ -1972,6 +2031,7 @@ HAEMA_CONSOLE.sendConversationRequest = async function(message, retry, alreadyVe
             candidates: this.recallResults.map((jjum, index) => ({
                 jjumId: jjum.jjumId || '',
                 name: jjum.jjumName || jjum.name || candidates[index]?.jjumName || candidates[index]?.name || '이름 없는 쩜',
+                ...(Number.isFinite(candidates[index]?.score) ? { score: candidates[index].score } : {}),
                 summary: jjum.summary || '',
                 reasons: candidates[index]?.reasons || jjum.recallReason || [],
                 tags: jjum.jjtags || jjum.tags || [],
@@ -2665,8 +2725,8 @@ HAEMA_CONSOLE.renderHaemaHistory = function() {
 };
 
 HAEMA_CONSOLE.renderToolbarContent = function(icon, label, connected, isApiLabel = false) {
-    return '<span class="tool-button-content"><span class="tool-button-icon" aria-hidden="true">' +
-        this.escapeHtml(icon) + '</span><span class="tool-button-separator" aria-hidden="true">:</span>' +
+    return '<span class="tool-button-content">' + (icon ? '<span class="tool-button-icon" aria-hidden="true">' +
+        this.escapeHtml(icon) + '</span><span class="tool-button-separator" aria-hidden="true">:</span>' : '') +
         '<span class="tool-button-label' + (isApiLabel ? ' api-key-label' : '') + '">' + this.escapeHtml(label) + '</span>' +
         '<span class="tool-button-status" aria-hidden="true">' + (connected === null ? '⏳' : connected ? '✅' : '🫥') + '</span></span>';
 };
@@ -2697,9 +2757,9 @@ HAEMA_CONSOLE.renderLeftPanel = function() {
     const apiReady = this.isApiKeyReady();
     const setupOnly = this.apiConfigured && !apiReady;
     const storageTitle = '① 쩜통 연결 · ' + (this.isStorageReady() ? '연결됨' : this.storageStatusUnconfirmed ? '확인 필요' : '미연결');
-    const apiTitle = '② API 연결 · ' + (this.apiStatusUnconfirmed ? '확인 필요' : this.apiConfigured ? '설정 저장됨' + (this.apiKeyName ? ' · ' + this.apiKeyName : '') : '미설정');
+    const apiTitle = '② 🔑API 🔑연결 · ' + (this.apiStatusUnconfirmed ? '확인 필요' : this.apiConfigured ? '설정 저장됨' + (this.apiKeyName ? ' · ' + this.apiKeyName : '') : '미설정');
     const storageBtn = '<button class="tool-button' + (this.storageConnected ? ' is-connected' : '') + '" id="storageBtn" type="button" title="' + this.escapeHtml(storageTitle) + '" aria-label="' + this.escapeHtml(storageTitle) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover has-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-connected-glow.png);border-image-source:var(--button-art)"></span>' + this.renderToolbarContent('🪣', '① 쩜통 연결', this.storageStatusUnconfirmed ? null : this.isStorageReady()) + '</button>';
-    const apiBtn = '<button class="tool-button api-key-button' + (this.apiConfigured && !this.apiStatusUnconfirmed && !setupOnly ? ' is-connected' : '') + '" id="apiKeyBtn" type="button" title="' + this.escapeHtml(apiTitle) + '" aria-label="' + this.escapeHtml(apiTitle) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover tool-button-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-connected-glow.png);border-image-source:var(--button-art)"></span>' + this.renderToolbarContent('🗝️', '② API 연결', this.apiStatusUnconfirmed || setupOnly ? null : this.apiConfigured, true) + '</button>';
+    const apiBtn = '<button class="tool-button api-key-button' + (this.apiConfigured && !this.apiStatusUnconfirmed && !setupOnly ? ' is-connected' : '') + '" id="apiKeyBtn" type="button" title="' + this.escapeHtml(apiTitle) + '" aria-label="' + this.escapeHtml(apiTitle) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover tool-button-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-connected-glow.png);border-image-source:var(--button-art)"></span>' + this.renderToolbarContent('', '② 🔑API 🔑연결', this.apiStatusUnconfirmed || setupOnly ? null : this.apiConfigured, true) + '</button>';
     const introductionBtn = this.renderIntroductionButton();
     return '<section class="panel panel-left" aria-label="대화"><div class="conversation-toolbar">' + storageBtn + apiBtn + introductionBtn + '</div>' +
         '<div class="chat-panel-art" aria-hidden="true"><span class="panel-art-slices"></span></div>' +
@@ -2727,7 +2787,7 @@ HAEMA_CONSOLE.renderModal = function() {
     if (this.modalMode === 'introduction') {
         modeText = '③ 자기소개';
         titlePrefix = '👤 ';
-        saveText = '저장';
+        saveText = this.introductionOnboarding ? '완료' : '저장';
     }
 
     if (this.modalMode === 'create') {
@@ -2739,8 +2799,7 @@ HAEMA_CONSOLE.renderModal = function() {
         titlePrefix = '✏️ ';
         saveText = '💾 저장';
     } else if (this.modalMode === 'apiKey') {
-        modeText = '② API 연결';
-        titlePrefix = '🔑 ';
+        modeText = '② 🔑API 🔑연결';
         saveText = '💾 저장';
     }
 
