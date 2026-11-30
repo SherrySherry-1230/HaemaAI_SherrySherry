@@ -1,3 +1,4 @@
+// @editedBy YAONG1230 2026-11-30
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-24
 // @editedBy YAONG1230 2026-11-23: guide installation and confirm the current storage before API setup
@@ -265,7 +266,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
         const response = await requestLocal("storage.pick");
         if (!isOpen(overlay)) return false;
         if (!response.ok) {
-            throw safeError("폴더 선택 기능을 사용할 수 없어요. 실행 프로그램을 최신 파일로 업데이트하고 다시 연결해 주세요.", response.status);
+            if (response.status === 409) throw safeError("다른 폴더 선택이 진행 중이에요. 먼저 열린 선택창을 확인해 주세요.", response.status);
+            throw safeError("폴더 선택을 마치지 못했어요. 입력한 경로는 그대로예요. 다시 선택해 주세요.", response.status);
         }
         const selected = await response.json();
         if (!isOpen(overlay)) return false;
@@ -283,6 +285,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
     }
 
     function handleDirectInput(storagePath, forceCreate = false, connectExisting = false) {
+        if (pendingInit) throw safeError("앞서 요청한 쩜통 연결을 처리하고 있어요. 완료된 뒤 다시 시도해 주세요.");
         const generation = ++storageRequestGeneration;
         const operation = (async function() {
             try {
@@ -1137,7 +1140,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
 
         const modalHtml = [
             '<div class="modal-overlay active" id="existingStorageModalOverlay">',
-            '  <div class="modal" id="existingStorageModal" role="dialog" aria-modal="true" aria-labelledby="existingStorageModalTitle">',
+            '  <div class="modal" id="existingStorageModal" role="dialog" aria-modal="true" aria-labelledby="existingStorageModalTitle" tabindex="-1">',
             '    <div class="modal-header">',
             '      <div class="modal-title" id="existingStorageModalTitle">⚠️ 기존 저장소 발견</div>',
             '      <button class="modal-close" id="existingStorageModalClose" type="button" aria-label="기존 저장소 확인 닫기">&times;</button>',
@@ -1179,29 +1182,30 @@ window.HAEMA_STORAGE_MODAL = (function () {
             }
         });
 
-        // 기존 저장소 연결
-        connectBtn.addEventListener("click", async function() {
+        async function submitChoice(connectExisting) {
+            const button = connectExisting ? connectBtn : createBtn;
+            if (button.disabled) return;
+            const label = button.textContent;
+            connectBtn.disabled = true;
+            createBtn.disabled = true;
+            button.textContent = connectExisting ? "연결 중..." : "생성 중...";
+            modal.focus({ preventScroll: true });
             try {
-                const result = await handleDirectInput(existingPath, false, true);
+                const result = await handleDirectInput(existingPath, !connectExisting, connectExisting);
                 if (result.stale || !isOpen(overlay) || !isOpen(parent)) return;
                 closeExistingModal(overlay, false);
                 await finishStorageSelection(parent);
             } catch (error) {
-                if (isOpen(overlay)) await showFailure(error, "기존 저장소 연결을 완료하지 못했어요.");
+                if (isOpen(overlay)) await showFailure(error, connectExisting ? "기존 저장소 연결을 완료하지 못했어요." : "새 저장소 생성을 완료하지 못했어요.");
+            } finally {
+                connectBtn.disabled = false;
+                createBtn.disabled = false;
+                button.textContent = label;
+                if (isOpen(overlay) && document.activeElement === modal) button.focus({ preventScroll: true });
             }
-        });
-
-        // 새로 만들기
-        createBtn.addEventListener("click", async function() {
-            try {
-                const result = await handleDirectInput(existingPath, true);
-                if (result.stale || !isOpen(overlay) || !isOpen(parent)) return;
-                closeExistingModal(overlay, false);
-                await finishStorageSelection(parent);
-            } catch (error) {
-                if (isOpen(overlay)) await showFailure(error, "새 저장소 생성을 완료하지 못했어요.");
-            }
-        });
+        }
+        connectBtn.addEventListener("click", () => submitChoice(true));
+        createBtn.addEventListener("click", () => submitChoice(false));
         focusInside(overlay);
     }
 

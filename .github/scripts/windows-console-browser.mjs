@@ -1,7 +1,8 @@
+// @editedBy YAONG1230 2026-11-29
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 // ChromeDriver is preinstalled on GitHub's Windows runner. Use its temporary
@@ -55,26 +56,52 @@ export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, l
       } while (Date.now() < until);
       throw new Error(failure);
     };
-    // These fresh stores have no API profile. Only Connect may target the launcher.
+    // The two fresh stores have no API configuration. Only Connect can open the runner.
     const checkButtons = async (store, runner) => {
       if (!checkPublished) return;
       await waitFor(`
         const [store, runner] = arguments;
         const expected = 'haema-ai://start?store=' + store.slice(5) + '&runner=' + runner.slice(5);
-        const connect = document.getElementById('storageStartHaema');
-        const power = document.getElementById('header-launcher-power');
-        return connect?.disabled === false && connect.dataset.target === expected &&
-          power?.disabled === false && !power.hasAttribute('data-target') &&
-          ['header-launcher-ai-start', 'header-launcher-stop'].every(id => {
-            const button = document.getElementById(id);
-            return button?.disabled === true && !button.hasAttribute('data-target');
-          });
+        const modal = document.querySelector('#storageModalOverlay.active');
+        const connect = modal?.querySelector('button#storageStartHaema[data-launcher="start"]');
+        if (!connect?.getClientRects().length || connect.disabled || connect.dataset.target !== expected ||
+            modal.querySelectorAll('[data-launcher]').length !== 1) return false;
+
+        const header = document.getElementById('headerLauncher');
+        if (header?.querySelectorAll('[data-launcher]').length !== 3) return false;
+        const controls = [['power', 'header-launcher-power'], ['aiStart', 'header-launcher-ai-start'], ['stop', 'header-launcher-stop']];
+        return controls.every(([action, id]) => {
+          const button = header.querySelector('button#' + id + '[data-launcher="' + action + '"]');
+          const isPower = action === 'power';
+          return button?.getClientRects().length && button.disabled === !isPower &&
+            button.dataset.lamp === (isPower ? 'white' : 'off') && !button.hasAttribute('data-target');
+        });
       `, 'WINDOWS_CONSOLE_WRONG_CONTROLS', store, runner);
     };
-    const checkConfirmedPath = expected => waitFor(`
-      const path = document.getElementById('storageConfirmedPath');
-      return path?.title === arguments[0] && document.getElementById('storageContinueAction')?.hidden === false;
-    `, 'WINDOWS_CONSOLE_WRONG_STORE', expected);
+    const checkStoreView = async (scope, onboarding) => {
+      await waitFor(`
+        const [path, id, runner, folder, onboarding] = arguments;
+        const identity = globalThis.HAEMA_CONSOLE?.storageIdentity;
+        if (identity?.storageRoot !== path || identity.storageId !== id || identity.launcherId !== runner) return false;
+        const overlay = document.querySelector('#storageModalOverlay.active');
+        const confirmed = overlay?.querySelector('#storageConfirmedPath');
+        const label = confirmed?.textContent.trim();
+        if (!onboarding) return label === '연결된 쩜통 위치 · ' + path;
+        const next = overlay?.querySelector('#storageNextApi');
+        return overlay?.querySelector('#storageModalTitle')?.textContent.trim() === '① 쩜통 연결' &&
+          confirmed?.title === path && overlay.querySelector('#storageContinueAction')?.hidden === false &&
+          label === '연결됨 · ' + folder && next?.textContent.trim() === '다음 · ② API 연결' &&
+          !next.disabled && next.getClientRects().length > 0;
+      `, 'WINDOWS_CONSOLE_WRONG_STORE', scope.storageRoot, scope.storageId, scope.launcherId, win32.basename(scope.storageRoot), onboarding);
+    };
+    const checkNext = async () => {
+      if (!checkPublished) return;
+      await click('#storageNextApi');
+      await waitFor(`
+        return !document.querySelector('#storageModalOverlay.active') && globalThis.HAEMA_CONSOLE?.modalMode === 'apiKey' &&
+          !!document.querySelector('#modalOverlay.active #modalApiModel')?.getClientRects().length;
+      `, 'WINDOWS_CONSOLE_API_STEP_NOT_OPEN');
+    };
     const readScope = async () => {
       const status = await post('/execute/async', {script:`
         const done = arguments[arguments.length - 1];
@@ -124,10 +151,17 @@ export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, l
       if (result === 'ready') {
         const first = await readScope();
         if (first.storageRoot !== root || first.storageId !== storageId) throw new Error('WINDOWS_CONSOLE_WRONG_STORE');
-        if (!switchTo) return first;
-        await click('#storageBtn');
-        await checkConfirmedPath(root);
+        if (!switchTo && !checkPublished) return first;
+        if (!await evaluate("return !!document.querySelector('#storageModalOverlay.active');")) await click('#storageBtn');
+        await waitFor("return !!document.querySelector('#storageModalOverlay.active #storageConfirmedPath');", 'WINDOWS_CONSOLE_STORE_NOT_OPEN');
+        // Before deployment the live site may still close its unnumbered storage modal after a switch.
+        const onboarding = checkPublished || await evaluate("return !!document.getElementById('storageNextApi');");
+        await checkStoreView(first, onboarding);
         await checkButtons(first.storageId, first.launcherId);
+        if (!switchTo) {
+          await checkNext();
+          return first;
+        }
         await click('#storageManageSummary');
         await click('#storageDirectInputBtn');
         // ChromeDriver sendKeys on Windows cannot type the non-BMP folder emoji.
@@ -140,15 +174,19 @@ export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, l
         `, switchTo);
         await click('#storageCreateBtn');
         await waitFor(`
-          return document.getElementById('storageManageOptions')?.open === false &&
+          const active = !!document.querySelector('#storageModalOverlay.active');
+          const onboarding = arguments[1];
+          return active === onboarding && (!onboarding || document.getElementById('storageManageOptions')?.open === false) &&
             globalThis.HAEMA_CONSOLE?.storageIdentity?.storageRoot === arguments[0];
-        `, 'WINDOWS_CONSOLE_SWITCH_FAILED', switchTo);
+        `, 'WINDOWS_CONSOLE_SWITCH_FAILED', switchTo, onboarding);
         const second = await readScope();
         if (second.storageRoot !== switchTo || second.storageId === first.storageId) {
           throw new Error('WINDOWS_CONSOLE_WRONG_STORE');
         }
-        await checkConfirmedPath(switchTo);
+        if (!onboarding) await click('#storageBtn');
+        await checkStoreView(second, onboarding);
         await checkButtons(second.storageId, second.launcherId);
+        await checkNext();
         return second;
       }
       if (['permission-denied','connection-error','events-error','wrong-mode','wrong-store'].includes(result)) {
