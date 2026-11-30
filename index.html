@@ -1,4 +1,5 @@
 <!-- @editedBy SherrySherry 2026-11-30 -->
+<!-- @editedBy YAONG1230 2026-11-30: memory feedback background -->
 <!-- @editedBy YAONG1230 2026-11-23 -->
 <!-- @editedBy YAONG1230 2026-11-19: header launcher assets -->
 <!-- @editedBy YAONG1230 2026-11-10: full console layout and typography -->
@@ -10,7 +11,7 @@
     <meta name="theme-color" content="#F7F3EA">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' http://127.0.0.1:* https://api.github.com; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'">
-    <script src="web-console/haema-entry.js?v=20261130-first-connection"></script>
+    <script src="web-console/haema-entry.js?v=20261130-guided-setup"></script>
     <title>해마.ai | 기억 관리 웹 콘솔</title>
     <meta name="description" content="해마.ai 웹 콘솔. AI의 기억을 저장하고 연결하며 필요한 순간 회상하는 기억 관리 도구입니다.">
     <link rel="icon" href="Resources/favicon.ico?v=20261005" sizes="16x16 32x32 48x48 64x64">
@@ -220,8 +221,31 @@
         .test-host-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: none; padding: 4px 10px; color: #395c51; font-size: 12px; }
         .haema-preview-group { width: calc(100% - 16px); max-width: 663.84px; min-width: 0; margin: 0 0 8px 16px; flex: 0 0 auto; }
         .haema-preview { position: relative; width: 100%; min-height: 146.58px; padding: 0; background: transparent; box-shadow: none; }
-        .haema-preview-background { position: absolute; left: 1.8132%; top: -2.5px; width: 97.5786%; height: calc(100% - 3px); background: url("Resources/haema-design/haema-preview-background.svg") left top / 100% 100% no-repeat; pointer-events: none; }
-        .haema-preview-background::before { content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none; -webkit-backdrop-filter: blur(3.5px); backdrop-filter: blur(3.5px); -webkit-mask: url("Resources/haema-design/haema-preview-background.svg") center / 100% 100% no-repeat; mask: url("Resources/haema-design/haema-preview-background.svg") center / 100% 100% no-repeat; mask-mode: alpha; }
+        .haema-preview-background {
+            position: absolute;
+            left: 1.8132%;
+            top: -2.5px;
+            width: 97.5786%;
+            height: calc(100% - 3px);
+            background-image: url("Resources/haema-design/haema-preview-glass.svg"), url("Resources/haema-design/haema-preview-background.svg");
+            background-position: left top;
+            background-size: 100% 100%;
+            background-repeat: no-repeat;
+            pointer-events: none;
+        }
+        .haema-preview-background::before {
+            content: "";
+            position: absolute;
+            z-index: -1;
+            inset: 0;
+            pointer-events: none;
+            /* Blur the entire silhouette before painting the translucent Figma fill and shadow. */
+            -webkit-backdrop-filter: blur(7px);
+            backdrop-filter: blur(7px);
+            -webkit-mask: url("Resources/haema-design/haema-preview-glass.svg#silhouette") left top / 100% 100% no-repeat;
+            mask: url("Resources/haema-design/haema-preview-glass.svg#silhouette") left top / 100% 100% no-repeat;
+            mask-mode: alpha;
+        }
         .haema-preview-avatar { position: absolute; z-index: 1; left: 4.8231%; top: 65.58px; width: 12.4074%; aspect-ratio: 82.3647 / 82.36; transform: translateY(-50%); background: var(--sent-strong); -webkit-mask: url("Resources/haema-design/haema-preview-avatar-mask.svg") center / contain no-repeat; mask: url("Resources/haema-design/haema-preview-avatar-mask.svg") center / contain no-repeat; pointer-events: none; }
         .haema-preview-avatar img { position: absolute; left: -.3885%; top: -.3885%; width: 88.6302%; height: 160.272%; object-fit: cover; }
         .haema-preview-content { position: relative; z-index: 2; margin-left: 20%; padding: 20px 7% 30px 0; min-width: 0; color: var(--ink); }
@@ -315,7 +339,8 @@
         .jjum-card-row { min-width: 0; min-height: 35px; display: flex; align-items: flex-end; gap: 3px; }
         .score-slot { position: relative; isolation: isolate; width: 35px; height: 35px; flex: 0 0 35px; display: grid; place-items: center; align-self: flex-start; color: var(--card-color); font: 900 14px/1 "CookieRun Black", sans-serif; }
         .score-slot img { position: absolute; left: .847px; top: .847px; width: 32px; height: 32px; }
-        .score-slot span { position: relative; padding-right: 1px; padding-bottom: 1px; }
+        .score-slot span { position: relative; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 1px; padding-bottom: 1px; }
+        .score-slot[data-score-missing] span { font-size: 9px; }
         .jjum-header-metadata { min-width: 0; flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: flex-end; align-content: flex-start; gap: 3px; padding: 2px 3px; height: 35px; overflow: hidden; }
         .jjum-name { --name-shape: none; position: relative; isolation: isolate; min-width: 60px; width: 166px; flex: 0 1 166px; min-height: 30.3422px; padding: 5px 12px; display: grid; place-items: center; color: var(--card-color); font: 900 14px/1.35 "CookieRun Black", sans-serif; text-align: center; }
         .jjum-name::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--card-ink); -webkit-mask: var(--name-shape) center / 100% 100% no-repeat; mask: var(--name-shape) center / 100% 100% no-repeat; mask-mode: alpha; }
@@ -350,6 +375,9 @@
         .jjum-content-scroll:focus-visible { outline: 2px dashed currentColor; outline-offset: -2px; }
         .jjum-card-content::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--card-ink); -webkit-mask: url("Resources/haema-design/jjum-display/content-outline-expanded.svg") center / 100% 100% no-repeat; mask: url("Resources/haema-design/jjum-display/content-outline-expanded.svg") center / 100% 100% no-repeat; mask-mode: alpha; }
         .jjum-content-summary { white-space: pre-wrap; }
+        .jjum-detail-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 12px 0; font-size: 11px; }
+        .jjum-detail-fields dt { font-weight: 700; }
+        .jjum-detail-fields dd { margin: 0; overflow-wrap: anywhere; }
         .jjum-card .detail-section { margin-top: 14px; }
         .jjum-card .detail-label { margin: 0 0 4px; font-size: 11px; font-weight: 700; }
         .jjum-card .detail-text { margin: 4px 0; padding: 0; background: transparent; color: inherit; font-size: 12px; line-height: 1.55; white-space: pre-wrap; }
@@ -782,9 +810,9 @@
         }
     </style>
     <link rel="stylesheet" href="web-console/haema-toolbar.css?v=20261123-locked-controls">
-    <link rel="stylesheet" href="web-console/haema-brand.css?v=20261128-power-lamps">
+    <link rel="stylesheet" href="web-console/haema-brand.css?v=20261130-guided-setup">
     <link rel="stylesheet" href="web-console/haema-seon.css?v=2">
-    <link rel="stylesheet" href="web-console/haema-responsive-controls.css?v=20261124-jjum-storage-header">
+    <link rel="stylesheet" href="web-console/haema-responsive-controls.css?v=20261130-guided-setup">
 </head>
 <body>
     <p class="desktop-width-notice">창을 조금만 넓혀 주세요!</p>
