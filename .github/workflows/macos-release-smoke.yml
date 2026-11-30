@@ -1,9 +1,19 @@
+# @editedBy SherrySherry 2026-11-30
 name: macOS installer smoke test
 
 on:
   push:
     branches: [feat/macos-console-20261124]
   workflow_dispatch:
+    inputs:
+      installer:
+        description: Installer to check
+        type: choice
+        options: [r3, setup-candidate, setup-release]
+        default: r3
+      sha256:
+        description: Expected SHA-256 for the new installer
+        type: string
 
 permissions:
   contents: read
@@ -21,7 +31,7 @@ jobs:
           - runner: macos-15-intel
             arch: x64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
         with:
@@ -31,9 +41,26 @@ jobs:
           EXPECTED_NODE_ARCH: ${{ matrix.arch }}
           HAEMA_SMOKE_TEMP: /private/tmp
           MACOS_SMOKE_LAUNCH_SERVICES: hosted
-          RELEASE_SHA256: 92cbfa25fba6ff77da917ac74f9541992f1659060d41e14b7b33de4b8230a8c7
+          INSTALLER: ${{ inputs.installer || 'r3' }}
+          RELEASE_SHA256: ${{ inputs.sha256 }}
         run: |
-          asset="$RUNNER_TEMP/haema-ai-macos-20261124-r3.zip"
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            'https://github.com/SherrySherry-1230/HaemaAI_SherrySherry/releases/download/console-installers/haema-ai-macos-20261124-r3.zip' -o "$asset"
-          bash .github/scripts/macos-release-smoke.sh "$asset" "$RELEASE_SHA256"
+          set -euo pipefail
+          case "$INSTALLER" in
+            r3)
+              name=haema-ai-macos-20261124-r3.zip
+              RELEASE_SHA256=92cbfa25fba6ff77da917ac74f9541992f1659060d41e14b7b33de4b8230a8c7
+              ;;
+            setup-candidate|setup-release)
+              name=haema-ai-macos-20261130-setup.zip
+              [[ "$RELEASE_SHA256" =~ ^[a-f0-9]{64}$ ]]
+              ;;
+            *) exit 2 ;;
+          esac
+          asset="$RUNNER_TEMP/$name"
+          if [[ "$INSTALLER" == setup-candidate ]]; then
+            cp "downloads/$name" "$asset"
+          else
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              "https://github.com/SherrySherry-1230/HaemaAI_SherrySherry/releases/download/console-installers/$name" -o "$asset"
+          fi
+          bash .github/scripts/macos-release-smoke.sh "$asset" "$RELEASE_SHA256" "$INSTALLER"

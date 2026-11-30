@@ -410,7 +410,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 if (!asset.restricted) link.download = asset.fileName;
                 notice.textContent = asset.restricted ? "공유받은 Google 계정으로 다운로드해 주세요." :
                     "다운로드 파일 · " + asset.fileName + (windows ? " · 처음 연결할 때는 인터넷에 연결해 주세요." :
-                        " · Safari에서도 내려받을 수 있어요. 쩜통 연결은 Mac에 설치된 Google Chrome에서 진행해요.");
+                        " · 처음 연결할 때 인터넷과 Google Chrome이 필요해요.");
             } else {
                 link.removeAttribute("href");
                 link.setAttribute("aria-disabled", "true");
