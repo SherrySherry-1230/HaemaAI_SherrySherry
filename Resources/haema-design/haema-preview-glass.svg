@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="647.764" height="146.164" viewBox="0 0 647.764 146.164">
+  <title>해마 피드백창 유리 가장자리</title>
+  <defs>
+    <path id="outline" d="M413.41 1.64899H316.189C279.702 1.64899 243.639 -0.0474505 207.053 0.0010192C169.846 1.237 132.838 2.40028 95.9037 5.64775C69.6147 7.95006 31.7109 9.57379 11.9382 29.6887C1.29331 40.4975 0 55.6443 0 69.9186C0 107.604 17.7332 138.164 226.354 138.164H413.41C622.031 138.164 639.764 107.604 639.764 69.9186C639.764 18.3711 622.031 1.67323 413.41 1.67323V1.64899Z"/>
+    <clipPath id="inside"><use href="#outline"/></clipPath>
+    <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="230" y1="-22" x2="402" y2="150">
+      <stop stop-color="#fff" stop-opacity=".8"/>
+      <stop offset=".45" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".63" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#cbc3a1" stop-opacity=".34"/>
+    </linearGradient>
+  </defs>
+  <style>
+    #silhouette { display: none }
+    #silhouette:target { display: inline }
+    #silhouette:target + g { display: none }
+  </style>
+  <use id="silhouette" href="#outline" fill="white"/>
+  <g clip-path="url(#inside)">
+    <use href="#outline" fill="none" stroke="url(#light)" stroke-width="3"/>
+  </g>
+</svg>

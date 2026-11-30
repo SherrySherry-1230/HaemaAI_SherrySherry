@@ -328,13 +328,15 @@ window.HAEMA_STORAGE_MODAL = (function () {
     const onboardingKey = "haema_storage_onboarding";
     let installStep = "download";
     let installPlatform = "";
+    let updatingInstall = false;
+    let readyMessageSeen = false;
 
     // Only the guide step is shared with the tab opened by the launcher.
     function rememberStep(step) {
         installStep = step;
         try {
             if (step === "run" || step === "verify") {
-                localStorage.setItem(onboardingKey, JSON.stringify({ step, platform: installPlatform }));
+                localStorage.setItem(onboardingKey, JSON.stringify({ step, platform: installPlatform, updating: updatingInstall, ready: readyMessageSeen }));
             } else {
                 localStorage.removeItem(onboardingKey);
             }
@@ -347,6 +349,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
         if (!saved || !["run", "verify"].includes(saved.step) || !["windows", "macos"].includes(saved.platform)) return false;
         installStep = saved.step;
         installPlatform = saved.platform;
+        updatingInstall = saved.updating === true;
+        readyMessageSeen = saved.ready === true;
         openModal();
         return true;
     }
@@ -364,7 +368,6 @@ window.HAEMA_STORAGE_MODAL = (function () {
         let release = { state: "loading" };
         let confirming = false;
         let checking = false;
-        let checkMessage = "";
         installPlatform ||= downloads?.detectPlatform?.() || "";
         platform.value = installPlatform;
 
@@ -377,17 +380,24 @@ window.HAEMA_STORAGE_MODAL = (function () {
             const run = installStep === "run";
             const verify = installStep === "verify";
             const launcherControls = overlay.querySelector("#storageWindowsControls");
-            if (launcherControls) launcherControls.hidden = installPlatform !== downloads.detectPlatform();
-            title.textContent = download ? "1. 설치 파일 다운로드" : unpack ? "2. 원하는 폴더에 압축 풀기" :
-                run ? "3. 압축을 푼 폴더의 실행 파일 열기" : "쩜통 연결 확인";
+            const managingStore = !!overlay.querySelector("#storageManageOptions");
+            if (launcherControls) launcherControls.hidden = (!managingStore && !verify) || installPlatform !== downloads?.detectPlatform?.();
+            const bridge = globalThis.HAEMA_LOCAL_CONNECTION;
+            const state = bridge?.status?.();
+            title.textContent = download ? (updatingInstall ? "1. 새 설치 파일 다운로드" : "1. 설치 파일 다운로드") : unpack ? "2. 원하는 폴더에 압축 풀기" :
+                run ? "3. 압축을 푼 폴더의 실행 파일 열기" : "웹콘솔 연결 확인";
             overlay.querySelector("#storageDownloadChoice").hidden = !download;
+            overlay.querySelector("#storageInstalledOptions").hidden = !download || managingStore;
+            overlay.querySelector("#storageUpdateGuide").textContent = updatingInstall ? "처음 설치 안내" : "설치본 갱신 안내";
+            overlay.querySelector("#storageResetAction").hidden = !bridge?.canResetRememberedConnection?.() || !verify;
             back.parentElement.hidden = download;
             next.parentElement.hidden = verify;
             next.textContent = run ? "실행했습니다" : "다음";
             next.disabled = confirming || !asset || (run && (!asset.registrationFile || !asset.readyMessage));
             back.disabled = confirming || checking;
             retry.disabled = checking;
-            retry.textContent = verify ? "연결 다시 확인" : "이미 설치했어요 · 연결 다시 확인";
+            retry.parentElement.hidden = !verify;
+            retry.textContent = state?.connection === "awaiting-permission" ? "웹 연결 허용" : "연결 다시 확인";
             instructions.textContent = "";
             link.textContent = asset?.restricted ? "Windows 테스트용 쩜통 다운로드" : "설치 파일 다운로드";
             link.removeAttribute("download");
@@ -405,17 +415,34 @@ window.HAEMA_STORAGE_MODAL = (function () {
                     release.state === "unavailable" ? "다운로드 파일을 확인할 수 없어요." : "이 운영체제의 설치 파일은 아직 공개되지 않았어요.";
             }
             if (unpack) {
-                instructions.textContent = "내려받은 ZIP 파일의 압축을 원하는 폴더에 모두 풀어 주세요." +
-                    (windows ? " 기존 설치를 갱신한다면 기존 실행기 폴더의 Stop.cmd로 종료한 뒤 새 ZIP을 별도 폴더에 풀어 주세요." : "");
+                instructions.textContent = updatingInstall && windows
+                    ? "기존 실행기 폴더의 Stop.cmd로 종료한 뒤 새 ZIP의 압축을 별도 폴더에 모두 풀어 주세요."
+                    : "내려받은 ZIP 파일의 압축을 원하는 폴더에 모두 풀어 주세요.";
             } else if (run && entry) {
                 instructions.textContent = "압축을 푼 폴더에서 " + entry + " 파일을 열고 쩜통 폴더를 선택해 주세요." +
-                    (windows ? " 확장자가 숨겨진 Windows에서는 ‘" + entry.replace(/\.cmd$/i, "") + "’로 표시될 수 있어요. 기존 설치를 갱신할 때는 이전 실행기 폴더를 선택해 주세요." : "") +
-                    (installPlatform === "macos" ? " 처음에는 설치 파일을 복사하는 데 몇 분 걸릴 수 있어요. 터미널에 ‘해마.ai가 준비됐어요.’가 뜰 때까지 창을 열어 두세요. 실행기가 연 Google Chrome 창에서 연결을 이어가세요." : "") +
+                    (windows ? " 확장자가 숨겨진 Windows에서는 ‘" + entry.replace(/\.cmd$/i, "") + "’로 표시될 수 있어요." : "") +
+                    (updatingInstall && windows ? " 갱신할 때는 기존에 등록한 쩜통 폴더를 선택해 주세요." : "") +
+                    (asset.readyMessage ? " “" + asset.readyMessage + "”가 표시되면 실행기가 연 Chrome 탭에서 이어가세요." : "") +
                     (asset && !asset.readyMessage ? " 이 설치본의 완료 문구는 아직 확인되지 않았어요. 이미 설치했다면 연결을 다시 확인해 주세요." : "");
             } else if (run) {
                 instructions.textContent = notice.textContent;
             } else if (verify) {
-                instructions.textContent = checkMessage || "실행기와 현재 쩜통의 연결을 확인해 주세요.";
+                const prefix = readyMessageSeen ? "실행기 준비 문구를 확인했어요. " : "";
+                if (checking || ["connecting", "reconnecting"].includes(state?.connection)) {
+                    instructions.textContent = prefix + "웹콘솔과 실행기의 연결을 확인하고 있어요.";
+                } else if (state?.connection === "permission-denied" || state?.connection === "awaiting-permission") {
+                    instructions.textContent = prefix + (state.connection === "permission-denied"
+                        ? "Chrome 주소창의 사이트 설정에서 로컬 네트워크 접근을 허용한 뒤 연결을 다시 확인해 주세요."
+                        : "‘웹 연결 허용’을 누르고 Chrome이 로컬 네트워크 접근을 물으면 허용해 주세요.");
+                } else if (bridge?.canResetRememberedConnection?.()) {
+                    instructions.textContent = "이 브라우저에 저장된 이전 연결을 복원하지 못했어요. 아래에서 연결 기억을 재설정한 뒤 쩜통 연결 파일을 다시 열어 주세요.";
+                } else if (state?.rememberNoticeCode === "REMEMBERED_CONNECTION_STORE_UNAVAILABLE" ||
+                    state?.connection !== "setup-required" && state?.firstFailure) {
+                    instructions.textContent = prefix + (bridge.describeFailure?.() || "실행기가 연 Chrome 탭에서 웹 연결을 다시 확인해 주세요.");
+                } else {
+                    instructions.textContent = prefix + "이 탭은 아직 실행기에 연결되지 않았어요. 실행기가 연 Chrome 탭에서 계속해 주세요. 새 탭이 없다면 압축을 푼 폴더에서 " +
+                        (entry || "쩜통 연결 파일") + "을 다시 열어 주세요.";
+                }
             }
         }
 
@@ -427,20 +454,17 @@ window.HAEMA_STORAGE_MODAL = (function () {
         async function checkConnection() {
             if (checking || !isOpen(overlay)) return;
             checking = true;
-            checkMessage = "현재 쩜통과 연결하는 중이에요.";
             moveTo("verify");
             try {
                 const connection = globalThis.HAEMA_LOCAL_CONNECTION;
                 if (connection?.status().connection !== "connected") await connection?.connect();
-                if (connection?.status().connection === "connected" && document.getElementById("storageModalOverlay")?.classList.contains("active")) {
+                if (connection?.status().connection === "connected" && isOpen(overlay)) {
                     await autoConnectStorage({ userInitiated: true });
                 }
             } catch {
                 // The retry stays in the modal even if permission or the local process is unavailable.
             } finally {
                 checking = false;
-                checkMessage = installPlatform === "macos" ? "아직 연결을 확인하지 못했어요. 실행기가 연 Google Chrome 창에서 연결을 확인해 주세요." :
-                    "아직 연결을 확인하지 못했어요. 실행기가 열려 있는지 확인한 뒤 다시 확인해 주세요.";
                 if (isOpen(overlay)) renderStep();
             }
         }
@@ -448,21 +472,40 @@ window.HAEMA_STORAGE_MODAL = (function () {
             installPlatform = platform.value;
             moveTo("download");
         });
-        back.addEventListener("click", () => moveTo(installStep === "run" ? "unpack" : "download"));
+        back.addEventListener("click", () => moveTo(installStep === "run" ? "unpack" : installStep === "verify" && readyMessageSeen ? "run" : "download"));
+        overlay.querySelector("#storageUseInstalled").addEventListener("click", checkConnection);
+        overlay.querySelector("#storageUpdateGuide").addEventListener("click", () => {
+            updatingInstall = !updatingInstall;
+            readyMessageSeen = false;
+            overlay.querySelector("#storageInstalledOptions").open = false;
+            moveTo("download");
+        });
+        overlay.querySelector("#storageResetConnection").addEventListener("click", async () => {
+            const bridge = globalThis.HAEMA_LOCAL_CONNECTION;
+            if (!bridge?.canResetRememberedConnection?.()) return;
+            await HAEMA_DIALOG.confirm("이 브라우저에 저장된 실행기 연결 기억을 지울까요? 쩜통과 저장된 내용은 보존돼요.", {
+                title: "연결 기억을 다시 설정할까요?", confirmText: "연결 기억 재설정", cancelText: "유지",
+                onConfirm: async () => {
+                    if (!bridge.canResetRememberedConnection()) return;
+                    await bridge.disconnect();
+                    if (isOpen(overlay)) { readyMessageSeen = false; moveTo("run"); }
+                },
+            });
+        });
         retry.addEventListener("click", checkConnection);
         next.addEventListener("click", async () => {
-            if (installStep === "download") return moveTo("unpack");
+            if (installStep === "download") { readyMessageSeen = false; return moveTo("unpack"); }
             if (installStep === "unpack") return moveTo("run");
             if (installStep !== "run" || confirming) return;
             const message = release.downloads?.[installPlatform]?.readyMessage;
             if (!message) return;
             confirming = true;
             renderStep();
-            const terminal = installPlatform === "windows" ? "cmd" : "터미널";
+            const terminal = installPlatform === "windows" ? "Windows 실행창(cmd 또는 PowerShell)" : "터미널";
             try {
                 await HAEMA_DIALOG.confirm(terminal + "에 “" + message + "”라고 나왔나요?", {
                     title: "실행 결과 확인", confirmText: "네, 나왔습니다", cancelText: "아직입니다",
-                    onConfirm: checkConnection,
+                    onConfirm: () => { readyMessageSeen = true; return checkConnection(); },
                 });
             } finally {
                 confirming = false;
@@ -472,6 +515,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 }
             }
         });
+        modalFocus.get(overlay).renderInstallStep = renderStep;
         renderStep();
         void (async () => {
             try { release = await downloads.load(); }
@@ -488,8 +532,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
     ];
     const registrationHint = "현재 쩜통의 준비 모드를 열어요. 실행기 확인 창에서 쩜통 위치를 확인해 주세요.";
     const updateHint = "현재 실행기에서는 쩜통 위치를 확인할 수 없어요. 쩜통 설치 안내에 따라 실행기를 업데이트해 주세요.";
-    const storageHint = "① 쩜통 연결과 ② API 연결을 마치면 실행할 수 있어요.";
-    const apiHint = "② API 연결에서 이 쩜통의 설정을 확인하면 실행할 수 있어요.";
+    const storageHint = "① 쩜통 연결과 ② 🔑API 🔑연결을 마치면 실행할 수 있어요.";
+    const apiHint = "② 🔑API 🔑연결에서 이 쩜통의 설정을 확인하면 실행할 수 있어요.";
     const checkingHint = "실행기와 쩜통 위치를 확인하고 있어요. 연결을 확인한 뒤 다시 눌러 주세요.";
     const confirmationHint = "브라우저에서 실행기 열기를 허용한 뒤 표시된 쩜통과 동작을 확인해 주세요. 창이 열리지 않으면 쩜통 설치 안내에서 등록 파일을 확인해 주세요.";
     const platformHint = "macOS와 Windows에 설치한 해마.ai 실행기에서 사용할 수 있어요.";
@@ -727,7 +771,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 }
             }
             const confirmed = await HAEMA_DIALOG.confirm("쩜통과 API를 연결해 주세요.", {
-                title: "해마.ai 전원", confirmText: target.storageReady ? "② API 연결" : "① 쩜통 연결", cancelText: "나중에",
+                title: "해마.ai 전원", confirmText: target.storageReady ? "② 🔑API 🔑연결" : "① 쩜통 연결", cancelText: "나중에",
             });
             if (!confirmed) return;
             const current = launcherTarget();
@@ -814,13 +858,19 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '        <h3 class="form-label" id="storageInstallTitle" tabindex="-1"></h3>',
             '        <div id="storageDownloadChoice">',
             '        <label class="form-label" for="storageDownloadPlatform">내 컴퓨터의 운영체제</label>',
+            '        <div class="storage-download-row">',
             '        <select class="form-input" id="storageDownloadPlatform">',
             '          <option value="">운영체제를 선택해 주세요</option>',
             '          <option value="windows">Windows (64비트)</option>',
             '          <option value="macos">macOS 13.5 이상 (Apple Silicon / Intel)</option>',
             '        </select>',
             '        <a class="btn" id="storageDownloadLink" target="_blank" rel="noopener noreferrer" aria-disabled="true">쩜통 다운로드</a>',
+            '        </div>',
             '        <p class="form-hint" id="storageDownloadNotice" role="status"></p>',
+            '        <figure class="storage-download-location">',
+            '          <span class="storage-download-toolbar"><img src="Resources/haema-design/chrome-download-toolbar.png" width="276" height="82" alt="Chrome 주소창 오른쪽에 있는 아래쪽 화살표 버튼"></span>',
+            '          <figcaption>받은 ZIP 파일은 Chrome 오른쪽 위 다운로드 버튼에서 찾을 수 있어요. 버튼이 안 보이면 ⋮ 메뉴에서 ‘다운로드’를 여세요.</figcaption>',
+            '        </figure>',
             '        </div>',
             '        <p id="storageInstallInstructions" aria-live="polite"></p>',
             '        <div class="input-group">',
@@ -828,6 +878,11 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '          <span><button class="btn btn-create" id="storageInstallNext" type="button">다음</button></span>',
             '          <span><button class="btn" id="storageCheckConnection" type="button">연결 다시 확인</button></span>',
             '        </div>',
+            '        <details id="storageInstalledOptions"><summary>이미 설치하셨나요?</summary>',
+            '          <button class="btn" id="storageUseInstalled" type="button">설치된 쩜통 연결 확인</button>',
+            '          <button class="btn" id="storageUpdateGuide" type="button">설치본 갱신 안내</button>',
+            '        </details>',
+            '        <p id="storageResetAction" hidden><button class="btn" id="storageResetConnection" type="button">저장된 연결 기억 재설정</button></p>',
         ].join("\n");
         const body = !connected ? [
             '      <div class="form-group" id="storageDownloadSetup">',
@@ -835,7 +890,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '      </div>',
         ].join("\n") : [
             '      <p class="form-hint" id="storageConfirmedPath" role="status"></p>',
-            '      <p id="storageContinueAction" hidden><button class="btn btn-create" id="storageNextApi" type="button">다음 · ② API 연결</button></p>',
+            '      <p id="storageContinueAction" hidden><button class="btn btn-create" id="storageNextApi" type="button">다음 · ② 🔑API 🔑연결</button></p>',
             '      <p id="storageRetryAction" hidden><button class="btn" id="storageRetryStatus" type="button">연결 다시 확인</button></p>',
             '      <details id="storageManageOptions">',
             '        <summary id="storageManageSummary">저장 폴더 설정</summary>',
@@ -869,7 +924,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
 
             '      </details>',
             '      <details id="storageDownloadOptions">',
-            '        <summary>쩜통 설치 파일 다운로드</summary>',
+            '        <summary>설치본 갱신 안내</summary>',
             downloadControls,
             '      </details>',
         ].join("\n");
@@ -909,7 +964,11 @@ window.HAEMA_STORAGE_MODAL = (function () {
         });
 
         state.unsubscribe = globalThis.HAEMA_LOCAL_CONNECTION?.subscribe?.(next => {
-            if (!isOpen(overlay) || (next.connection === "connected") === connected) return;
+            if (!isOpen(overlay)) return;
+            if ((next.connection === "connected") === connected) {
+                state.renderInstallStep?.();
+                return;
+            }
             const child = document.getElementById("existingStorageModalOverlay");
             if (modalFocus.get(child)?.parent === overlay) closeExistingModal(child, false);
             state.unsubscribe?.();
@@ -926,6 +985,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
         function openDownloads() {
             if (!downloadOptions.open) return;
             downloadOptions.removeEventListener("toggle", openDownloads);
+            updatingInstall = true;
+            readyMessageSeen = false;
             rememberStep("download");
             bindDownloads(overlay);
         }
@@ -949,7 +1010,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
         });
         overlay.querySelector("#storageRetryStatus").addEventListener("click", async function() {
             this.disabled = true;
-            confirmed.textContent = "현재 쩜통의 연결 상태를 확인하고 있어요.";
+            confirmed.textContent = "실행기와 웹콘솔이 연결됐어요. 쩜통 저장 폴더를 확인하고 있어요.";
             try { await autoConnectStorage({ userInitiated: true }); } finally { this.disabled = false; }
         });
         const options = overlay.querySelector("#storageManageOptions");
@@ -968,8 +1029,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
             const ready = status?.connected === true && !!consoleRef?.storageIdentity &&
                 status.storageRoot === consoleRef.storageIdentity.storageRoot && status.storageId === consoleRef.storageIdentity.storageId;
             continueAction.hidden = !ready;
-            retryAction.hidden = ready || status == null;
-            overlay.querySelector("#storageRetryStatus").textContent = reloadRequired ? "쩜통 다시 불러오기" : "연결 다시 확인";
+            retryAction.hidden = !["reload-required", "unavailable"].includes(status?.state);
+            overlay.querySelector("#storageRetryStatus").textContent = reloadRequired ? "쩜통 다시 불러오기" : "저장 폴더 연결 다시 확인";
             if (ready) {
                 const folder = status.storageRoot.trim().split(/[\\/]/).filter(Boolean).at(-1) || status.storageRoot;
                 confirmed.textContent = "연결됨 · " + folder;
@@ -978,12 +1039,12 @@ window.HAEMA_STORAGE_MODAL = (function () {
             } else if (status?.state === "reload-required") {
                 confirmed.textContent = "다시 사용할 쩜통을 불러오거나 저장 폴더를 선택해 주세요.";
             } else if (status?.state === "unavailable") {
-                confirmed.textContent = "아직 쩜통 연결을 확인하지 못했어요.";
+                confirmed.textContent = "실행기와 웹콘솔이 연결됐어요. 저장 폴더 상태를 읽지 못했어요. 저장 폴더 연결을 다시 확인해 주세요.";
             } else if (status?.connected === false) {
-                confirmed.textContent = "연결된 저장 폴더가 없어요.";
+                confirmed.textContent = "실행기와 웹콘솔이 연결됐어요. ‘폴더 선택’에서 기억을 보관할 폴더를 고른 뒤 ‘생성 + 연결’을 눌러 주세요.";
                 options.open = true;
             } else {
-                confirmed.textContent = "현재 쩜통의 연결 상태를 확인하고 있어요.";
+                confirmed.textContent = "실행기와 웹콘솔이 연결됐어요. 쩜통 저장 폴더를 확인하고 있어요.";
             }
             if (!ready) confirmed.removeAttribute("title");
         };
@@ -1112,7 +1173,11 @@ window.HAEMA_STORAGE_MODAL = (function () {
 
     function closeModal(overlay) {
         if (isOpen(overlay)) {
-            if (overlay.querySelector("#storageContinueAction")?.hidden === false) rememberStep("download");
+            if (overlay.querySelector("#storageContinueAction")?.hidden === false) {
+                updatingInstall = false;
+                readyMessageSeen = false;
+                rememberStep("download");
+            }
             modalFocus.get(overlay)?.unsubscribe?.();
             const child = document.getElementById("existingStorageModalOverlay");
             if (modalFocus.get(child)?.parent === overlay) closeExistingModal(child, false);

@@ -1,3 +1,4 @@
+// @editedBy YAONG1230 2026-11-30
 // @editedBy SherrySherry 2026-11-24
 // @editedBy SherrySherry 2026-11-19
 import { consumeConnectionFragment, createLocalConnectionClient, createRememberedKey, LocalConnectionError } from './local-connection-client.mjs?v=20261119-recovery';
@@ -409,7 +410,7 @@ export function createConsoleConnection(options = {}) {
           storeObservation = null;
           const loaded = await selectedStore.load();
           if (generation !== activeGeneration || closed) return state;
-          storeObservation = selectedStore.snapshot?.() ?? null;
+          storeObservation = loaded ? selectedStore.snapshot?.() ?? null : null;
           if (pendingEnvelope && loaded && !samePin(loaded.descriptor, pendingEnvelope.descriptor)) {
             throw new LocalConnectionError('REMEMBERED_CONNECTION_IDENTITY_MISMATCH', null, 'fragment');
           }
@@ -530,7 +531,11 @@ export function createConsoleConnection(options = {}) {
     else if (state.connection === 'disconnected' && binding && !blocked) void recover('visibility');
   };
   document?.addEventListener?.('visibilitychange', onVisibility);
-  return Object.freeze({ start, connect, request, recheck, disconnect, describeFailure, rememberedLauncherScope,
+  function canResetRememberedConnection() {
+    return Boolean(binding || storeObservation) &&
+      (terminalFailures.has(state.firstFailure?.code) || terminalFailures.has(state.rememberNoticeCode));
+  }
+  return Object.freeze({ start, connect, request, recheck, disconnect, describeFailure, rememberedLauncherScope, canResetRememberedConnection,
     acceptsLocalNavigation: value => calendarNavigations.has(value) && isCurrentRuntimeUrl(value),
     status: () => state,
     diagnostics: () => Object.freeze(diagnosticEntries.slice()),

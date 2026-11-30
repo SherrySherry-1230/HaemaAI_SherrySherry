@@ -1,3 +1,4 @@
+/* @editedBy YAONG1230 2026-11-30 */
 /* @editedBy YAONG1230 2026-11-23: match unavailable links to disabled storage buttons. */
 /* @editedBy YAONG1230 2026-11-19: storage precedes API on narrow screens */
 /* @editedBy YAONG1230 2026-11-17: high-resolution original artwork on small controls. */
@@ -263,6 +264,43 @@
     font: 400 11px/1.5 Pretendard, sans-serif;
     word-break: keep-all;
 }
+
+#storageModal .storage-download-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+}
+#storageDownloadPlatform { min-width: 0; }
+.storage-download-location { margin: 12px 0; }
+.storage-download-toolbar {
+    position: relative;
+    display: block;
+    width: min(100%, 276px);
+}
+.storage-download-toolbar img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 8px;
+}
+.storage-download-toolbar::after {
+    content: "";
+    position: absolute;
+    left: 57.8%;
+    top: 43.9%;
+    width: 15%;
+    aspect-ratio: 1;
+    box-sizing: border-box;
+    border: 2px solid #b34d69;
+    border-radius: 50%;
+    pointer-events: none;
+}
+.storage-download-location figcaption {
+    margin-block-start: 6px;
+    line-height: 1.55;
+}
+#storageInstalledOptions { margin-block-start: 14px; }
 
 /* @editedBy YAONG1230 2026-11-17: storage actions share the original sliced frame. */
 :is(#storageModal, #existingStorageModal) .btn {
