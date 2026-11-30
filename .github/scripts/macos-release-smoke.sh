@@ -47,4 +47,4 @@ slices=" $(/usr/bin/lipo -archs "$source_root/.haema/mac-web-helper.bin") "
 node="$source_root/.haema/node/darwin-$package_arch/bin/node"
 [[ -x "$node" && "$("$node" -p 'process.arch')" == "$package_arch" ]]
 echo "Testing macOS $(sw_vers -productVersion) $package_arch with bundled Node $("$node" --version)"
-"$node" "$(dirname "$0")/macos-release-smoke.mjs" "$source_root" "$scratch"
+INSTALLER="${3:-r3}" "$node" "$(dirname "$0")/macos-release-smoke.mjs" "$source_root" "$scratch"

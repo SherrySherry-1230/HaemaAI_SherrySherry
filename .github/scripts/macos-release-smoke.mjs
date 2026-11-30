@@ -222,6 +222,20 @@ async function run() {
       chrome = undefined;
     }
 
+    if (process.env.INSTALLER !== 'r3') {
+      step('CANCEL_DIRECT_WEB_CONTROLS');
+      const preload = new URL('./macos-control-cancel.mjs', import.meta.url).href;
+      for (const action of ['start', 'ai-start', 'stop']) {
+        const result = await execFile(process.execPath, ['--import', preload,
+          join(root, '.haema', 'browser-launch.mjs'), uri(action, first)], {
+          timeout: 20000,
+          env: { ...process.env, CONTROL_TEST_ROOT: root, CONTROL_TEST_STORE: first.storageRoot },
+        });
+        assert.deepEqual(result.stdout.trim().split('\n'), ['registration checked', 'action cancelled']);
+        assert.equal((await entry.inspectWebControlTarget(root)).running.state.scope, first.running.state.scope);
+      }
+    }
+
     step('REOPEN_USING_INSTALLED_COMMAND');
     const reopened = await opening(() => execFile(join(root, 'Start.command'), [], { timeout: 30000 }));
     await reopened.run;
