@@ -2764,8 +2764,7 @@ HAEMA_CONSOLE.renderModal = function() {
     let saveText = '';
 
     if (this.modalMode === 'introduction') {
-        modeText = '③ 자기소개';
-        titlePrefix = '👤 ';
+        modeText = '③ 👤자기소개👤';
         saveText = '저장';
     }
 
