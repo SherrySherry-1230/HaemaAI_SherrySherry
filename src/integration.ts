@@ -1,4 +1,4 @@
-// @editedBy SherrySherry 2026-10-21
+// @editedBy SherrySherry 2026-11-21
 /**
  * 대화-추출-저장 통합 파이프라인 (HaemaAI_SherrySherry/src/)
  *
@@ -70,15 +70,15 @@ export function createJJumsFromDrafts(
       ownerId,
       jjumName: d.jjumName,
       type: d.type,
-      aliases: d.aliases,
-      jjtags: d.tags,
+      aliases: d.aliases?.filter((alias) => alias.trim().length > 0),
+      jjtags: d.tags?.filter((tag) => tag.trim().length > 0),
       sourceService,
       now,
     });
 
     // 사실 조각 매핑
     if (d.factTexts && d.factTexts.length > 0) {
-      jjum.facts = d.factTexts.map((text) => ({
+      jjum.facts = d.factTexts.filter((text) => text.trim().length > 0).map((text) => ({
         text,
         addedAt: now ?? Date.now(),
         source: 'conversation',
@@ -86,7 +86,7 @@ export function createJJumsFromDrafts(
     }
 
     // 사건 매핑
-    if (d.eventSummary) {
+    if (d.eventSummary?.trim()) {
       jjum.events = [
         {
           date: now ?? Date.now(),
@@ -198,7 +198,7 @@ function isStorageDraft(value: unknown): value is ExtractedDraft {
   if (typeof value !== 'object' || value === null) return false;
   const draft = value as Record<string, unknown>;
   return typeof draft.jjumName === 'string' && draft.jjumName.trim().length > 0
-    && typeof draft.type === 'string'
+    && typeof draft.type === 'string' && draft.type.trim().length > 0
     && isStringArray(draft.aliases) && isStringArray(draft.tags) && isStringArray(draft.factTexts)
     && (draft.eventSummary === undefined || typeof draft.eventSummary === 'string')
     && (draft.relatedNames === undefined || isStringArray(draft.relatedNames))
@@ -286,6 +286,9 @@ export async function processConversationToStorage(
           }
         }
       }
+      // 빈 발화도 위의 동일 ID 검증과 영수증에는 남지만 기억을 뒷받침하는 근거는 될 수 없다.
+      const evidenceTurns = new Map(prepared.turns.filter((turn) => turn.final && turn.text.trim())
+        .map((turn) => [turn.utteranceId, turn]));
       const current = stored.filter((jjum) => jjum.status === 'active');
       const inactive = stored.filter((jjum) => jjum.status !== 'active');
       const knownNames = [...new Set([
@@ -330,7 +333,7 @@ export async function processConversationToStorage(
       for (const jjum of stored) {
         if (directlyEditedAtStart.has(jjum.jjumId)) continue;
         for (const mention of iterateMentionHistory(jjum)) {
-          if (mention.conversationId !== prepared.conversationId || !turns.get(mention.utteranceId)?.final) continue;
+          if (mention.conversationId !== prepared.conversationId || !evidenceTurns.has(mention.utteranceId)) continue;
           if (mention.relationTargets === undefined) continue;
           if (!isMentionRelationTargets(mention.relationTargets)) throw new Error('Invalid stored conversation relation plan');
           for (const target of mention.relationTargets) {
@@ -362,14 +365,27 @@ export async function processConversationToStorage(
           rejectedDraftCount++;
           continue;
         }
-        const claimed = new Set(draft.mentions!.filter((mention) => {
-          const turn = turns.get(mention?.utteranceId);
-          return turn?.final && (evidenceIds === undefined || evidenceIds.has(turn.utteranceId))
-            && (turn.role === 'assistant' ? mention.kind === 'host'
-              : mention.kind === 'initiated' || mention.kind === 'prompted');
-        }).map((mention) => mention.utteranceId));
+        const evidence = new Map<string, { turn: PreparedConversationTurn; kind: JJumMention['kind'] }>();
+        const conflictingKinds = new Set<string>();
+        for (const mention of draft.mentions!) {
+          if (typeof mention !== 'object' || mention === null) continue;
+          const turn = evidenceTurns.get(mention.utteranceId);
+          if (!turn) continue;
+          if (!(turn.role === 'assistant' ? mention.kind === 'host'
+            : mention.kind === 'initiated' || mention.kind === 'prompted')) continue;
+          const previous = evidence.get(turn.utteranceId);
+          if (previous && previous.kind !== mention.kind) conflictingKinds.add(turn.utteranceId);
+          evidence.set(turn.utteranceId, { turn, kind: mention.kind });
+        }
+        if (evidence.size === 0) {
+          rejectedDraftCount++;
+          continue;
+        }
+        // 재전송은 이번 처리 대상의 ID로 판단하고 첫 저장에는 함께 지목한 문맥도 남긴다.
+        const targetIds = [...evidence.keys()].filter((id) => !evidenceIds || evidenceIds.has(id));
+        if (targetIds.length === 0) continue;
         const boundIds = [...(plannedBindings.get(normalize(draft.jjumName)) ?? [])]
-          .filter(([, ids]) => [...ids].some((id) => claimed.has(id))).map(([id]) => id);
+          .filter(([, ids]) => targetIds.some((id) => ids.has(id))).map(([id]) => id);
         if (boundIds.length > 1) throw new Error('Ambiguous stored conversation relation identity');
         const boundId = boundIds[0];
         if (boundId && reservedIds.has(boundId)) { rejectedDraftCount++; continue; }
@@ -384,35 +400,13 @@ export async function processConversationToStorage(
         }
         const existing = bound ?? candidates[0];
         const previousKeys = existing ? persisted.get(existing.jjumId) : undefined;
-        const evidence = new Map<string, { turn: PreparedConversationTurn; kind: JJumMention['kind'] }>();
-        const conflictingKinds = new Set<string>();
-        for (const mention of draft.mentions!) {
-          if (typeof mention !== 'object' || mention === null) continue;
-          const turn = turns.get(mention.utteranceId);
-          if (!turn?.final) continue;
-          if (!(turn.role === 'assistant' ? mention.kind === 'host'
-            : mention.kind === 'initiated' || mention.kind === 'prompted')) continue;
-          const previous = evidence.get(turn.utteranceId);
-          if (previous && previous.kind !== mention.kind) conflictingKinds.add(turn.utteranceId);
-          evidence.set(turn.utteranceId, { turn, kind: mention.kind });
-        }
-        if (evidence.size === 0) {
-          rejectedDraftCount++;
-          continue;
-        }
-        if (evidenceIds && ![...evidence.keys()].some((utteranceId) => evidenceIds.has(utteranceId))) continue;
         // 비활성 쩜에 이미 반영된 발화는 새 쩜으로 복제하거나 상태를 되살리지 않는다.
         const inactiveReplay = inactive.some((jjum) =>
           [jjum.jjumName, ...jjum.aliases].some((name) => normalize(name) === normalize(draft.jjumName))
-          && [...evidence.keys()].every((utteranceId) =>
+          && targetIds.every((utteranceId) =>
             persisted.get(jjum.jjumId)?.has(mentionKey(prepared.conversationId, utteranceId))));
         if (inactiveReplay) continue;
-        for (const utteranceId of conflictingKinds) {
-          if (!previousKeys?.has(mentionKey(prepared.conversationId, utteranceId))) {
-            throw new Error('Conflicting mention kinds');
-          }
-        }
-        const fullReplay = existing && [...evidence.keys()].every((utteranceId) =>
+        const fullReplay = existing && targetIds.every((utteranceId) =>
           previousKeys?.has(mentionKey(prepared.conversationId, utteranceId)));
         if (fullReplay) {
           // 직접 정정한 내용·삭제한 관계를 옛 요청으로 다시 만들지 않는다.
@@ -420,7 +414,8 @@ export async function processConversationToStorage(
           const ids = relationIds.get(existing.jjumId) ?? new Set<string>();
           let legacy = false;
           for (const mention of iterateMentionHistory(existing)) {
-            if (mention.conversationId !== prepared.conversationId || !evidence.has(mention.utteranceId)) continue;
+            if (mention.conversationId !== prepared.conversationId || !evidence.has(mention.utteranceId)
+              || (evidenceIds && !evidenceIds.has(mention.utteranceId))) continue;
             if (mention.relationTargets === undefined) { legacy = true; continue; }
             if (!isMentionRelationTargets(mention.relationTargets)) throw new Error('Invalid stored conversation relation plan');
             for (const target of mention.relationTargets) ids.add(target.jjumId);
@@ -431,10 +426,15 @@ export async function processConversationToStorage(
           // 마지막 검토 요청의 근거가 모두 있는 재전송만 재개한다. 예전 대화가 새 대기를 가져가지 않는다.
           const requested = [...existing.editHistory].reverse().find((entry) => entry.reviewRequested)?.evidence;
           if (existing.layaTag?.state === 'pending' && requested?.conversationId === prepared.conversationId
-            && requested.utteranceIds.length > 0 && requested.utteranceIds.every((id) => turns.get(id)?.final)) {
-            reviewTargets.set(existing.jjumId, requested.utteranceIds.map((id) => turns.get(id)!));
+            && requested.utteranceIds.length > 0 && requested.utteranceIds.every((id) => evidenceTurns.has(id))) {
+            reviewTargets.set(existing.jjumId, requested.utteranceIds.map((id) => evidenceTurns.get(id)!));
           }
           continue;
+        }
+        for (const utteranceId of conflictingKinds) {
+          if (!previousKeys?.has(mentionKey(prepared.conversationId, utteranceId))) {
+            throw new Error('Conflicting mention kinds');
+          }
         }
         const fresh = createJJumsFromDrafts(ownerId, [draft], options?.sourceService, now)[0];
         if (!existing && boundId) fresh.jjumId = boundId;
@@ -461,18 +461,27 @@ export async function processConversationToStorage(
         }
         const additions: JJumMention[] = [];
         const freshEvidence = evidenceByJJum.get(jjum.jjumId) ?? new Map<string, PreparedConversationTurn>();
+        const requestedFingerprints = new Set<string>();
         for (const { turn } of evidence.values()) {
           if (!previousKeys?.has(mentionKey(prepared.conversationId, turn.utteranceId))) {
             freshEvidence.set(turn.utteranceId, turn);
+            if (draft.requestLayaReview && (!evidenceIds || evidenceIds.has(turn.utteranceId))) {
+              requestedFingerprints.add(utteranceFingerprint(turn));
+            }
           }
         }
         evidenceByJJum.set(jjum.jjumId, freshEvidence);
-        if (freshEvidence.size > 0) {
-          if (draft.updateMemo) updateMemos.set(jjum.jjumId, draft.updateMemo.trim());
-          if (draft.requestLayaReview) requestedReviews.add(jjum.jjumId);
+        if (freshEvidence.size && draft.updateMemo) updateMemos.set(jjum.jjumId, draft.updateMemo.trim());
+        const byKey = new Map<string, JJumMention>();
+        for (const mention of iterateMentionHistory(jjum)) {
+          const key = mentionKey(mention.conversationId, mention.utteranceId);
+          byKey.set(key, mention);
+          // 같은 대화에서 같은 화자가 반복한 원문은 언급으로 기록하되 새 검토 근거로 쓰지 않는다.
+          if (requestedFingerprints.size && mention.conversationId === prepared.conversationId && previousKeys?.has(key)) {
+            requestedFingerprints.delete(mention.fingerprint);
+          }
         }
-        const byKey = new Map(Array.from(iterateMentionHistory(jjum),
-          (mention) => [mentionKey(mention.conversationId, mention.utteranceId), mention] as const));
+        if (requestedFingerprints.size) requestedReviews.add(jjum.jjumId);
         for (const { turn, kind } of evidence.values()) {
           const key = mentionKey(prepared.conversationId, turn.utteranceId);
           const previous = byKey.get(key);
@@ -502,10 +511,11 @@ export async function processConversationToStorage(
       // 모두의 ID를 정한 뒤 유효한 첫 계획(빈 계획 포함)을 새 발화와 같은 payload에 보존한다.
       const freshPlans = new Map<string, JJumMentionRelationTarget[]>();
       const relationMatches = (name: string): JJum[] => {
+        if (!name.trim()) return [];
         const direct = matches(name);
         if (direct.length) return direct;
         return [...(plannedBindings.get(normalize(name)) ?? [])]
-          .filter(([, ids]) => [...ids].some((id) => turns.get(id)?.final && (evidenceIds === undefined || evidenceIds.has(id))))
+          .filter(([, ids]) => [...ids].some((id) => evidenceTurns.has(id) && (evidenceIds === undefined || evidenceIds.has(id))))
           .map(([id]) => all.get(id)).filter((jjum): jjum is JJum => jjum !== undefined);
       };
       for (const [sourceId, names] of related) {
@@ -582,7 +592,11 @@ export async function processConversationToStorage(
           [jjum] = await summarizeJJums(aiAdapter, [candidate], options?.summarizeHint);
           // 요약 helper의 일반 오류 대체와 별개로 오래된 작업은 저장하지 않는다.
           assertCurrent();
-          if (jjum === candidate) failedSummaries++;
+          // 자동 요약에서 글이 돌아오지 않은 경우 기존 요약을 덮어쓰지 않는다.
+          if (jjum === candidate || (candidate.summary.trim() && !jjum.summary.trim())) {
+            jjum = candidate;
+            failedSummaries++;
+          }
         }
         const evidence = [...(evidenceByJJum.get(jjum.jjumId)?.values() ?? [])];
         if (contentChanged || (requestedReviews.has(jjum.jjumId) && evidence.length > 0)) {
@@ -655,8 +669,8 @@ export async function processConversationToStorage(
           }
           const evidence = [...(evidenceByJJum.get(sourceId)?.values() ?? [])];
           // 부분 저장의 재시도라면 이미 저장된 발화 근거로 빠진 연결만 복구한다.
-          const relationEvidence = evidence.length > 0 ? evidence : prepared.turns.filter((turn) =>
-            turn.final && [...iterateMentionHistory(all.get(sourceId)!)].some((mention) =>
+          const relationEvidence = evidence.length > 0 ? evidence : [...evidenceTurns.values()].filter((turn) =>
+            [...iterateMentionHistory(all.get(sourceId)!)].some((mention) =>
               mention.conversationId === prepared.conversationId && mention.utteranceId === turn.utteranceId));
           connect(sourceId, targetId, relationEvidence);
           connect(targetId, sourceId, relationEvidence);
