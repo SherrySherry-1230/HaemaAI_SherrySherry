@@ -1,3 +1,5 @@
+// @editedBy SherrySherry 2026-11-30
+// @editedBy YAONG1230 2026-11-30: show the connected provider's discovered models.
 // @editedBy YAONG1230 2026-11-23: confirm onboarding settings against the connected store.
 // @editedBy YAONG1230 2026-11-20: adapt the open model field to the confirmed runtime mode.
 // @editedBy YAONG1230 2026-11-19: preserve the open model picker during refresh.
@@ -49,86 +51,6 @@ function requestLocal(operation, input = {}) {
     }
     return connection.request(operation, input);
 }
-    // =========================================================
-    // 1. 제공자별 고정 모델 목록
-    // =========================================================
-    // 제공자별로 대표 모델 목록을 고정 배열로 관리한다.
-    // 추후 확장이 필요하면 이 객체만 수정하면 된다.
-    const PROVIDER_MODEL_MAP = {
-        openai: [
-            "gpt-4o",
-            "gpt-4o-mini",
-            "gpt-4-turbo",
-            "gpt-4",
-            "gpt-3.5-turbo"
-        ],
-        anthropic: [
-            "claude-opus-4-6",
-            "claude-opus-4-5",
-            "claude-sonnet-4-5",
-            "claude-haiku-3-5"
-        ],
-        google: [
-            "gemini-2.5-pro",
-            "gemini-2.5-flash",
-            "gemini-2.0-flash",
-            "gemini-1.5-pro",
-            "gemini-1.5-flash"
-        ],
-        grok: [
-            "grok-4",
-            "grok-3",
-            "grok-3-mini",
-            "grok-2"
-        ],
-        deepseek: [
-            "deepseek-r1",
-            "deepseek-r1-distill-llama-70b",
-            "deepseek-v3",
-            "deepseek-coder-v2"
-        ],
-        openrouter: [
-            "openai/gpt-4o",
-            "anthropic/claude-opus-4-6",
-            "google/gemini-2.5-pro",
-            "deepseek/deepseek-r1",
-            "meta/llama-4-maverick"
-        ],
-        litellm: [
-            "gpt-4o",
-            "claude-opus-4-6",
-            "gemini-2.5-pro",
-            "llama-4-maverick",
-            "custom-model"
-        ],
-        "aws-bedrock": [
-            "anthropic.claude-opus-4-6",
-            "anthropic.claude-sonnet-4-5",
-            "amazon.nova-pro-v1",
-            "meta.llama3-1-405b",
-            "google.gemini-2.5-pro"
-        ],
-        "openai-compatible": [
-            "gpt-4o",
-            "llama-4-maverick",
-            "custom-model"
-        ],
-        "302ai": [
-            "gpt-4o",
-            "claude-opus-4-6",
-            "gemini-2.5-pro",
-            "llama-4-maverick"
-        ],
-        abacus: [
-            "abacus-4",
-            "abacus-3",
-            "abacus-mini"
-        ],
-        custom: [
-            "직접 입력 모델"
-        ]
-    };
-
     const PROVIDER_BASE_URLS = {
         openai: "https://api.openai.com/v1",
         anthropic: "https://api.anthropic.com",
@@ -189,47 +111,21 @@ function isSetupOnlyRuntime() {
     return state?.connection === "connected" && state.runtimeMode === "setup-only";
 }
 
-// =========================================================
-// 4. 모델 드롭다운 생성
-// =========================================================
-// 선택한 제공자에 맞는 모델 옵션을 반환한다.
-// provider가 없거나 매핑이 없으면 빈 옵션을 반환한다.
-// 로컬 제공자는 서버가 실제로 반환한 모델만 표시한다.
-// 기존 클라우드 제공자의 고정 목록은 연결 전/실패 안내에만 사용한다.
-async function buildModelOptions(provider, selectedModel, credentials) {
-    if (!provider) {
-        return '<option value="">모델을 선택하세요</option>';
-    }
-
-    try {
-        const models = await fetchProviderModels(provider, credentials);
-        if (!models || models.length === 0) {
-            return '<option value="">모델을 선택하세요</option>';
-        }
-
-        const modelIds = new Set(models.map(model => model.id == null ? "" : String(model.id)));
-        const options = models.map(model => {
-            const modelId = model.id == null ? "" : String(model.id);
-            const sel = modelId === selectedModel ? ' selected' : '';
-            return `<option value="${escapeAttr(modelId)}"${sel}>${escapeHtml(model.name || modelId)}</option>`;
-        }).join("");
-        const preservedOption = !isLocalProvider(provider) && selectedModel && !modelIds.has(String(selectedModel))
-            ? `<option value="${escapeAttr(selectedModel)}" selected>${escapeHtml(selectedModel)}</option>`
-            : "";
-
-        return `<option value="">모델을 선택하세요</option>${preservedOption}${options}`;
-    } catch (e) {
-        throw e;
-    }
+// 선택한 제공자의 모델 목록을 확인한다.
+function supportsCatalogue(provider) {
+    return consoleRef?.apiModelCatalogue === true && ["openai", "anthropic", "google", "groq", "grok", "deepseek", "upstage", "openai-compatible"].includes(provider);
 }
 
-// 선택한 제공자의 모델 목록을 확인한다.
 async function fetchProviderModels(provider, credentials = {}) {
     const apiKey = credentials.apiKey ?? document.getElementById("modalApiKey")?.value ?? "";
     const baseUrl = credentials.baseUrl ?? document.getElementById("modalApiBaseUrl")?.value.trim() ?? "";
 
     if (safeBaseUrl(baseUrl) === null) throw safeError(baseUrlNotice);
-    const res = await requestLocal("models.list", { provider, apiKey, baseUrl });
+    const res = await requestLocal("models.list", {
+        provider, baseUrl, ...(apiKey && { apiKey }),
+        ...(supportsCatalogue(provider) && { catalogue: true }),
+        ...(!apiKey && credentials.savedKeyStorageId && { savedKeyStorageId: credentials.savedKeyStorageId })
+    });
 
     if (!res.ok) {
         throw safeError("모델 목록 요청을 완료하지 못했어요.", res.status);
@@ -242,25 +138,6 @@ async function fetchProviderModels(provider, credentials = {}) {
 
     if (!Array.isArray(data.models)) throw safeError("모델 목록 응답을 확인할 수 없어요.", res.status);
     return data.models;
-}
-
-// 고정 목록 폴백
-function buildModelOptionsFallback(provider, selectedModel) {
-    if (isLocalProvider(provider)) return '<option value="">모델을 선택하세요</option>';
-    const models = HAEMA_API_KEY_MODAL.PROVIDER_MODEL_MAP[provider];
-    if (!models || models.length === 0) {
-        return '<option value="">모델을 선택하세요</option>';
-    }
-
-    const options = models.map(model => {
-        const sel = model === selectedModel ? ' selected' : '';
-        return `<option value="${escapeAttr(model)}"${sel}>${escapeHtml(model)}</option>`;
-    }).join("");
-    const preservedOption = selectedModel && !models.includes(selectedModel)
-        ? `<option value="${escapeAttr(selectedModel)}" selected>${escapeHtml(selectedModel)}</option>`
-        : "";
-
-    return `<option value="">모델을 선택하세요</option>${preservedOption}${options}`;
 }
 
 // =========================================================
@@ -301,14 +178,12 @@ function escapeAttr(text) {
 // - 모달 body에 넣을 HTML 문자열
 function renderModelControl(manual, model) {
     return manual ? `
-        <input class="form-input" id="modalApiModel" type="text" list="modalModelSuggestions"
+        <input class="form-input" id="modalApiModel" type="text"
             value="${escapeAttr(model)}" placeholder="모델 ID 입력" autocomplete="off">
-        <datalist id="modalModelSuggestions"></datalist>
-        <div class="form-hint">사용할 모델 ID를 입력하세요. 설정 전용 모드에서는 이 컴퓨터에 설정을 저장하고 모델 연결 확인은 전체 실행 모드에서 진행해요.</div>` : `
-        <select class="form-select" id="modalApiModel" data-selected-model="${escapeAttr(model)}">
+        <div class="form-hint">이 실행기에서는 준비 모드의 모델 목록 조회를 지원하지 않아요. 모델 ID를 입력하거나 실행기를 갱신해 주세요.</div>` : `
+        <select class="form-select" id="modalApiModel" data-selected-model="${escapeAttr(model)}" hidden>
             <option value="">모델을 선택하세요</option>
         </select>
-        <div class="form-hint">선택한 제공자에 맞는 모델을 선택하세요.</div>
         <button class="btn btn-small btn-ghost" type="button" id="modalRefreshModels">모델 다시 조회</button>`;
 }
 
@@ -376,16 +251,13 @@ function renderApiKeyModalContent(data = {}) {
         </div>
     `;
 
-    // 모델 드롭다운
-    // renderApiKeyModalContent()는 동기 HTML 반환 함수이므로,
-    // buildModelOptions()를 여기서 직접 await 하지 않고 select를 비운 뒤
-    // bindEvents() / initModelSelect()에서 비동기로 채운다.
+    // 모델 목록은 현재 제공자의 조회 결과로 채운다.
     const modelSelect = `
-        <div class="form-group" id="modalModelGroup">
+        <div class="form-group" id="modalModelGroup" hidden>
             <label class="form-label" for="modalApiModel">모델</label>
-            <div id="modalModelControl">${renderModelControl(isSetupOnlyRuntime(), savedModel)}</div>
-            <div class="form-hint" id="modalApiConnectionStatus" role="status"></div>
+            <div id="modalModelControl">${renderModelControl(isSetupOnlyRuntime() && !supportsCatalogue(savedProvider), savedModel)}</div>
         </div>
+        <div class="form-hint" id="modalApiConnectionStatus" role="status"></div>
     `;
 
     // Base URL
@@ -542,7 +414,7 @@ function persistProfileMetadata(keyItem, isNew, scope) {
     const metadataOnly = isNew || previous?.metadataOnly === true ||
         (!localStorage.getItem('haema.console.config.v1') && !localStorage.getItem('haema_api_keys'));
     const next = profiles.filter(item => item.keyId !== keyId);
-    next.push({ keyId, name, provider, model, baseURL, updatedAt, requiresKey: !!keyItem.apiKey, metadataOnly, ...(scope && { scope }) });
+    next.push({ keyId, name, provider, model, baseURL, updatedAt, requiresKey: !!keyItem.apiKey || !!keyItem.savedKeyStorageId, metadataOnly, ...(scope && { scope }) });
     localStorage.setItem(profilesKey, JSON.stringify(next));
 }
 
@@ -681,9 +553,11 @@ async function saveApiKeyModal() {
     const form = boundModalBodies.get(document.getElementById("modalBody"));
     if (form && !form.isReady()) return false;
     const provider = document.getElementById("modalApiProvider")?.value;
-    const model = document.getElementById("modalApiModel")?.value.trim();
-    const apiKey = document.getElementById("modalApiKey")?.value.trim();
+    let apiKey = document.getElementById("modalApiKey")?.value.trim();
     const baseURL = document.getElementById("modalApiBaseUrl")?.value.trim();
+    const savedModel = !apiKey && document.getElementById("modalModelGroup")?.hidden && savedKeyForEndpoint(provider, baseURL)
+        ? confirmedProfile().model : "";
+    const model = document.getElementById("modalApiModel")?.value.trim() || savedModel;
     const name = document.getElementById("modalApiKeyName")?.value.trim() || [provider, model].filter(Boolean).join(" / ");
     const setupOnly = isSetupOnlyRuntime();
     const formData = consoleRef?.modalData;
@@ -699,8 +573,14 @@ async function saveApiKeyModal() {
         await HAEMA_DIALOG.alert("API 제공자를 선택해주세요!", { tone: 'warning' });
         return false;
     }
+    if (!isLocalProvider(provider) && !apiKey && !savedKeyForEndpoint(provider, baseURL)) {
+        await HAEMA_DIALOG.alert("API 키를 입력해주세요!", { tone: 'warning' });
+        return false;
+    }
     if (!model) {
-        await HAEMA_DIALOG.alert(setupOnly ? "모델 ID를 입력해 주세요." : "모델을 선택해주세요!", { tone: 'warning' });
+        await HAEMA_DIALOG.alert(!apiKey && savedKeyForEndpoint(provider, baseURL)
+            ? "현재 설정은 다음으로 이어갈 수 있어요. 다른 모델을 선택하려면 키를 입력하고 목록을 확인해 주세요."
+            : setupOnly ? "모델 ID를 입력해 주세요." : "모델을 선택해주세요!", { tone: 'warning' });
         return false;
     }
     const serverProfile = confirmedProfile();
@@ -723,20 +603,28 @@ async function saveApiKeyModal() {
             setProfileActionBusy(false);
         }
     }
-    const sameKeyedProvider = serverProfile?.provider === provider && serverProfile.maskedKey;
-    if ((!isLocalProvider(provider) || sameKeyedProvider || (consoleRef?.modalData?.requiresKey && consoleRef.modalData.provider === provider)) && !apiKey) {
-        await HAEMA_DIALOG.alert("API 키를 입력해주세요!", { tone: 'warning' });
-        return false;
-    }
-
     const modalSaveButton = document.getElementById("modalSave");
     if (modalSaveButton?.disabled) return false;
     setProfileActionBusy(true);
     let serverSaved = false;
 
     try {
+        let reusedProfileId = "";
+        const savedKeyStorageId = !apiKey && supportsCatalogue(provider) && savedKeyForEndpoint(provider, baseURL) ? targetScope?.storageId : undefined;
+        if (savedKeyStorageId) {
+            reusedProfileId = getCurrentKeyId();
+        } else if (!apiKey) {
+            apiKey = await existingBrowserKey(provider, baseURL, targetScope);
+            checkProfileActionScope(targetScope);
+            if (apiKey) reusedProfileId = getCurrentKeyId();
+        }
+        const sameKeyedProvider = serverProfile?.provider === provider && serverProfile.maskedKey;
+        if ((!isLocalProvider(provider) || sameKeyedProvider || (consoleRef?.modalData?.requiresKey && consoleRef.modalData.provider === provider)) && !apiKey && !savedKeyStorageId) {
+            await HAEMA_DIALOG.alert("API 키를 입력해주세요!", { tone: 'warning' });
+            return false;
+        }
         if (!setupOnly) {
-            const validation = await validateProviderConnection(provider, apiKey, baseURL, model);
+            const validation = await validateProviderConnection(provider, apiKey, baseURL, model, savedKeyStorageId);
             if (!validation.ok) {
                 await notifySaveResult(false, provider, model, false, validation.message);
                 return false;
@@ -744,11 +632,12 @@ async function saveApiKeyModal() {
         }
 
         const keyItem = {
-            keyId: targetKeyId || ("key_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7)),
+            keyId: targetKeyId || reusedProfileId || ("key_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7)),
             name,
             provider,
             model,
             apiKey,
+            ...(savedKeyStorageId && { savedKeyStorageId }),
             baseURL: baseURL || "",
             updatedAt: new Date().toISOString()
         };
@@ -769,7 +658,7 @@ async function saveApiKeyModal() {
         }
 
         await readBackSettings(keyItem, targetScope);
-        persistProfileMetadata(keyItem, !targetKeyId, targetScope);
+        persistProfileMetadata(keyItem, !targetKeyId && !reusedProfileId, targetScope);
         setActiveKeyMetadata(keyItem);
         localStorage.setItem("haema_api_configured", "true");
 
@@ -785,6 +674,7 @@ async function saveApiKeyModal() {
             consoleRef.render();
         }
 
+        form?.markSaved();
         await notifySaveResult(true, provider, model, setupOnly);
         return true;
     } catch (error) {
@@ -802,8 +692,8 @@ async function saveApiKeyModal() {
     }
 }
 
-async function validateProviderConnection(provider, apiKey, baseUrl, model) {
-    const response = await requestLocal("models.list", { provider, apiKey, baseUrl });
+async function validateProviderConnection(provider, apiKey, baseUrl, model, savedKeyStorageId) {
+    const response = await requestLocal("models.list", { provider, apiKey, baseUrl, ...(savedKeyStorageId && { savedKeyStorageId }) });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok || payload?.success !== true || !Array.isArray(payload.models)) {
         return {
@@ -811,8 +701,8 @@ async function validateProviderConnection(provider, apiKey, baseUrl, model) {
             message: operationMessage("모델 목록 요청을 완료하지 못했어요.", response.status)
         };
     }
-    if (isLocalProvider(provider) && (!Array.isArray(payload.models) || !payload.models.some(item => item && String(item.id) === model))) {
-        return { ok: false, message: "선택한 모델을 로컬 서버에서 찾지 못했습니다. 모델 목록을 다시 확인해주세요." };
+    if (!payload.models.some(item => item?.id === model)) {
+        return { ok: false, message: "이 실행기의 AI 대화에서 선택한 모델을 사용할 수 없어요. 다른 대화 모델을 선택해 주세요." };
     }
     return { ok: true };
 }
@@ -827,7 +717,8 @@ async function saveConnectionSettings(keyItem) {
         provider: keyItem.provider,
         model: keyItem.model,
         apiKey: keyItem.apiKey,
-        baseUrl: keyItem.baseURL
+        baseUrl: keyItem.baseURL,
+        ...(keyItem.savedKeyStorageId && { savedKeyStorageId: keyItem.savedKeyStorageId })
     });
 
     if (!response.ok) {
@@ -1110,6 +1001,32 @@ function syncOpenForm() {
     boundModalBodies.get(document.getElementById("modalBody"))?.sync();
 }
 
+function savedKeyForEndpoint(provider, baseUrl) {
+    const profile = confirmedProfile();
+    const normalize = value => (value || getDefaultBaseUrl(provider)).replace(/\/$/u, "");
+    return !!profile?.maskedKey && profile.provider === provider &&
+        (!editingKeyId || editingKeyId === getCurrentKeyId()) && normalize(profile.baseURL) === normalize(baseUrl);
+}
+
+// Only older profiles may already have credentials in this browser. Never copy the
+// store's masked value into a provider request or reuse a profile across stores.
+async function existingBrowserKey(provider, baseUrl, scope) {
+    if (!savedKeyForEndpoint(provider, baseUrl) || !sameStorageScope(scope, currentStorageScope())) return "";
+    try {
+        const id = getCurrentKeyId();
+        if (!id || editingKeyId && id !== editingKeyId) return "";
+        const row = readProfileMetadata().find(item => item.keyId === id);
+        if (!sameStorageScope(row?.scope, scope) || !savedProfileState(row)) return "";
+        const key = (await getLegacyKeys()).find(item => item.keyId === id);
+        const profile = confirmedProfile();
+        if (!sameStorageScope(scope, profile?.scope) || !key?.apiKey || !savedKeyForEndpoint(provider, baseUrl) ||
+            (key.scope !== undefined || row.metadataOnly) && !sameStorageScope(key.scope, scope) ||
+            key.provider !== provider || (key.baseURL || getDefaultBaseUrl(provider)) !== (baseUrl || getDefaultBaseUrl(provider)) ||
+            maskApiKey(key.apiKey) !== profile.maskedKey) return "";
+        return key.apiKey;
+    } catch { return ""; }
+}
+
 function refreshKeyHint() {
     const provider = document.getElementById("modalApiProvider")?.value;
     const hint = document.getElementById("modalApiKeyHint");
@@ -1117,26 +1034,13 @@ function refreshKeyHint() {
     const local = isLocalProvider(provider);
     const label = document.getElementById("modalApiKeyLabel");
     if (label) label.textContent = local ? "API 키 (선택사항)" : "API 키";
-    let message = local ? "인증을 설정한 로컬 서버에서만 키를 입력하세요." : "키는 연결된 내 컴퓨터의 실행 프로그램에 저장해요.";
     const profile = confirmedProfile();
     const endpoint = document.getElementById("modalApiBaseUrl")?.value.trim();
-    const matches = !local && !document.getElementById("modalApiKey")?.value &&
-        sameConnection(profile, { provider, model: document.getElementById("modalApiModel")?.value, baseURL: endpoint });
-    if (matches) {
-        let target;
-        try { if (editingKeyId) target = readProfileMetadata().find(item => item.keyId === editingKeyId); }
-        catch { /* An unreadable browser profile cannot establish a match. */ }
-        const keep = savedProfileState(target) && target.name === document.getElementById("modalApiKeyName")?.value.trim();
-        message = `이 쩜통에 ${provider} / ${profile.model}의 API 키가 저장돼 있어요. ` +
-            (keep ? "현재 설정을 그대로 쓸 때는 키 입력칸을 비워 두세요." : "새 설정이나 다른 프로필을 적용할 때는 키를 입력하세요.");
+    let message = local ? "인증을 설정한 로컬 서버에서만 키를 입력하세요." : "키는 연결된 내 컴퓨터의 실행 프로그램에 저장해요.";
+    if (!document.getElementById("modalApiKey")?.value && savedKeyForEndpoint(provider, endpoint)) {
+        message = "이 쩜통에 현재 제공자의 키가 저장돼 있어요. 같은 설정으로 계속하려면 다음을 눌러 주세요.";
     }
     if (hint.textContent !== message) hint.textContent = message;
-    const status = document.getElementById("modalApiConnectionStatus");
-    if (status?.dataset?.modelsFromFallback === "true") {
-        status.textContent = matches
-            ? "현재 모델로 대화할 때는 저장된 키를 사용해요. 제공자의 최신 모델 목록을 다시 조회할 때만 키를 입력하세요."
-            : "기본 모델 목록을 표시하고 있어요. 키를 입력하면 제공자의 최신 목록을 조회해요.";
-    }
     const list = document.getElementById("savedKeysList");
     if (list && listUpdates.has(list)) {
         const signature = JSON.stringify([profile, getCurrentKeyId()]);
@@ -1175,9 +1079,6 @@ async function bindEvents() {
     if (!providerSelect || !modelControl || !modelSelect || !apiKeyInput || !baseUrlInput) {
         return;
     }
-    // Restore an edited profile's model synchronously. Remote model discovery
-    // may take longer than the user needs to submit the form.
-    const initialModel = modelSelect.dataset.selectedModel || modelSelect.value || "";
     let manualModel = modelSelect.tagName === "INPUT";
     const scope = currentStorageScope();
     function confirmedMode() {
@@ -1187,10 +1088,7 @@ async function bindEvents() {
     }
     const isReady = () => !consoleRef || !!confirmedMode() && sameStorageScope(scope, currentStorageScope());
     let awaitingScope = false;
-    if (!manualModel && providerSelect.value) {
-        modelSelect.innerHTML = buildModelOptionsFallback(providerSelect.value, initialModel);
-        if (initialModel) modelSelect.value = initialModel;
-    }
+    const modelGroup = document.getElementById("modalModelGroup");
     setProfileActionBusy(profileActionBusy);
 
     const savedKeysList = document.getElementById("savedKeysList");
@@ -1239,7 +1137,7 @@ async function bindEvents() {
 
     function connectionSnapshot() {
         return { provider: providerSelect.value, apiKey: apiKeyInput.value.trim(), baseUrl: baseUrlInput.value.trim(),
-            selectedModel: modelSelect.value || modelSelect.dataset.selectedModel || "" };
+            savedKey: savedKeyForEndpoint(providerSelect.value, baseUrlInput.value.trim()) };
     }
 
     async function canApplyModelList(version) {
@@ -1253,99 +1151,94 @@ async function bindEvents() {
         return current();
     }
 
-    async function refreshModelOptions(requestVersion, snapshot = connectionSnapshot()) {
-        const { provider, selectedModel: currentModel } = snapshot;
+    function canDiscover(snapshot) {
+        return !!snapshot.provider && (isLocalProvider(snapshot.provider) || !!snapshot.apiKey || snapshot.savedKey);
+    }
+
+    function resetOptions() {
+        modelSelect.dataset.selectedModel = modelSelect.value || modelSelect.dataset.selectedModel || "";
+        modelSelect.replaceChildren(new Option("모델을 선택하세요", ""));
+    }
+
+    async function refreshModelOptions(requestVersion, snapshot) {
         if (requestVersion !== modelRequestVersion || !isReady() || document.getElementById("modalApiModel") !== modelSelect) return;
-        if (manualModel || isSetupOnlyRuntime()) return;
-
-        if (connectionStatus?.dataset) delete connectionStatus.dataset.modelsFromFallback;
-        if (!provider) {
-            modelSelect.innerHTML = '<option value="">모델을 선택하세요</option>';
-            if (connectionStatus) connectionStatus.textContent = "Provider를 선택하면 연결 상태와 모델 목록을 확인합니다.";
-            return;
-        }
-
-        if (!isLocalProvider(provider) && !snapshot.apiKey) {
-            if (!await canApplyModelList(requestVersion)) return;
-            const selected = modelSelect.value || modelSelect.dataset.selectedModel || "";
-            modelSelect.innerHTML = buildModelOptionsFallback(provider, selected);
-            modelSelect.dataset.selectedModel = selected;
-            if (connectionStatus) {
-                connectionStatus.dataset.modelsFromFallback = "true";
-                refreshKeyHint();
-            }
-            return;
-        }
-
-        if (connectionStatus) connectionStatus.textContent = "🔄 API 연결과 모델 목록을 확인하는 중...";
+        connectionStatus.textContent = "모델 목록을 확인하고 있어요…";
         try {
-            const options = await buildModelOptions(provider, currentModel, snapshot);
+            if (snapshot.savedKey && !snapshot.apiKey && supportsCatalogue(snapshot.provider)) {
+                snapshot.savedKeyStorageId = scope.storageId;
+            } else if (snapshot.savedKey && !snapshot.apiKey && !isLocalProvider(snapshot.provider)) {
+                snapshot.apiKey = await existingBrowserKey(snapshot.provider, snapshot.baseUrl, scope);
+                if (!await canApplyModelList(requestVersion)) return;
+                if (!snapshot.apiKey) {
+                    modelGroup.hidden = true;
+                    connectionStatus.textContent = "저장된 설정으로 계속하려면 다음을 누르세요. 이 실행기에서 다른 모델 목록을 조회하려면 키를 다시 입력해 주세요.";
+                    return;
+                }
+            }
+            const models = await fetchProviderModels(snapshot.provider, snapshot);
             if (!await canApplyModelList(requestVersion)) return;
-            const latestModel = modelSelect.value || modelSelect.dataset.selectedModel || "";
-            modelSelect.innerHTML = options;
-            if (!isLocalProvider(provider) && latestModel && !Array.from(modelSelect.options).some(option => option.value === latestModel)) {
-                const preserved = document.createElement("option");
-                preserved.value = latestModel;
-                preserved.textContent = latestModel;
-                modelSelect.appendChild(preserved);
+            resetOptions();
+            const seen = new Set();
+            const options = document.createDocumentFragment();
+            for (const model of models) {
+                if (typeof model?.id !== "string" || !model.id.trim() || seen.has(model.id)) continue;
+                seen.add(model.id);
+                options.append(new Option(model.name || model.id, model.id));
             }
-            modelSelect.value = latestModel;
-            // A manual local ID is still a draft until discovery returns that ID.
-            modelSelect.dataset.selectedModel = modelSelect.value || latestModel;
-            if (isLocalProvider(provider) && latestModel && !modelSelect.value) {
-                connectionStatus.textContent = "입력한 모델 ID가 로컬 서버의 목록에 없어요. 목록에서 사용할 모델을 선택해 주세요.";
-            } else {
-                connectionStatus.textContent = isLocalProvider(provider) && modelSelect.options.length <= 1
-                    ? "연결은 확인했지만 사용할 수 있는 모델이 없어요. 로컬 서버에서 모델을 준비하고 다시 조회해주세요."
-                    : "모델 목록을 받았어요. 사용할 모델을 선택하세요.";
-            }
+            modelSelect.append(options);
+            modelGroup.hidden = false;
+            modelSelect.value = seen.has(modelSelect.dataset.selectedModel) ? modelSelect.dataset.selectedModel : "";
+            modelSelect.hidden = !seen.size;
+            connectionStatus.textContent = seen.size ? (supportsCatalogue(snapshot.provider) ? "이 키로 조회한 모델이에요. AI 대화 지원 여부는 모델마다 달라요." : "실행기가 제공하는 모델 목록이에요.")
+                : "이 제공자가 사용할 수 있는 모델을 반환하지 않았어요.";
         } catch (error) {
             if (!await canApplyModelList(requestVersion)) return;
-            const connectionMessage = connectionFailure(error);
-            if (connectionMessage) {
-                if (connectionStatus) connectionStatus.textContent = "⚠️ " + connectionMessage;
-                return;
-            }
-            const latestModel = modelSelect.value || modelSelect.dataset.selectedModel || "";
-            modelSelect.innerHTML = buildModelOptionsFallback(provider, latestModel);
-            modelSelect.dataset.selectedModel = latestModel;
-            if (connectionStatus) connectionStatus.textContent = "❌ 모델 목록 확인 실패: " + safeFailure(error, "모델 목록을 확인하지 못했어요. 입력한 설정을 유지한 채 다시 확인해 주세요.");
+            resetOptions();
+            modelSelect.hidden = true;
+            connectionStatus.textContent = connectionFailure(error) || safeFailure(error, "모델 목록을 확인하지 못했어요. 다시 조회해 주세요.");
         }
     }
 
     function scheduleModelRefresh() {
-        if (manualModel || isSetupOnlyRuntime() || !isReady()) return;
-        const requestVersion = ++modelRequestVersion;
+        const version = ++modelRequestVersion;
+        clearTimeout(modelRefreshTimer);
         const snapshot = connectionSnapshot();
-        if (modelRefreshTimer !== null) clearTimeout(modelRefreshTimer);
-        modelRefreshTimer = setTimeout(() => {
-            modelRefreshTimer = null;
-            refreshModelOptions(requestVersion, snapshot);
-        }, 300);
+        const discover = canDiscover(snapshot);
+        modelGroup.hidden = !discover;
+        if (!discover) {
+            if (!manualModel) resetOptions();
+            connectionStatus.textContent = snapshot.provider ? "API 키를 입력하면 모델을 고를 수 있어요." : "";
+            return;
+        }
+        if (!isReady()) return;
+        if (manualModel) {
+            connectionStatus.textContent = "";
+            return;
+        }
+        modelRefreshTimer = setTimeout(() => refreshModelOptions(version, snapshot), 300);
     }
 
-    function updateModelSuggestions() {
-        const list = document.getElementById("modalModelSuggestions");
-        if (!list) return;
-        const models = providerSelect.value === "custom" ? [] : PROVIDER_MODEL_MAP[providerSelect.value] || [];
-        list.innerHTML = models.filter(id => id !== "custom-model")
-            .map(id => `<option value="${escapeAttr(id)}"></option>`).join("");
-    }
     providerSelect.addEventListener("change", () => {
         clearConnectionSelection();
         baseUrlInput.value = getDefaultBaseUrl(providerSelect.value);
         previousBaseUrl = baseUrlInput.value.trim();
+        sync();
         refreshKeyHint();
-        updateModelSuggestions();
         scheduleModelRefresh();
     });
     apiKeyInput.addEventListener("input", () => {
+        ++modelRequestVersion;
+        clearTimeout(modelRefreshTimer);
+        if (!manualModel) { resetOptions(); modelSelect.hidden = true; }
+        modelGroup.hidden = !canDiscover(connectionSnapshot());
+        connectionStatus.textContent = "";
         refreshKeyHint();
-        scheduleModelRefresh();
     });
+    apiKeyInput.addEventListener("change", scheduleModelRefresh);
     baseUrlInput.addEventListener("input", () => {
         if (baseUrlInput.value.trim() !== previousBaseUrl) clearConnectionSelection();
         previousBaseUrl = baseUrlInput.value.trim();
+        sync();
         refreshKeyHint();
         scheduleModelRefresh();
     });
@@ -1374,7 +1267,7 @@ async function bindEvents() {
     modalBody.addEventListener("input", markEdited);
     modalBody.addEventListener("change", markEdited);
     next.addEventListener("click", () => {
-        if (!unsavedEdits && !profileActionBusy && isReady() && confirmedProfile()) consoleRef.openIntroduction();
+        if (!unsavedEdits && !profileActionBusy && isReady() && confirmedProfile()) consoleRef.openIntroduction(true);
     });
 
     function sync() {
@@ -1389,17 +1282,16 @@ async function bindEvents() {
             const verified = isCurrentAiConnection(verifiedAiConnection);
             summary = ["설정 저장됨", profile.provider, profile.model, keyLabel,
                 verified ? "AI 연결 확인됨" : "AI 응답 확인 전"].join(" · ");
-            if (!formEdited && !sameConnection(profile, hydratedProfile)) {
+            if (!formEdited && (!sameConnection(profile, hydratedProfile) || profile.maskedKey !== hydratedProfile?.maskedKey)) {
                 hydratedProfile = profile;
                 ++modelRequestVersion;
                 clearTimeout(modelRefreshTimer);
                 providerSelect.value = profile.provider;
                 baseUrlInput.value = profile.baseURL || "";
                 previousBaseUrl = baseUrlInput.value;
-                if (!manualModel) modelSelect.replaceChildren(new Option(profile.model, profile.model, true, true));
                 modelSelect.value = profile.model;
                 modelSelect.dataset.selectedModel = profile.model;
-                if (manualModel) updateModelSuggestions();
+                scheduleModelRefresh();
             }
             apiKeyInput.placeholder = !formEdited && mask ? mask : "API 키 입력";
         }
@@ -1412,13 +1304,13 @@ async function bindEvents() {
         const save = document.getElementById("modalSave");
         if (save) save.disabled = profileActionBusy || !available;
         if (!available) {
+            modelGroup.hidden = true;
             if (!awaitingScope) {
                 ++modelRequestVersion;
                 clearTimeout(modelRefreshTimer);
                 modelRefreshTimer = null;
             }
             awaitingScope = true;
-            delete connectionStatus.dataset.modelsFromFallback;
             const currentScope = currentStorageScope();
             if (!scope) {
                 connectionStatus.textContent = "이 창을 열 때 쩜통을 확인하지 못했어요. 쩜통 연결을 확인한 뒤 창을 닫고 API 연결 설정을 다시 열어 주세요.";
@@ -1432,11 +1324,11 @@ async function bindEvents() {
         const resumed = awaitingScope;
         awaitingScope = false;
         if (!mode) return;
-        const manual = mode === "setup-only";
+        const manual = mode === "setup-only" && !supportsCatalogue(providerSelect.value);
         if (manual === manualModel) {
             if (resumed) {
                 connectionStatus.textContent = "";
-                if (!manual) scheduleModelRefresh();
+                scheduleModelRefresh();
             }
             return;
         }
@@ -1449,29 +1341,21 @@ async function bindEvents() {
         modelControl.innerHTML = renderModelControl(manual, model);
         modelSelect = modelControl.querySelector("#modalApiModel");
         connectionStatus.textContent = "";
-        delete connectionStatus.dataset.modelsFromFallback;
-        if (manual) {
-            updateModelSuggestions();
-        } else {
-            if (model && !isLocalProvider(providerSelect.value)) modelSelect.add(new Option(model, model, true, true));
-            scheduleModelRefresh();
-        }
+        scheduleModelRefresh();
         modelControl.querySelectorAll("input, select, button").forEach(control => { control.disabled = profileActionBusy; });
         if (restoreFocus) modelSelect.focus({ preventScroll: true });
     }
-    boundModalBodies.set(modalBody, { scope, isReady, sync, markSaved() { unsavedEdits = false; sync(); } });
+    boundModalBodies.set(modalBody, { scope, isReady, sync, markSaved() {
+        unsavedEdits = false;
+        formEdited = false;
+        apiKeyInput.value = "";
+        sync();
+    } });
     sync();
 
     document.getElementById("modalApiKeyName")?.addEventListener("input", refreshKeyHint);
     refreshKeyHint();
-    if (manualModel) {
-        updateModelSuggestions();
-    } else if (isLocalProvider(providerSelect.value) || apiKeyInput.value.trim()) {
-        scheduleModelRefresh();
-    } else {
-        const requestVersion = ++modelRequestVersion;
-        await refreshModelOptions(requestVersion);
-    }
+    scheduleModelRefresh();
     await savedListUpdate;
 }
 
@@ -1495,7 +1379,6 @@ return {
     deleteKey,
     getSavedKeys,
     bindEvents,
-    PROVIDER_MODEL_MAP,
     startEditingKey
 };
 })();

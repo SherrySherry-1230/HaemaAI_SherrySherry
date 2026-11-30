@@ -18,13 +18,13 @@ async function step(name) {
   await writeFile(statusFile, 'STEP ' + phase);
 }
 
-async function readyWithConsole(ready, opened, running) {
+async function readyWithConsole(ready, opened, running, timeout = 90000) {
   let timer;
   try {
     const [info, args] = await Promise.race([
       Promise.all([ready.promise, opened.promise]),
       running.then(() => { throw new Error('START_ENDED'); }),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('CONSOLE_OPEN_TIMEOUT')), 90000); }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('CONSOLE_OPEN_TIMEOUT')), timeout); }),
     ]);
     assert.equal(args.length, 2);
     assert.equal(args[0], 'url.dll,FileProtocolHandler');
@@ -177,16 +177,22 @@ async function run() {
         if (message.includes(root)) confirmedTarget = true;
         return true;
       },
-      prepare:options => entry.prepareStorage(options, {
-        pickStorageParent:async () => { picked++; return {cancelled:false,storageRoot:root}; },
-      }),
+      prepare:async options => {
+        await step('INSTALL_SELECTED_STORAGE');
+        const result = await entry.prepareStorage(options, {
+          pickStorageParent:async () => { picked++; return {cancelled:false,storageRoot:root}; },
+        });
+        await step('REGISTER_SELECTED_STORAGE');
+        return result;
+      },
       onRegistered:target => {
         assert.ok(confirmedTarget);
         registeredTarget = target;
       },
       inspect:deps.inspect,
     });
-    const started = await readyWithConsole(setup,setupOpened,setupRun);
+    // A cold installation verifies thousands of files on the Windows profile.
+    const started = await readyWithConsole(setup,setupOpened,setupRun,korean ? 240000 : 90000);
     await step('CONFIRM_FIRST_REGISTRATION');
     assert.equal(picked,1);
     assert.equal(registeredTarget,root);

@@ -116,7 +116,7 @@ export async function verifyWindowsCmdEntryPoints({root, temp, expectedStorage, 
   }
 
   async function expectOpens(count, owner) {
-    const deadline = Date.now() + 30000;
+    const deadline = Date.now() + (korean ? 90000 : 30000);
     do {
       const flags = (await readFile(report,'utf8')).split('\n').filter(Boolean);
       assert.ok(flags.every(flag => flag === 'opened') && flags.length <= count);
@@ -147,7 +147,7 @@ export async function verifyWindowsCmdEntryPoints({root, temp, expectedStorage, 
       previousScope = first.running.state.scope;
 
       const reopen = launch(names[(index + 1) % names.length]);
-      assert.equal(await withTimeout(reopen.exited,20000),0);
+      assert.equal(await withTimeout(reopen.exited,korean ? 90000 : 20000),0);
       await expectOpens(2,owner.child);
       const resumed = await entry.inspectWebControlTarget(root);
       assert.equal(resumed.running.state.scope,first.running.state.scope);

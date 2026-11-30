@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-11-30
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-23
 // @editedBy SherrySherry 2026-11-22
@@ -7,8 +8,8 @@ const releaseApi = 'https://api.github.com/repos/' + repository + '/releases/tag
 const downloadBase = 'https://github.com/' + repository + '/releases/download/' + tag + '/';
 const installers = Object.freeze({
     windows: Object.freeze({
-        fileName: 'haema-ai-windows-20261123-r5.zip',
-        registrationFile: '쩜통_연결.cmd',
+        fileName: 'haema-ai-windows-20261130-connect-ko.zip',
+        registrationFile: '🪣쩜통🪣_연결🖇️.cmd',
         readyMessage: '해마.ai가 준비됐어요.',
     }),
     macos: Object.freeze({
