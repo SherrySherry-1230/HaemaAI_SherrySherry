@@ -8,7 +8,7 @@ import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { verifyPublicConsole } from './windows-console-browser.mjs';
 import { prepareKoreanSmoke } from './windows-korean-smoke.mjs';
-import { recordEndedRunner, verifyWindowsCmdEntryPoints } from './windows-cmd-smoke.mjs';
+import { cmdDialogOutcomes, recordEndedRunner, verifyWindowsCmdEntryPoints } from './windows-cmd-smoke.mjs';
 
 const [source, statusFile, profile] = process.argv.slice(2);
 const load = file => import(pathToFileURL(file).href);
@@ -341,13 +341,14 @@ async function reportFailure(error) {
     'CONSOLE_OPEN_TIMEOUT','WINDOWS_CHROMEDRIVER_EXITED','WINDOWS_CHROMEDRIVER_TIMEOUT','WINDOWS_BROWSER_COMMAND_FAILED',
     'WINDOWS_CONSOLE_NOT_CONNECTED','WINDOWS_CONSOLE_PERMISSION_DENIED','WINDOWS_CONSOLE_CONNECTION_ERROR',
     'WINDOWS_CONSOLE_EVENTS_ERROR','WINDOWS_CONSOLE_WRONG_MODE','WINDOWS_CONSOLE_WRONG_STORE',
-    'WINDOWS_CONSOLE_API_STEP_NOT_OPEN','WINDOWS_CMD_OPEN_TIMEOUT','WINDOWS_CMD_ENDED','WINDOWS_CMD_TIMEOUT',
+    'WINDOWS_CONSOLE_API_STEP_NOT_OPEN','WINDOWS_CMD_OPEN_TIMEOUT','WINDOWS_CMD_ENDED','WINDOWS_CMD_UNSETTLED_AWAIT','WINDOWS_CMD_TIMEOUT',
     'WINDOWS_INSTALLER_PREPARE_FAILED','WINDOWS_CONSOLE_SWITCH_FAILED','WINDOWS_CONSOLE_WRONG_CONTROLS','RUNNER_RECOVERY_ACTIVE','RUNNER_RECOVERY_UNCONFIRMED']);
   for (const code of ['PAYLOAD_INSTALLATION_CONFLICT','PAYLOAD_INSTALLATION_INCOMPLETE','PAYLOAD_INSTALL_FAILED',
     'PAYLOAD_REQUIRED_FILE_MISSING','PAYLOAD_SOURCE_INVALID','PAYLOAD_TARGET_INVALID','PAYLOAD_TARGET_CONFLICT',
     'PAYLOAD_ACCESS_DENIED','UPDATE_STOP_FIRST','UPDATE_BACKUP_CONFLICT','STORAGE_SELECTION_CONFLICT',
     'WEB_CONTROL_REGISTRATION_CHANGED','WEB_CONTROL_READY_TIMEOUT','START_ENDED','STATE_NOT_MANAGED','ERR_ASSERTION',
     'ENOENT','EEXIST','EPERM','EACCES']) known.add(code);
+  for (const outcome of cmdDialogOutcomes) known.add('CMD_' + outcome);
   const code = [error?.code,error?.message].find(value => known.has(value));
   // Report a test line, never a stack trace, connection fragment or machine path.
   const testLine = /[\\/](smoke|windows-korean-smoke|windows-cmd-smoke|windows-console-browser)\.mjs:(\d+):\d+/.exec(error?.stack ?? '');

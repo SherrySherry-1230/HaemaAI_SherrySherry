@@ -6,9 +6,16 @@ import { appendFileSync } from 'node:fs';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
+import { PassThrough, Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { commands } from './windows-korean-smoke.mjs';
+
+// Fixed public classifications only. A native dialog can also contain a local path.
+const dialogErrors = ['PUBLIC_SERVICE_UNAVAILABLE','WEB_CONTROL_CHANGED','CONNECTION_SETTINGS_INVALID',
+  'WEB_CONTROL_CONFIRMATION_UNAVAILABLE','STORAGE_NOT_REGISTERED','LOCAL_ADDRESS_SAVE_FAILED',
+  'RUNTIME_START_FAILED','RUNTIME_STOPPED','RUNTIME_READY_TIMEOUT','RUNNER_LOCKED_OR_PREVIOUS_RUN_UNCONFIRMED'];
+export const cmdDialogOutcomes = ['CONSENT_APPROVED','UNEXPECTED_PROMPT','APPLICATION_ERROR',...dialogErrors];
 
 // Preload only in the disposable test's .cmd processes. Keep the real launcher,
 // controller and backend, but capture the final Windows desktop open so CI does
@@ -22,13 +29,32 @@ if (process.env.HAEMA_SMOKE_DESKTOP_OPENS) {
         args.includes('-EncodedCommand') && rest[0]?.stdio?.join(',') === 'pipe,pipe,ignore') {
       // Native confirmation is interactive. For this single synthetic AI-start
       // command, answer only the expected prompt describing the selected store.
-      const reply = `let input = ''; for await (const chunk of process.stdin) input += chunk;
-        const prompt = JSON.parse(input);
-        const text = Buffer.from(prompt.text, 'base64').toString('utf8');
-        const allowed = prompt.confirm === true && text.includes('AI 대화 모드') &&
-          text.split(/\\r?\\n/).includes(process.argv[1]);
-        process.stdout.write(allowed ? 'YES' : 'NO');`;
-      return spawn.call(this, process.execPath, ['--input-type=module','-e',reply,syntheticStore], ...rest);
+      // Keep the launcher's actual JSON input / YES-or-NO output contract.
+      const dialog = new EventEmitter();
+      const record = process.env.HAEMA_SMOKE_DESKTOP_OPENS + '.decision';
+      let input = '';
+      dialog.stdout = new PassThrough();
+      dialog.stdin = new Writable({
+        write(chunk, _, done) { input += chunk.toString(); done(); },
+        final(done) {
+          const prompt = JSON.parse(input);
+          const text = Buffer.from(prompt.text,'base64').toString('utf8');
+          const correctMode = text.includes('AI 대화 모드');
+          const correctStore = text.split(/\r?\n/).includes(syntheticStore);
+          const allowed = prompt.confirm === true && correctMode && correctStore;
+          let result = allowed ? 'CONSENT_APPROVED' : 'UNEXPECTED_PROMPT';
+          if (prompt.confirm !== true) {
+            const reason = text.split(/\r?\n/).at(-1);
+            result = dialogErrors.includes(reason) ? reason : 'APPLICATION_ERROR';
+          }
+          appendFileSync(record,result + '\n');
+          dialog.stdout.end(allowed ? 'YES' : 'NO');
+          done();
+          queueMicrotask(() => dialog.emit('close',0));
+        },
+      });
+      dialog.kill = () => {};
+      return dialog;
     }
     if (binary !== 'rundll32.exe') return spawn.call(this, binary, args, ...rest);
     const valid = args?.length === 2 && args[0] === 'url.dll,FileProtocolHandler' &&
@@ -121,7 +147,14 @@ export async function verifyWindowsCmdEntryPoints({root, temp, expectedStorage, 
       const flags = (await readFile(report,'utf8')).split('\n').filter(Boolean);
       assert.ok(flags.every(flag => flag === 'opened') && flags.length <= count);
       if (flags.length === count) return;
-      if (owner.exitCode !== null || owner.signalCode !== null) throw new Error('WINDOWS_CMD_ENDED');
+      if (owner.exitCode !== null || owner.signalCode !== null) {
+        if (korean) {
+          const outcome = (await readFile(report + '.decision','utf8').catch(() => '')).trim().split('\n').at(-1);
+          if (cmdDialogOutcomes.includes(outcome)) throw new Error('CMD_' + outcome);
+          if (owner.exitCode === 13) throw new Error('WINDOWS_CMD_UNSETTLED_AWAIT');
+        }
+        throw new Error('WINDOWS_CMD_ENDED');
+      }
       await delay(120);
     } while (Date.now() < deadline);
     throw new Error('WINDOWS_CMD_OPEN_TIMEOUT');
