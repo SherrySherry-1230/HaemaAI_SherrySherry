@@ -1,4 +1,4 @@
-// @editedBy SherrySherry 2026-11-23
+// @editedBy SherrySherry 2026-11-30
 import assert from 'node:assert/strict';
 import childProcess, { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -187,10 +187,15 @@ async function run() {
       inspect:deps.inspect,
     });
     const started = await readyWithConsole(setup,setupOpened,setupRun);
+    await step('CONFIRM_FIRST_REGISTRATION');
     assert.equal(picked,1);
     assert.equal(registeredTarget,root);
     await registration.assertWebControlRegistration(root);
-    if (korean) await korean.verifyInstalled();
+    if (korean) {
+      await step('VERIFY_REGISTERED_KOREAN_INSTALLATION');
+      await korean.verifyInstalled();
+    }
+    await step('VERIFY_READY_FIRST_STORE');
     const first = await entry.inspectWebControlTarget(root);
     assert.equal(first.running.status.mode,'setup');
     assert.equal(first.running.status.ready,true);
@@ -329,8 +334,17 @@ async function reportFailure(error) {
     'WINDOWS_CONSOLE_EVENTS_ERROR','WINDOWS_CONSOLE_WRONG_MODE','WINDOWS_CONSOLE_WRONG_STORE',
     'WINDOWS_CONSOLE_API_STEP_NOT_OPEN','WINDOWS_CMD_OPEN_TIMEOUT','WINDOWS_CMD_ENDED','WINDOWS_CMD_TIMEOUT',
     'WINDOWS_INSTALLER_PREPARE_FAILED','WINDOWS_CONSOLE_SWITCH_FAILED','WINDOWS_CONSOLE_WRONG_CONTROLS','RUNNER_RECOVERY_ACTIVE','RUNNER_RECOVERY_UNCONFIRMED']);
-  const detail = known.has(error?.message) ? '_' + error.message : '';
-  await writeFile(statusFile,'FAIL ' + phase + detail);
+  for (const code of ['PAYLOAD_INSTALLATION_CONFLICT','PAYLOAD_INSTALLATION_INCOMPLETE','PAYLOAD_INSTALL_FAILED',
+    'PAYLOAD_REQUIRED_FILE_MISSING','PAYLOAD_SOURCE_INVALID','PAYLOAD_TARGET_INVALID','PAYLOAD_TARGET_CONFLICT',
+    'PAYLOAD_ACCESS_DENIED','UPDATE_STOP_FIRST','UPDATE_BACKUP_CONFLICT','STORAGE_SELECTION_CONFLICT',
+    'WEB_CONTROL_REGISTRATION_CHANGED','WEB_CONTROL_READY_TIMEOUT','START_ENDED','STATE_NOT_MANAGED','ERR_ASSERTION',
+    'ENOENT','EEXIST','EPERM','EACCES']) known.add(code);
+  const code = [error?.code,error?.message].find(value => known.has(value));
+  // Report a test line, never a stack trace, connection fragment or machine path.
+  const testLine = /[\\/](smoke|windows-korean-smoke|windows-cmd-smoke|windows-console-browser)\.mjs:(\d+):\d+/.exec(error?.stack ?? '');
+  const firstChar = {smoke:'T','windows-korean-smoke':'K','windows-cmd-smoke':'C','windows-console-browser':'W'};
+  const line = testLine ? '_' + firstChar[testLine[1]] + testLine[2] : '';
+  await writeFile(statusFile,'FAIL ' + phase + (code ? '_' + code : '') + line);
 }
 
 try {

@@ -51,6 +51,8 @@ export async function prepareKoreanSmoke({source, temp, root, profile, step}) {
   const manifest = join(bundle,'.haema','payload.json');
   await verifyKoreanCommands(bundle);
   const prepared = hash(await readFile(manifest));
+  const plan = JSON.parse(await readFile(join(front,'지원','data','updates.json'),'utf8'));
+  assert.equal(prepared,plan.resultManifest);
   for (const command of Object.values(commands)) {
     assert.deepEqual(await readFile(join(front,command)),await readFile(join(bundle,command)));
   }
@@ -68,6 +70,9 @@ export async function prepareKoreanSmoke({source, temp, root, profile, step}) {
     const {layout} = await old.prepareStorage({bundleRoot:root},{
       pickStorageParent:async()=>({cancelled:false,storageRoot:root}),
     });
+    // A used R5 installation has a marked state directory before it saves settings.
+    const oldLauncher = await import(pathToFileURL(layout.launcher));
+    await oldLauncher.initializeState(layout.state);
     const {createJJum} = await import(pathToFileURL(join(root,'.haema','runtime','src','createJJum.ts')));
     const memory = join(root,old.MEMORY_DIRECTORIES[0],'smoke-example.jj');
     const settings = join(layout.state,'config','smoke-setting.txt');

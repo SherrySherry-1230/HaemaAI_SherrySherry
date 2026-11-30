@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-11-30
 // @editedBy YAONG1230 2026-11-29
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -68,7 +69,14 @@ export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, l
             modal.querySelectorAll('[data-launcher]').length !== 1) return false;
 
         const labels = ['🪣쩜통🪣_연결🖇️', '🤖AI🤖시작하기▶️', '🛑모두 정지🛑'];
-        if (korean && connect.textContent.trim() !== labels[0]) return false;
+        if (korean) {
+          if (connect.textContent.trim() !== labels[0]) return false;
+          const guide = modal.querySelector('#storageLauncherFiles');
+          const files = guide?.querySelector('dl[data-launcher-platform="windows"]');
+          const names = Array.from(files?.querySelectorAll('dt') ?? [], node => node.textContent);
+          if (!guide || guide.hidden || !files || files.hidden || names.length !== labels.length ||
+              !labels.every((label, index) => names[index] === label + '.cmd')) return false;
+        }
         const header = document.getElementById('headerLauncher');
         if (header?.querySelectorAll('[data-launcher]').length !== 3) return false;
         const controls = [['power', 'header-launcher-power'], ['aiStart', 'header-launcher-ai-start'], ['stop', 'header-launcher-stop']];
