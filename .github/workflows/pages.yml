@@ -175,6 +175,8 @@ jobs:
               "web-console/haema-responsive-controls.css",
               "web-console/haema-seon.css",
               "web-console/haema-seon.js",
+              "web-console/haema-source-history.css",
+              "web-console/haema-source-history.js",
               "web-console/haema-storage-db.js",
               "web-console/haema-storage-modal.js",
               "web-console/haema-test-host.js",
