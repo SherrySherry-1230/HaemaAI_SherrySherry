@@ -7,6 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { verifyPublicConsole } from './windows-console-browser.mjs';
+import { prepareKoreanSmoke } from './windows-korean-smoke.mjs';
 import { recordEndedRunner, verifyWindowsCmdEntryPoints } from './windows-cmd-smoke.mjs';
 
 const [source, statusFile, profile] = process.argv.slice(2);
@@ -89,19 +90,23 @@ async function run() {
     LOCALAPPDATA:dirname(parent),APPDATA:join(account.profile,'AppData','Roaming'),TEMP:parent,TMP:parent});
   await mkdir(parent,{recursive:true});
   const temp = await mkdtemp(join(parent,'해마 확인 '));
-  const root = join(temp,basename(source));
+  let root = join(temp,basename(source));
   let controls;
+  let korean;
   let setupRun;
   let restartedRun;
   let fullRun;
   const spawn = childProcess.spawn;
   try {
     await step('INSTALL_STORAGE');
-    await cp(source, root, {recursive:true});
-    const entry = await load(join(root,'.haema','start.mjs'));
-    const registration = await load(join(root,'.haema','register-web-controls.mjs'));
-    const native = await load(join(root,'.haema','launcher','launcher.mjs'));
-    const { handleBrowserLaunch } = await load(join(root,'.haema','browser-launch.mjs'));
+    korean = await prepareKoreanSmoke({source,temp,root,profile,step});
+    if (korean) root = korean.root;
+    else await cp(source, root, {recursive:true});
+    const bundle = korean?.bundle ?? root;
+    const entry = await load(join(bundle,'.haema','start.mjs'));
+    const registration = await load(join(bundle,'.haema','register-web-controls.mjs'));
+    const native = await load(join(bundle,'.haema','launcher','launcher.mjs'));
+    const { handleBrowserLaunch } = await load(join(bundle,'.haema','browser-launch.mjs'));
     const setup = Promise.withResolvers();
     const restarted = Promise.withResolvers();
     const full = Promise.withResolvers();
@@ -167,7 +172,7 @@ async function run() {
     let confirmedTarget = false;
     let registeredTarget;
     setupRun = registration.registerAndConnect({
-      source:root,
+      source:bundle,
       confirm:async message => {
         if (message.includes(root)) confirmedTarget = true;
         return true;
@@ -185,6 +190,7 @@ async function run() {
     assert.equal(picked,1);
     assert.equal(registeredTarget,root);
     await registration.assertWebControlRegistration(root);
+    if (korean) await korean.verifyInstalled();
     const first = await entry.inspectWebControlTarget(root);
     assert.equal(first.running.status.mode,'setup');
     assert.equal(first.running.status.ready,true);
@@ -199,7 +205,7 @@ async function run() {
       await step(published ? 'CHECK_PUBLISHED_CHROME_STORE_CONTROLS' : 'SWITCH_PUBLIC_CONSOLE_STORE_IN_CHROME');
       const secondRoot = join(temp,'선택한 기억',basename(source) + '_2');
       const selected = await verifyPublicConsole(started.webUrl,root,first.storageId,{
-        switchTo:secondRoot, launcherId:first.launcherId, checkPublished:published,
+        switchTo:secondRoot, launcherId:first.launcherId, checkPublished:published, checkKoreanLabels:Boolean(korean),
       });
       const changed = await entry.inspectWebControlTarget(root);
       assert.equal(changed.storageRoot,selected.storageRoot);
@@ -281,9 +287,13 @@ async function run() {
     await fullRun;
     if (restartedRun) await restartedRun;
     assert.equal((await entry.inspectWebControlTarget(root)).running,null);
-    await verifyWindowsCmdEntryPoints({ root, temp, expectedStorage:effectiveRoot, entry, registration, step });
-    await step('UPGRADE_PREVIOUS_WINDOWS_INSTALLATION');
-    await verifyPreviousUpgrade(temp,entry);
+    await verifyWindowsCmdEntryPoints({root,temp,expectedStorage:effectiveRoot,entry,registration,step,
+      korean:Boolean(korean),download:korean?.front,bundle:korean?.bundle});
+    if (korean) await korean.verifyInstalled();
+    else {
+      await step('UPGRADE_PREVIOUS_WINDOWS_INSTALLATION');
+      await verifyPreviousUpgrade(temp,entry);
+    }
     controls = null;
   } catch (error) {
     await reportFailure(error);
@@ -303,6 +313,7 @@ async function run() {
       childProcess.spawn = spawn;
       syncBuiltinESMExports();
     }
+    if (korean) await korean.cleanup();
     await rm(temp,{recursive:true,force:true,maxRetries:3,retryDelay:300});
   }
 }
@@ -316,7 +327,8 @@ async function reportFailure(error) {
     'CONSOLE_OPEN_TIMEOUT','WINDOWS_CHROMEDRIVER_EXITED','WINDOWS_CHROMEDRIVER_TIMEOUT','WINDOWS_BROWSER_COMMAND_FAILED',
     'WINDOWS_CONSOLE_NOT_CONNECTED','WINDOWS_CONSOLE_PERMISSION_DENIED','WINDOWS_CONSOLE_CONNECTION_ERROR',
     'WINDOWS_CONSOLE_EVENTS_ERROR','WINDOWS_CONSOLE_WRONG_MODE','WINDOWS_CONSOLE_WRONG_STORE',
-    'WINDOWS_CONSOLE_SWITCH_FAILED','WINDOWS_CONSOLE_WRONG_CONTROLS','RUNNER_RECOVERY_ACTIVE','RUNNER_RECOVERY_UNCONFIRMED']);
+    'WINDOWS_CONSOLE_API_STEP_NOT_OPEN','WINDOWS_CMD_OPEN_TIMEOUT','WINDOWS_CMD_ENDED','WINDOWS_CMD_TIMEOUT',
+    'WINDOWS_INSTALLER_PREPARE_FAILED','WINDOWS_CONSOLE_SWITCH_FAILED','WINDOWS_CONSOLE_WRONG_CONTROLS','RUNNER_RECOVERY_ACTIVE','RUNNER_RECOVERY_UNCONFIRMED']);
   const detail = known.has(error?.message) ? '_' + error.message : '';
   await writeFile(statusFile,'FAIL ' + phase + detail);
 }

@@ -7,6 +7,15 @@ on:
         description: SHA-256 of the approved Windows installer ZIP
         required: true
         type: string
+      installer:
+        description: Choose the Windows package to verify
+        type: choice
+        default: auto
+        options:
+          - auto
+          - r5
+          - korean-candidate
+          - korean-release
       published:
         description: Also require the scoped launcher buttons on the deployed GitHub Pages site
         type: boolean
@@ -23,7 +32,7 @@ jobs:
       matrix:
         profile: [runner, standard]
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v6
         with:
@@ -32,6 +41,7 @@ jobs:
         shell: powershell
         env:
           SMOKE_PROFILE: ${{ matrix.profile }}
+          SMOKE_INSTALLER: ${{ inputs.installer }}
           RELEASE_SHA256: ${{ inputs.sha256 }}
           CHECK_PUBLISHED_CONTROLS: ${{ inputs.published }}
         run: .\.github\scripts\windows-release-smoke.ps1

@@ -3,7 +3,32 @@ $ProgressPreference = 'SilentlyContinue'
 if ($env:SMOKE_PROFILE -notin 'runner','standard') { throw 'Unexpected Windows smoke profile.' }
 if ($env:RELEASE_SHA256 -notmatch '\A[0-9a-fA-F]{64}\z') { throw 'A 64-digit release SHA-256 is required.' }
 
-$url = 'https://github.com/SherrySherry-1230/HaemaAI_SherrySherry/releases/download/console-installers/haema-ai-windows-20261123-r5.zip'
+$release = 'https://github.com/SherrySherry-1230/HaemaAI_SherrySherry/releases/download/console-installers/'
+$r5Name = 'haema-ai-windows-20261123-r5.zip'
+$r5Digest = '4265ca3bbeddfa731886a20e60b2a583343aecc1a8b127a44dfe26460f6d0327'
+$koreanName = 'haema-ai-windows-20261130-connect-ko.zip'
+$kind = $env:SMOKE_INSTALLER
+# Older dispatch clients can supply only a digest. Accept a branch candidate
+# only when the checked-out file has that exact user-approved digest.
+if (-not $kind -or $kind -eq 'auto') {
+    if ($env:RELEASE_SHA256 -ieq $r5Digest) { $kind = 'r5' }
+    else {
+        $candidate = Join-Path $env:GITHUB_WORKSPACE "downloads/$koreanName"
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash -ine $env:RELEASE_SHA256) {
+            throw 'The dispatch digest does not identify a checked-out installer.'
+        }
+        $kind = 'korean-candidate'
+    }
+}
+if ($kind -notin 'r5','korean-candidate','korean-release') { throw 'Unexpected Windows installer type.' }
+
+function Assert-ArchiveHash($Path, $Expected) {
+    $digest = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+    if ($digest -ine $Expected) { throw 'Windows archive checksum mismatch.' }
+    Write-Host "Verified Windows ZIP: $digest"
+}
+
 $id = [guid]::NewGuid().ToString('N').Substring(0, 12)
 $stage = Join-Path $env:ProgramData "hm-$id"
 $account = "hm$id"
@@ -12,21 +37,27 @@ $process = $null
 try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     $zip = Join-Path $stage 'windows.zip'
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip
-    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-    if ($hash -ine $env:RELEASE_SHA256) { throw 'The downloaded release hash differs from the requested SHA-256.' }
-    Write-Host "Verified anonymous download: $hash"
+    Invoke-WebRequest -UseBasicParsing -Uri ($release + $r5Name) -OutFile $zip
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = Join-Path $stage 'archive'
-    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $archive)
-    $previousZip = Join-Path $stage 'previous.zip'
-    $previousUrl = 'https://github.com/SherrySherry-1230/HaemaAI_SherrySherry/releases/download/console-installers/haema-ai-windows-20261122-r4.zip'
-    Invoke-WebRequest -UseBasicParsing -Uri $previousUrl -OutFile $previousZip
-    $previousHash = (Get-FileHash -LiteralPath $previousZip -Algorithm SHA256).Hash
-    if ($previousHash -ine '0235e9de28d6919f94fd67fbed1137f2968c9de15a98421c475b7c55ad68f91c') {
-        throw 'Previous Windows installer hash differs.'
+    if ($kind -eq 'r5') {
+        Assert-ArchiveHash $zip $env:RELEASE_SHA256
+        $previousZip = Join-Path $stage 'previous.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri ($release + 'haema-ai-windows-20261122-r4.zip') -OutFile $previousZip
+        Assert-ArchiveHash $previousZip '0235e9de28d6919f94fd67fbed1137f2968c9de15a98421c475b7c55ad68f91c'
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($previousZip, (Join-Path $stage 'previous'))
+    } else {
+        Assert-ArchiveHash $zip $r5Digest
+        $koreanZip = Join-Path $stage 'korean.zip'
+        if ($kind -eq 'korean-candidate') {
+            Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "downloads/$koreanName") -Destination $koreanZip
+        } else {
+            Invoke-WebRequest -UseBasicParsing -Uri ($release + $koreanName) -OutFile $koreanZip
+        }
+        Assert-ArchiveHash $koreanZip $env:RELEASE_SHA256
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($koreanZip, (Join-Path $stage 'korean'))
     }
-    [System.IO.Compression.ZipFile]::ExtractToDirectory($previousZip, (Join-Path $stage 'previous'))
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $archive)
 
     $stores = @(Get-ChildItem -LiteralPath $archive -Directory)
     if ($stores.Count -ne 1) { throw 'Unexpected archive layout.' }
@@ -35,6 +66,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows-release-smoke.mjs') -Destination $script
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows-console-browser.mjs') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows-cmd-smoke.mjs') -Destination $stage
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows-korean-smoke.mjs') -Destination $stage
 
     Write-Host 'STEP HOSTED_RUNNER_BUNDLED_CSPRNG'
     & $node -e "require('node:crypto').randomBytes(16)"
@@ -74,6 +106,7 @@ try {
         }
     }
     Write-Host "Started $($env:SMOKE_PROFILE) test process $($process.Id)."
+    $timeoutMinutes = if ($kind -eq 'r5') { 10 } else { 18 }
     $started = [datetime]::UtcNow
     $last = ''
     do {
@@ -95,7 +128,7 @@ try {
         if ($status -match '\AFAIL ') { [void]$process.WaitForExit(10000); throw 'Windows smoke failed during the reported phase.' }
         if (-not $last -and ([datetime]::UtcNow - $started).TotalSeconds -gt 45) { throw 'The launched process did not report its first phase.' }
         Start-Sleep -Seconds 2
-    } while (([datetime]::UtcNow - $started).TotalMinutes -lt 8)
+    } while (([datetime]::UtcNow - $started).TotalMinutes -lt $timeoutMinutes)
     throw 'Timed out during the last reported Windows smoke phase.'
 } finally {
     if ($null -ne $process) {

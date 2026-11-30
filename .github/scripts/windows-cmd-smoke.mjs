@@ -8,6 +8,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { commands } from './windows-korean-smoke.mjs';
 
 // Preload only in the disposable test's .cmd processes. Keep the real launcher,
 // controller and backend, but capture the final Windows desktop open so CI does
@@ -15,6 +16,20 @@ import { promisify } from 'node:util';
 if (process.env.HAEMA_SMOKE_DESKTOP_OPENS) {
   const spawn = childProcess.spawn;
   childProcess.spawn = function (binary, args, ...rest) {
+    const syntheticStore = process.env.HAEMA_SMOKE_AI_STORE;
+    if (syntheticStore && process.argv[2] === 'haema-ai://ai-start' &&
+        binary === join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe') &&
+        args.includes('-EncodedCommand') && rest[0]?.stdio?.join(',') === 'pipe,pipe,ignore') {
+      // Native confirmation is interactive. For this single synthetic AI-start
+      // command, answer only the expected prompt describing the selected store.
+      const reply = `let input = ''; for await (const chunk of process.stdin) input += chunk;
+        const prompt = JSON.parse(input);
+        const text = Buffer.from(prompt.text, 'base64').toString('utf8');
+        const allowed = prompt.confirm === true && text.includes('AI 대화 모드') &&
+          text.split(/\\r?\\n/).includes(process.argv[1]);
+        process.stdout.write(allowed ? 'YES' : 'NO');`;
+      return spawn.call(this, process.execPath, ['--input-type=module','-e',reply,syntheticStore], ...rest);
+    }
     if (binary !== 'rundll32.exe') return spawn.call(this, binary, args, ...rest);
     const valid = args?.length === 2 && args[0] === 'url.dll,FileProtocolHandler' &&
       /^https:\/\/sherrysherry-1230\.github\.io\/HaemaAI_SherrySherry\/#local-connection=[A-Za-z0-9_-]+$/.test(args[1]);
@@ -67,19 +82,26 @@ export async function recordEndedRunner(root, ownerPid) {
   return {lock,path,record};
 }
 
-export async function verifyWindowsCmdEntryPoints({root, temp, expectedStorage, entry, registration, step}) {
+export async function verifyWindowsCmdEntryPoints({root, temp, expectedStorage, entry, registration, step, korean = false, download, bundle}) {
   const report = join(temp,'cmd-desktop-opens.txt');
   const system = join(process.env.SystemRoot,'System32');
   const children = new Set();
-  const names = ['Connect.cmd','Start.cmd'];
+  const names = korean ? [commands.connect] : ['Connect.cmd','Start.cmd'];
+  const stop = korean ? commands.stop : 'Stop.cmd';
+  // The download helper intentionally clears inherited Node options. Run the
+  // same verified commands from its prepared image for the scripted consent.
+  // The downloaded Stop below exercises the outer helper without a dialog.
+  const commandDirectory = korean && root === download ? bundle : root;
 
-  function launch(name, cwd = root, registrationOutput) {
+  function launch(name, cwd = commandDirectory, registrationOutput) {
     // Only constant batch filenames reach cmd. The Unicode store path is its
     // working directory, never command text.
-    const child = childProcess.spawn(join(system,'cmd.exe'), ['/d','/c',name], {
-      cwd, windowsHide:true, stdio:registrationOutput ? ['ignore','pipe','ignore'] : 'ignore',
+    const args = ['/d','/s','/c','""' + name + '""'];
+    const child = childProcess.spawn(join(system,'cmd.exe'), args, {
+      cwd, windowsVerbatimArguments:true, windowsHide:true, stdio:registrationOutput ? ['ignore','pipe','ignore'] : 'ignore',
       env:{...process.env, NODE_OPTIONS:'--import=' + import.meta.url, HAEMA_SMOKE_DESKTOP_OPENS:report,
-        ...(registrationOutput ? { HAEMA_SMOKE_REGISTRATION_DIALOG:'approve' } : {})},
+        ...(registrationOutput || korean ? { HAEMA_SMOKE_REGISTRATION_DIALOG:'approve' } : {}),
+        ...(korean && name === commands.aiStart ? {HAEMA_SMOKE_AI_STORE:expectedStorage} : {})},
     });
     if (registrationOutput) {
       child.stdout.setEncoding('utf8');
@@ -108,10 +130,10 @@ export async function verifyWindowsCmdEntryPoints({root, temp, expectedStorage, 
   try {
     let previousScope;
     for (const [index, name] of names.entries()) {
-      await step(index === 0 ? 'CONNECT_CMD_COLD_START_AND_LEGACY_REOPEN' : 'LEGACY_CMD_COLD_START_AND_CONNECT_REOPEN');
+      await step(korean ? 'KOREAN_CONNECT_AND_RECONNECT' : index === 0 ? 'CONNECT_CMD_COLD_START_AND_LEGACY_REOPEN' : 'LEGACY_CMD_COLD_START_AND_CONNECT_REOPEN');
       assert.equal((await entry.inspectWebControlTarget(root)).running,null);
       await writeFile(report,'');
-      if (index === 0) {
+      if (index === 0 && !korean) {
         await step('CONNECT_CMD_RECOVERS_ENDED_RUNNER');
         await recordEndedRunner(root);
       }
@@ -124,7 +146,7 @@ export async function verifyWindowsCmdEntryPoints({root, temp, expectedStorage, 
       if (previousScope) assert.notEqual(first.running.state.scope,previousScope);
       previousScope = first.running.state.scope;
 
-      const reopen = launch(names[1 - index]);
+      const reopen = launch(names[(index + 1) % names.length]);
       assert.equal(await withTimeout(reopen.exited,20000),0);
       await expectOpens(2,owner.child);
       const resumed = await entry.inspectWebControlTarget(root);
@@ -132,13 +154,28 @@ export async function verifyWindowsCmdEntryPoints({root, temp, expectedStorage, 
       assert.equal(resumed.running.status.port,first.running.status.port);
       assert.equal(resumed.storageId,first.storageId);
 
-      assert.equal(await withTimeout(launch('Stop.cmd').exited,20000),0);
+      assert.equal(await withTimeout(launch(stop).exited,20000),0);
       assert.equal(await withTimeout(owner.exited,20000),0);
       assert.equal((await entry.inspectWebControlTarget(root)).running,null);
       await registration.assertWebControlRegistration(root);
     }
 
-    for (const [file, phase] of [
+    if (korean) {
+      await step('KOREAN_AI_START_AND_STOP');
+      await writeFile(report,'');
+      const owner = launch(commands.aiStart);
+      await expectOpens(1,owner.child);
+      const state = await entry.inspectWebControlTarget(root);
+      assert.equal(state.storageRoot,expectedStorage);
+      assert.equal(state.running.status.mode,'full');
+      assert.equal(state.running.status.ready,true);
+      // The downloaded package may be separate from the selected store.
+      // Stop it through the actual downloaded command without scripting a dialog.
+      assert.equal(await withTimeout(launch(stop,download).exited,90000),0);
+      assert.equal(await withTimeout(owner.exited,20000),0);
+      assert.equal((await entry.inspectWebControlTarget(root)).running,null);
+    }
+    for (const [file, phase] of korean ? [] : [
       ['쩜통_연결.cmd','NAMED_REGISTRATION_OPENS_WEB_CONSOLE'],
       ['RegisterWebControls.cmd','LEGACY_REGISTRATION_OPENS_WEB_CONSOLE'],
     ]) {
@@ -157,7 +194,7 @@ export async function verifyWindowsCmdEntryPoints({root, temp, expectedStorage, 
       assert.equal(current.running.status.mode,'setup');
       assert.equal(current.running.status.ready,true);
       await registration.assertWebControlRegistration(root);
-      assert.equal(await withTimeout(launch('Stop.cmd').exited,20000),0);
+      assert.equal(await withTimeout(launch(stop).exited,20000),0);
       assert.equal(await withTimeout(owner.exited,20000),0);
       assert.equal((await entry.inspectWebControlTarget(root)).running,null);
     }
