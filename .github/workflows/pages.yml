@@ -1,3 +1,4 @@
+# @editedBy SherrySherry 2026-11-30
 name: Publish console
 
 on:
@@ -85,6 +86,7 @@ jobs:
               "Resources/haema-design/button-raster-4x/storage-default.png",
               "Resources/haema-design/button-raster-4x/storage-hover-glow.png",
               "Resources/haema-design/button-raster-4x/storage-hover.png",
+              "Resources/haema-design/chrome-download-toolbar.png",
               "Resources/haema-design/crying-haema.png",
               "Resources/haema-design/mobile-notice-bubble.svg",
               "Resources/haema-design/fonts/CookieRun-License-ko-en.pdf",
@@ -98,6 +100,7 @@ jobs:
               "Resources/haema-design/haema-header-logo.svg",
               "Resources/haema-design/haema-preview-avatar-mask.svg",
               "Resources/haema-design/haema-preview-background.svg",
+              "Resources/haema-design/haema-preview-glass.svg",
               "Resources/haema-design/haema-preview-character.png",
               "Resources/haema-design/haema-preview-token-glass.svg",
               "Resources/haema-design/header-launcher/ai-start.svg",

@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-11-30
 // @editedBy YAONG1230 2026-11-29
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -7,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 // ChromeDriver is preinstalled on GitHub's Windows runner. Use its temporary
 // Chrome profile and a loopback WebDriver session. Never log command payloads.
-export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, launcherId, checkPublished = false } = {}) {
+export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, launcherId, checkPublished = false, checkKoreanLabels = false } = {}) {
   const probe = createServer();
   await new Promise((resolve, reject) => probe.once('error', reject).listen(0, '127.0.0.1', resolve));
   const port = probe.address().port;
@@ -60,23 +61,33 @@ export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, l
     const checkButtons = async (store, runner) => {
       if (!checkPublished) return;
       await waitFor(`
-        const [store, runner] = arguments;
+        const [store, runner, korean] = arguments;
         const expected = 'haema-ai://start?store=' + store.slice(5) + '&runner=' + runner.slice(5);
         const modal = document.querySelector('#storageModalOverlay.active');
         const connect = modal?.querySelector('button#storageStartHaema[data-launcher="start"]');
         if (!connect?.getClientRects().length || connect.disabled || connect.dataset.target !== expected ||
             modal.querySelectorAll('[data-launcher]').length !== 1) return false;
 
+        const labels = ['🪣쩜통🪣_연결🖇️', '🤖AI🤖시작하기▶️', '🛑모두 정지🛑'];
+        if (korean) {
+          if (connect.textContent.trim() !== labels[0]) return false;
+          const guide = modal.querySelector('#storageLauncherFiles');
+          const files = guide?.querySelector('dl[data-launcher-platform="windows"]');
+          const names = Array.from(files?.querySelectorAll('dt') ?? [], node => node.textContent);
+          if (!guide || guide.hidden || !files || files.hidden || names.length !== labels.length ||
+              !labels.every((label, index) => names[index] === label + '.cmd')) return false;
+        }
         const header = document.getElementById('headerLauncher');
         if (header?.querySelectorAll('[data-launcher]').length !== 3) return false;
         const controls = [['power', 'header-launcher-power'], ['aiStart', 'header-launcher-ai-start'], ['stop', 'header-launcher-stop']];
-        return controls.every(([action, id]) => {
+        return controls.every(([action, id], index) => {
           const button = header.querySelector('button#' + id + '[data-launcher="' + action + '"]');
           const isPower = action === 'power';
           return button?.getClientRects().length && button.disabled === !isPower &&
+            (!korean || (button.textContent.trim() === labels[index] && button.getAttribute('aria-label')?.startsWith(labels[index]))) &&
             button.dataset.lamp === (isPower ? 'white' : 'off') && !button.hasAttribute('data-target');
         });
-      `, 'WINDOWS_CONSOLE_WRONG_CONTROLS', store, runner);
+      `, 'WINDOWS_CONSOLE_WRONG_CONTROLS', store, runner, checkKoreanLabels);
     };
     const checkStoreView = async (scope, onboarding) => {
       await waitFor(`
@@ -90,7 +101,7 @@ export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, l
         const next = overlay?.querySelector('#storageNextApi');
         return overlay?.querySelector('#storageModalTitle')?.textContent.trim() === '① 쩜통 연결' &&
           confirmed?.title === path && overlay.querySelector('#storageContinueAction')?.hidden === false &&
-          label === '연결됨 · ' + folder && next?.textContent.trim() === '다음 · ② API 연결' &&
+          label === '연결됨 · ' + folder && ['다음 · ② API 연결','다음 · ② 🔑API 🔑연결'].includes(next?.textContent.trim()) &&
           !next.disabled && next.getClientRects().length > 0;
       `, 'WINDOWS_CONSOLE_WRONG_STORE', scope.storageRoot, scope.storageId, scope.launcherId, win32.basename(scope.storageRoot), onboarding);
     };
@@ -98,9 +109,14 @@ export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, l
       if (!checkPublished) return;
       await click('#storageNextApi');
       await waitFor(`
-        return !document.querySelector('#storageModalOverlay.active') && globalThis.HAEMA_CONSOLE?.modalMode === 'apiKey' &&
-          !!document.querySelector('#modalOverlay.active #modalApiModel')?.getClientRects().length;
-      `, 'WINDOWS_CONSOLE_API_STEP_NOT_OPEN');
+        const modal = document.querySelector('#modalOverlay.active');
+        const key = modal?.querySelector('#modalApiKey');
+        const group = modal?.querySelector('#modalModelGroup');
+        if (document.querySelector('#storageModalOverlay.active') || globalThis.HAEMA_CONSOLE?.modalMode !== 'apiKey' ||
+            !key?.getClientRects().length || key.value !== '') return false;
+        // The Korean release explicitly hides the model list until a key exists.
+        return !arguments[0] || (group?.hidden === true && !modal.querySelector('#modalApiModel')?.getClientRects().length);
+      `, 'WINDOWS_CONSOLE_API_STEP_NOT_OPEN', checkKoreanLabels);
     };
     const readScope = async () => {
       const status = await post('/execute/async', {script:`

@@ -1,3 +1,4 @@
+/* @editedBy SherrySherry 2026-11-30 */
 /* @editedBy YAONG1230: console branding and launcher controls. */
 @font-face {
   font-family: "Haema CookieRun";
@@ -183,7 +184,7 @@
   justify-items: center;
   align-content: center;
   flex: none;
-  width: 56px;
+  min-width: 56px;
   min-height: 68px;
   padding: 0;
   border: 0;
@@ -233,8 +234,8 @@
 .header-launcher:is(:focus-within, :hover) .header-launcher-hint:has(span:not(:empty)),
 .header-launcher-hint:has(#header-launcher-keep:not([hidden])) { display: block; }
 
-#header-launcher-keep:not([hidden]) {
-  display: block;
+.header-launcher-hint button:not([hidden]) {
+  display: inline-block;
   margin-top: 5px;
   min-height: 30px;
   padding: 2px 12px;
@@ -301,8 +302,8 @@
     /* The 96vw header starts at 2vw. The slot starts at x=1117 at 1728px. */
     position: absolute;
     top: 22px;
-    left: min(62.6412vw, calc(100% - 338px));
-    width: min(464px, 26.852vw);
+    left: min(62.6412vw, calc(100% - 435px));
+    width: max-content;
     height: 97px;
     pointer-events: none;
   }
@@ -320,4 +321,20 @@
   .header-launcher { grid-area: 1 / 1 / span 2; padding: 0; }
   .header-launcher-hint { left: 0; }
   .header-right .status-bar { max-width: 100%; }
+}
+
+@media (max-width: 600px) {
+  .header-right {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .header-launcher {
+    grid-area: 2 / 1 / auto / -1;
+    justify-self: center;
+    max-width: 100%;
+    gap: clamp(3px, 1.5vw, 10px);
+  }
+  .launcher-key {
+    min-width: 0;
+    font-size: clamp(10px, 3vw, 12px);
+  }
 }
