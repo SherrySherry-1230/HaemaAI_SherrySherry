@@ -55,24 +55,26 @@ export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, l
       } while (Date.now() < until);
       throw new Error(failure);
     };
-    // Both sets of buttons must be bound to the same confirmed server response.
-    // The pre-deployment run uses the current live UI only for switching stores.
+    // These fresh stores have no API profile. Only Connect may target the launcher.
     const checkButtons = async (store, runner) => {
       if (!checkPublished) return;
       await waitFor(`
         const [store, runner] = arguments;
-        return ['ai-start','start','stop'].every((action, i) => {
-          const expected = 'haema-ai://' + action + '?store=' + store.slice(5) + '&runner=' + runner.slice(5);
-          const ids = ['header-launcher-' + action, ['storageStartAIHaema','storageStartHaema','storageStopHaema'][i]];
-          return ids.every(id => document.getElementById(id)?.getAttribute('href') === expected);
-        });
+        const expected = 'haema-ai://start?store=' + store.slice(5) + '&runner=' + runner.slice(5);
+        const connect = document.getElementById('storageStartHaema');
+        const power = document.getElementById('header-launcher-power');
+        return connect?.disabled === false && connect.dataset.target === expected &&
+          power?.disabled === false && !power.hasAttribute('data-target') &&
+          ['header-launcher-ai-start', 'header-launcher-stop'].every(id => {
+            const button = document.getElementById(id);
+            return button?.disabled === true && !button.hasAttribute('data-target');
+          });
       `, 'WINDOWS_CONSOLE_WRONG_CONTROLS', store, runner);
     };
-    const openStore = async expected => {
-      await click('#storageBtn');
-      await waitFor("return document.getElementById('storageConfirmedPath')?.textContent.includes(arguments[0]);",
-        'WINDOWS_CONSOLE_WRONG_STORE', expected);
-    };
+    const checkConfirmedPath = expected => waitFor(`
+      const path = document.getElementById('storageConfirmedPath');
+      return path?.title === arguments[0] && document.getElementById('storageContinueAction')?.hidden === false;
+    `, 'WINDOWS_CONSOLE_WRONG_STORE', expected);
     const readScope = async () => {
       const status = await post('/execute/async', {script:`
         const done = arguments[arguments.length - 1];
@@ -123,7 +125,8 @@ export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, l
         const first = await readScope();
         if (first.storageRoot !== root || first.storageId !== storageId) throw new Error('WINDOWS_CONSOLE_WRONG_STORE');
         if (!switchTo) return first;
-        await openStore(root);
+        await click('#storageBtn');
+        await checkConfirmedPath(root);
         await checkButtons(first.storageId, first.launcherId);
         await click('#storageManageSummary');
         await click('#storageDirectInputBtn');
@@ -137,14 +140,14 @@ export async function verifyPublicConsole(webUrl, root, storageId, { switchTo, l
         `, switchTo);
         await click('#storageCreateBtn');
         await waitFor(`
-          return !document.querySelector('#storageModalOverlay') &&
+          return document.getElementById('storageManageOptions')?.open === false &&
             globalThis.HAEMA_CONSOLE?.storageIdentity?.storageRoot === arguments[0];
         `, 'WINDOWS_CONSOLE_SWITCH_FAILED', switchTo);
         const second = await readScope();
         if (second.storageRoot !== switchTo || second.storageId === first.storageId) {
           throw new Error('WINDOWS_CONSOLE_WRONG_STORE');
         }
-        await openStore(switchTo);
+        await checkConfirmedPath(switchTo);
         await checkButtons(second.storageId, second.launcherId);
         return second;
       }
