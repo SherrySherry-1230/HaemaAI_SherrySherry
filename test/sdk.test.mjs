@@ -78,6 +78,18 @@ test('valid extraction states survive reopening and an old revision cannot overw
   assert.deepEqual(reopen().readExtraction(owner), pending);
 });
 
+test('an oversized metadata or introduction change leaves the prior snapshot readable', async t => {
+  const { store, reopen } = await createIntroductionStore(t);
+  const first = store.save(owner, profile, 0);
+  const receipt = { revision: first.revision, status: 'ready', digest };
+  const annotation = 'a'.repeat(6 * 1024 * 1024);
+  store.markExtraction(owner, { ...receipt, annotation });
+  assert.throws(() => store.markExtraction(owner, { ...receipt, annotation: annotation + annotation }), { code: 'invalid' });
+  assert.throws(() => store.save(owner, { ...profile, text: 'b'.repeat(32 * 1024) }, first.revision), { code: 'invalid' });
+  assert.deepEqual(reopen().read(owner), first);
+  assert.equal(reopen().readExtraction(owner).annotation, annotation);
+});
+
 test('rejecting an unreadable journal update preserves the last review across a restart', async t => {
   const root = await mkdtemp(join(tmpdir(), 'haema-journal-'));
   t.after(() => rm(root, { recursive: true, force: true }));

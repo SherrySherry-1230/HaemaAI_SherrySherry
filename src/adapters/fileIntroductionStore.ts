@@ -39,6 +39,16 @@ interface StoredIntroduction {
   userSelfJJum?: UserSelfJJumBinding;
 }
 
+const MAX_STORED_INTRODUCTION_BYTES = MAX_INTRODUCTION_TEXT_BYTES * 6 + 16_384;
+
+function serializeIntroduction(record: StoredIntroduction): string {
+  const text = `${JSON.stringify(record)}\n`;
+  if (Buffer.byteLength(text, 'utf8') > MAX_STORED_INTRODUCTION_BYTES) {
+    throw new IntroductionStoreError('invalid', 'Introduction record exceeds the supported size');
+  }
+  return text;
+}
+
 function hash(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
@@ -113,7 +123,7 @@ export class FileIntroductionStore {
       try { descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); }
       catch (cause) { if (errorCode(cause) === 'ENOENT') return null; throw cause; }
       const stat = fs.fstatSync(descriptor);
-      if (!stat.isFile() || stat.size > MAX_INTRODUCTION_TEXT_BYTES * 6 + 16_384) {
+      if (!stat.isFile() || stat.size > MAX_STORED_INTRODUCTION_BYTES) {
         throw new IntroductionStoreError('corrupt', 'Introduction file is not a supported regular record');
       }
       text = fs.readFileSync(descriptor, 'utf8');
@@ -225,10 +235,11 @@ export class FileIntroductionStore {
         ? { jjumId: randomUUID(), syncedRevision: 0 } : undefined);
       const stored: StoredIntroduction = { ...previous, schemaVersion: 1, storageId: this.storageId, ownerId, introduction,
         ...(binding ? { userSelfJJum: binding } : {}) };
+      const text = serializeIntroduction(stored);
       temporary = `${file}.${randomUUID()}.tmp`;
       const descriptor = fs.openSync(temporary, 'wx', 0o600);
       try {
-        fs.writeFileSync(descriptor, `${JSON.stringify(stored)}\n`, 'utf8');
+        fs.writeFileSync(descriptor, text, 'utf8');
         fs.fsyncSync(descriptor);
       } finally { fs.closeSync(descriptor); }
       // AI 선정 등 비동기 준비 이후에도 실제 연결을 마지막 교체 직전에 검증한다.
@@ -283,9 +294,10 @@ export class FileIntroductionStore {
         throw new IntroductionStoreError('conflict', 'Introduction changed before user JJum synchronization completed');
       }
       if (!update(stored)) return;
+      const text = serializeIntroduction(stored);
       temporary = `${file}.${randomUUID()}.tmp`;
       const descriptor = fs.openSync(temporary, 'wx', 0o600);
-      try { fs.writeFileSync(descriptor, `${JSON.stringify(stored)}\n`, 'utf8'); fs.fsyncSync(descriptor); }
+      try { fs.writeFileSync(descriptor, text, 'utf8'); fs.fsyncSync(descriptor); }
       finally { fs.closeSync(descriptor); }
       beforeCommit?.();
       this.directories(directories, false);
