@@ -2,7 +2,7 @@
 // @editedBy YAONG1230 2026-11-30
 // @editedBy SherrySherry 2026-11-24
 // @editedBy SherrySherry 2026-11-19
-import { consumeConnectionFragment, createLocalConnectionClient, createRememberedKey, LocalConnectionError } from './local-connection-client.mjs?v=20261119-recovery';
+import { consumeConnectionFragment, createLocalConnectionClient, createRememberedKey, LocalConnectionError } from './local-connection-client.mjs?v=20261130-memory-history';
 import { createRememberedConnectionStore } from './remembered-connection-store.mjs?v=20261119-recovery';
 
 const connectionFailures = new Set(['CONNECTION_REQUIRED', 'CONNECTION_EXPIRED', 'CONNECTION_CLOSED', 'CONNECTION_REJECTED',
@@ -39,7 +39,7 @@ export function createConsoleConnection(options = {}) {
   let store, storeQueue = Promise.resolve(), renewalTimer = null, sessionExpiresAt = null, deferRenewalUntil = 0;
   let enrollmentGrant = null, storeObservation = null, blocked = false, closed = false, settingsRevision = 0;
   let state = Object.freeze({ connection: 'disconnected', events: 'idle', permission: 'unknown', runtimeMode: 'unknown',
-    apiConfigured: false, aiReady: false, noticeCode: 'CONNECTION_REQUIRED', firstFailure: null, eventFailure: null,
+    apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, noticeCode: 'CONNECTION_REQUIRED', firstFailure: null, eventFailure: null,
     remembered: false, rememberNoticeCode: '', recovering: false });
 
   function publish(next) {
@@ -82,7 +82,7 @@ export function createConsoleConnection(options = {}) {
       clearLauncherCache();
     }
     publish({ connection: setup ? 'setup-required' : 'disconnected', events: 'disconnected', runtimeMode: 'unknown',
-      apiConfigured: false, aiReady: false, recovering: false, noticeCode: setup ? 'CONNECTION_SETUP_REQUIRED' : first.code });
+      apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, recovering: false, noticeCode: setup ? 'CONNECTION_SETUP_REQUIRED' : first.code });
     return first;
   }
   // Only public identity fields participate. Re-enrollment with a new browser key gets a separate cache.
@@ -150,13 +150,13 @@ export function createConsoleConnection(options = {}) {
         (value.mode !== undefined && !['setup-only', 'full'].includes(value.mode)) ||
         (value.aiReady !== undefined && typeof value.aiReady !== 'boolean') ||
         (value.providerConfigured !== undefined && typeof value.providerConfigured !== 'boolean')) {
-      publish({ runtimeMode: 'unknown', apiConfigured: false, aiReady: false, noticeCode: 'SETTINGS_UNCONFIRMED' }); return false;
+      publish({ runtimeMode: 'unknown', apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, noticeCode: 'SETTINGS_UNCONFIRMED' }); return false;
     }
     const setupOnly = value.mode === 'setup-only' || (!value.mode && value.aiReady === false);
     const apiConfigured = typeof value.providerConfigured === 'boolean' ? value.providerConfigured : value.configured;
-    const aiReady = !setupOnly && apiConfigured && value.configured && value.aiReady !== false;
+    const aiReady = value.aiPaused !== true && !setupOnly && apiConfigured && value.configured && value.aiReady !== false;
     const runtimeMode = setupOnly ? 'setup-only' : 'full';
-    publish({ runtimeMode, apiConfigured, aiReady, noticeCode: settingsNotice(runtimeMode, apiConfigured, aiReady) });
+    publish({ runtimeMode, apiConfigured, aiReady, aiPaused: value.aiPaused === true, aiPauseSupported: typeof value.aiPaused === 'boolean', noticeCode: value.aiPaused === true ? 'AI_PAUSED' : settingsNotice(runtimeMode, apiConfigured, aiReady) });
     return true;
   }
   async function inspect(response, operation, activeGeneration, readRevision = null) {
@@ -335,7 +335,7 @@ export function createConsoleConnection(options = {}) {
         const response = await selected.invoke('settings.status', {});
         try { await inspect(response, 'settings.status', activeGeneration, revision); } finally { await response.body?.cancel(); }
         if (generation !== activeGeneration || client !== selected || closed) return state;
-        clearFailure(); publish({ connection: 'connected', recovering: false, noticeCode: settingsNotice(state.runtimeMode, state.apiConfigured, state.aiReady) });
+        clearFailure(); publish({ connection: 'connected', recovering: false, noticeCode: state.aiPaused ? 'AI_PAUSED' : settingsNotice(state.runtimeMode, state.apiConfigured, state.aiReady) });
         watchEvents(selected, activeGeneration); scheduleRenewal();
       } catch (caught) {
         if (generation === activeGeneration && client === selected && !closed) {
@@ -376,7 +376,7 @@ export function createConsoleConnection(options = {}) {
       if (generation !== activeGeneration || client !== selected || closed) {
         await response.body?.cancel(); throw new LocalConnectionError('CONNECTION_CLOSED', null, stage);
       }
-      if (response.ok && (operation === 'settings.save' || operation === 'settings.clear')) settingsRevision++;
+      if (response.ok && (operation === 'settings.save' || operation === 'settings.clear' || operation === 'settings.ai-state')) settingsRevision++;
       await inspect(response, operation, activeGeneration, readRevision); return response;
     } catch (caught) {
       const error = safeError(caught, stage);
@@ -465,7 +465,7 @@ export function createConsoleConnection(options = {}) {
     client = null; descriptor = null; pendingEnvelope = null; binding = null; failureError = null;
     blocked = false; storeLoaded = true; sessionExpiresAt = null; deferRenewalUntil = 0; enrollmentGrant = null; storeObservation = null; calendarNavigations.clear();
     const activeGeneration = generation;
-    publish({ connection: 'disconnected', events: 'idle', runtimeMode: 'unknown', apiConfigured: false, aiReady: false,
+    publish({ connection: 'disconnected', events: 'idle', runtimeMode: 'unknown', apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false,
       noticeCode: 'CONNECTION_REQUIRED', firstFailure: null, eventFailure: null, remembered: false, rememberNoticeCode: '', recovering: false });
     let confirmed = false, cleared = true;
     const clearing = mutateStore(async () => {

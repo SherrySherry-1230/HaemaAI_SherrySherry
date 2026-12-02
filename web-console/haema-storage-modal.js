@@ -535,17 +535,19 @@ window.HAEMA_STORAGE_MODAL = (function () {
     const platformHint = "macOS와 Windows에 설치한 해마.ai 실행기에서 사용할 수 있어요.";
     const supportsLauncher = platform => platform === "macos" || platform === "windows";
     let checkOnLauncherReturn = false;
-    const stopIntentKey = "haema_launcher_stop_requested";
+    const stopIntentKey = "haema_launcher_stop_choice_v2";
     let stopTarget = "";
+    let issuedStopTarget = "";
     try {
         const saved = sessionStorage.getItem(stopIntentKey);
         if (/^\?store=[0-9a-f]{64}&runner=[0-9a-f]{64}$/.test(saved || "")) stopTarget = saved;
     } catch { /* The stop request can still be tracked without tab storage. */ }
     let releasing = false;
     let launcherNotice = "";
-    const stopHint = "현재 쩜통의 해마.ai 정지를 요청했어요. 실행기에서 결과를 확인한 뒤 이 브라우저의 연결을 유지하거나 해제할 수 있어요.";
+    const stopHint = "연결 유지를 누르면 AI 호출만 멈춰요. 연결 해제를 누르면 쩜통 실행기도 종료해요.";
 
     function setStopTarget(suffix) {
+        if (stopTarget !== suffix) issuedStopTarget = "";
         stopTarget = suffix;
         try {
             if (suffix) sessionStorage.setItem(stopIntentKey, suffix);
@@ -591,8 +593,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
         const state = connection?.status?.();
         const storageReady = !reloadRequired && state?.connection === "connected" && consoleRef?.isStorageReady?.();
         const configured = storageReady && state.apiConfigured && !!HAEMA_API_KEY_MODAL.confirmedProfile();
-        const online = configured && ["setup-only", "full"].includes(state.runtimeMode);
-        const target = { storageReady, configured, online, canStartAi: online && state.runtimeMode === "setup-only",
+        const online = storageReady && ["setup-only", "full"].includes(state.runtimeMode);
+        const target = { storageReady, configured, online, canStartAi: online && configured && (state.runtimeMode === "setup-only" || state.aiPaused),
             playing: online && state.runtimeMode === "full" && state.aiReady, hint: storageHint };
         if (!supportsLauncher(globalThis.HAEMA_STORAGE_DOWNLOADS?.detectPlatform?.())) return { ...target, hint: platformHint };
         if (pendingInit || state?.recovering || ["connecting", "reconnecting"].includes(state?.connection)) return { ...target, online: false, playing: false, hint: checkingHint };
@@ -628,7 +630,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             return { lamp, help, disabled: false, href: "" };
         }
         const href = launcherHref(action, target);
-        const disabled = !href || !!stopTarget || (action.handle === "aiStart" && !target.canStartAi);
+        const disabled = releasing || !href || !!stopTarget || (action.handle === "aiStart" && !target.canStartAi);
         const lamp = action.handle === "aiStart" && target.playing && !stopTarget ? "green" : disabled ? "off" : action.handle === "stop" ? "red" : "white";
         const help = action.handle === "stop" ? "선택한 쩜통에서 실행 중인 해마.ai만 종료해요." :
             action.handle === "aiStart" && lamp === "green" ? "AI 대화 모드 실행 중" :
@@ -673,7 +675,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             const button = document.getElementById(id);
             if (button) {
                 button.hidden = !stopTarget;
-                button.disabled = releasing;
+                button.disabled = releasing || (id === "header-launcher-keep" && !!issuedStopTarget);
             }
         }
         const hint = document.getElementById("storageWindowsHint");
@@ -703,8 +705,22 @@ window.HAEMA_STORAGE_MODAL = (function () {
         if (connection.status().connection === "connected" && !consoleRef?.isStorageReady?.()) {
             await autoConnectStorage();
         }
-        if (!requestedTarget || requestedTarget !== stopTarget || (connection.status().connection === "connected" &&
-            (!consoleRef?.isStorageReady?.() || targetSuffix(consoleRef.storageIdentity) !== requestedTarget))) return;
+        if (!requestedTarget || requestedTarget !== stopTarget) return;
+        if (!issuedStopTarget && (!consoleRef?.isStorageReady?.() || targetSuffix(consoleRef.storageIdentity) !== requestedTarget)) {
+            setStopTarget("");
+            setLauncherNotice("쩜통 연결이 바뀌었어요. 현재 쩜통에서 다시 선택해 주세요.");
+            return;
+        }
+        if (connection.status().connection === "connected" && targetSuffix(consoleRef.storageIdentity) !== requestedTarget) return;
+        const handle = globalThis.HAEMA_STORAGE_DOWNLOADS?.launcherHandles?.stop;
+        if (!handle) { setLauncherNotice("실행기의 정지 동작을 확인할 수 없어요."); return; }
+        try {
+            if (issuedStopTarget !== requestedTarget) {
+                globalThis.location.assign(handle + requestedTarget);
+                issuedStopTarget = requestedTarget;
+            }
+        }
+        catch { setLauncherNotice("실행기를 열지 못했어요. 다시 눌러 주세요."); return; }
         const previousPath = consoleRef?.storageIdentity?.storageRoot;
         const previousReload = reloadRequired;
         storageRequestGeneration++;
@@ -772,6 +788,37 @@ window.HAEMA_STORAGE_MODAL = (function () {
         openModal();
     }
 
+    async function setInferencePaused(paused, expectedTarget) {
+        const connection = globalThis.HAEMA_LOCAL_CONNECTION;
+        const identity = consoleRef?.storageIdentity;
+        if (!expectedTarget || !consoleRef?.isStorageReady?.() || targetSuffix(identity) !== expectedTarget) {
+            setLauncherNotice("선택한 쩜통을 다시 확인해 주세요.");
+            return;
+        }
+        if (!connection.status().aiPauseSupported) {
+            setStopTarget("");
+            setLauncherNotice("이 실행기는 AI 일시 정지를 지원하지 않아요. AI 호출을 멈추려면 쩜통 실행기를 업데이트해 주세요.");
+            return;
+        }
+        releasing = true;
+        refreshLauncherControls();
+        try {
+            const response = await connection.request("settings.ai-state", {storageId: identity.storageId, paused});
+            const result = await response.json();
+            if (!response.ok || !result.success || result.storageId !== identity.storageId || result.aiPaused !== paused) throw Error();
+            const status = await connection.request("settings.status", {});
+            const settings = await status.json();
+            if (!status.ok || settings.aiPaused !== paused || !consoleRef?.isStorageReady?.() || targetSuffix(consoleRef.storageIdentity) !== expectedTarget) throw Error();
+            setStopTarget("");
+            setLauncherNotice(paused ? "쩜통 연결을 유지하고 AI 호출을 멈췄어요." : "AI 호출을 다시 시작했어요.");
+        } catch {
+            setLauncherNotice("AI 실행 상태를 확인하지 못했어요. 선택한 쩜통에서 다시 시도해 주세요.");
+        } finally {
+            releasing = false;
+            refreshLauncherControls();
+        }
+    }
+
     function bindLauncherClick(group, hint) {
         group.addEventListener("click", event => {
             const key = event.target.closest("[data-launcher]");
@@ -788,20 +835,21 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 refreshLauncherControls();
                 return;
             }
-            try {
-                globalThis.location.assign(href);
-            } catch {
-                hint.textContent = "실행기 열기를 요청하지 못했어요. 다시 시도해 주세요.";
-                return;
-            }
-            checkOnLauncherReturn = true;
+            if (releasing) return;
             if (action.handle === "stop") {
                 setStopTarget(target.actionSuffix);
                 setLauncherNotice("");
                 document.getElementById("header-launcher-keep")?.focus({ preventScroll: true });
-            } else if (action.handle === "start") {
-                hint.textContent = confirmationHint;
-            } else setLauncherNotice(confirmationHint);
+                return;
+            }
+            if (action.handle === "aiStart" && globalThis.HAEMA_LOCAL_CONNECTION?.status().aiPaused) {
+                void setInferencePaused(false, target.actionSuffix);
+                return;
+            }
+            try { globalThis.location.assign(href); }
+            catch { hint.textContent = "실행기 열기를 요청하지 못했어요. 다시 시도해 주세요."; return; }
+            checkOnLauncherReturn = true;
+            setLauncherNotice(confirmationHint);
         });
     }
 
@@ -811,10 +859,17 @@ window.HAEMA_STORAGE_MODAL = (function () {
         bindLauncherClick(group, hint);
         group.querySelector("#header-launcher-keep").addEventListener("click", () => {
             if (releasing) return;
-            setStopTarget("");
-            setLauncherNotice("");
-            document.getElementById("header-launcher-power")?.focus({ preventScroll: true });
-            void globalThis.HAEMA_LOCAL_CONNECTION?.recheck?.();
+            if (!stopTarget || !consoleRef?.isStorageReady?.() || targetSuffix(consoleRef.storageIdentity) !== stopTarget) {
+                setStopTarget("");
+                setLauncherNotice("쩜통 연결이 바뀌었어요. 현재 쩜통에서 다시 선택해 주세요.");
+                return;
+            }
+            if (globalThis.HAEMA_LOCAL_CONNECTION?.status().runtimeMode === "setup-only") {
+                setStopTarget("");
+                setLauncherNotice("쩜통이 연결된 준비 모드예요.");
+                return;
+            }
+            void setInferencePaused(true, stopTarget);
         });
         group.querySelector("#header-launcher-disconnect").addEventListener("click", async () => {
             if (releasing || !stopTarget) return;
@@ -828,7 +883,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             }
         });
         group.addEventListener("keydown", event => {
-            if (event.key === "Escape") setLauncherNotice("");
+            if (event.key === "Escape" && !releasing && !issuedStopTarget) { setStopTarget(""); setLauncherNotice(""); }
         });
         refreshLauncherControls();
     }

@@ -307,6 +307,22 @@
             if (!blocked()) status = 'stopped';
             notify();
         }
+        function pauseDelivery() {
+            stop();
+            // Keep the original identifiers. A read on resume can acknowledge a request
+            // that reached disk. Only the user's retry may send an unconfirmed one.
+            const next = copy(data);
+            let changed = false;
+            for (const entry of next.entries) {
+                for (const delivery of [entry, entry.retry]) {
+                    if (delivery && ['queued', 'sending'].includes(delivery.delivery)) {
+                        delivery.delivery = 'uncertain';
+                        changed = true;
+                    }
+                }
+            }
+            if (changed && persist(next)) notify();
+        }
         function draftFor(text, at) {
             const draft = data.draft ? copy(data.draft) : { sessionId: data.sessionId, inputId: uuid(), sequence: data.nextSequence, revision: 0, text, at: at ?? now() };
             if (draft.text !== text || (at !== undefined && draft.at !== at)) {
@@ -363,7 +379,7 @@
             notify(); void pump();
             return { ok: true, input: copy(entry.input), retryId: entry.retry.id };
         }
-        return { start, stop, enqueue, sample, retry, retryDelivery, refresh, getState };
+        return { start, stop, pauseDelivery, enqueue, sample, retry, retryDelivery, refresh, getState };
     }
     global.HAEMA_INCREMENTAL_CONTROLLER = { create, sameScope, key: PREFIX };
 })(window);

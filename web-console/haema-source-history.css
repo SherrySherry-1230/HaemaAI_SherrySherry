@@ -1,0 +1,24 @@
+/* @editedBy SherrySherry 2026-11-30 */
+.jjum-source-history { list-style: none; margin: .35rem 0; padding: 0; }
+.jjum-source-history li { margin: .45rem 0; }
+.jjum-source-history time, .jjum-source-turns time { margin-inline-start: .5rem; font-size: .85em; }
+.jjum-source-file, .jjum-source-unlinked { display: block; max-width: 100%; }
+.jjum-source-file { border: 0; background: transparent; padding: .2rem 0; color: #374972; font: inherit; text-decoration: underline; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.jjum-source-unlinked { color: #635d64; font-size: .85em; }
+.jjum-source-dialog { background: #fffaf4; color: #292731; border: 1px solid #d6c8cd; border-radius: 1rem; padding: 0; width: min(34rem, 91vw); max-height: 82dvh; overflow: hidden; }
+.jjum-source-dialog[open] { display: flex; flex-direction: column; }
+.jjum-source-dialog::backdrop { background: rgb(35 29 39 / 48%); }
+.jjum-source-dialog header { display: flex; align-items: center; justify-content: space-between; padding: .9rem 1.15rem; border-bottom: 1px solid #ddcfd2; }
+.jjum-source-dialog h2 { font-size: 1.15rem; margin: 0; }
+.jjum-source-dismiss { color: inherit; background: #fff; border: 1px solid #c3adb4; border-radius: 1rem; padding: .3rem .9rem; cursor: pointer; font: inherit; }
+.jjum-source-body { overflow: auto; overscroll-behavior: contain; padding: .8rem 1.15rem 1.15rem; }
+.jjum-source-byline { font-weight: bold; margin: 0 0 .7rem; }
+.jjum-source-turns { list-style: none; margin: 0; padding: 0; }
+.jjum-source-turns li { padding: .55rem .65rem; margin-block: .35rem; }
+.jjum-source-text { margin: .25rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.jjum-source-evidence { border-inline-start: 3px solid #a84667; background: #fff0da; }
+.jjum-source-badge { display: inline-block; color: #843451; font-size: .82rem; margin-inline-end: .5rem; }
+@media (prefers-reduced-motion: no-preference) {
+    .jjum-source-byline.is-switched { animation: jjum-source-switch .42s ease-out; }
+    @keyframes jjum-source-switch { from { opacity: .3; transform: translateY(.4rem); } to { opacity: 1; transform: none; } }
+}

@@ -9,7 +9,7 @@ const ROOT_KEYS = new Set([
   'jjumId', 'jjumName', 'aliases', 'type', 'jjtags', 'tags', 'summary', 'facts', 'events', 'context',
   'seons', 'mentionCount', 'mentionHistory', 'mentionHistoryChunks', 'firstSeen', 'lastMentioned',
   'recallCount', 'lastRecalled', 'pinned', 'status', 'mergedFrom', 'mergedInto', 'editHistory',
-  'layaTag', 'responseFeedback', 'meta', 'ownerId', 'sourceService', 'schemaVersion',
+  'layaTag', 'responseFeedback', 'meta', 'memoryAccess', 'ownerId', 'sourceService', 'schemaVersion',
 ]);
 
 export class V4ExtensionPreservationError extends Error {
@@ -110,6 +110,11 @@ export function preserveStoredV4Extensions(previous: unknown, next: JJum): JJum 
   if (typeof previous.ownerId !== 'string' || previous.ownerId.trim() !== next.ownerId
     || typeof previous.jjumId !== 'string' || previous.jjumId.trim() !== next.jjumId
     || next.schemaVersion !== 4) return fail('identity');
+  // An incomplete legacy edit can be read as unknown, but no write may silently reconstruct or drop it.
+  if (previous.editHistory !== undefined && (!Array.isArray(previous.editHistory) || previous.editHistory.some(h =>
+    !object(h) || typeof h.action !== 'string' || !h.action.trim() || !['user','ai','batch'].includes(String(h.by))
+    || (typeof h.date !== 'number' && (typeof h.date !== 'string' || !h.date.trim()))
+    || !Number.isSafeInteger(Number(h.date)) || Number(h.date) < 0))) return fail('editHistory');
   const result = restore(previous, next as unknown as RecordValue, ROOT_KEYS, 'record');
   for (const contract of CONTRACTS) {
     if (Object.hasOwn(previous, contract.field)) result[contract.field] = restoreArray(previous[contract.field], result[contract.field], contract);

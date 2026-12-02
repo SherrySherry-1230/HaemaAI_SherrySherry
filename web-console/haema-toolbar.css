@@ -288,3 +288,22 @@
     .host-picker-popup-heading { flex-basis: 44px; }
     .host-picker-close { width: 44px; height: 44px; }
 }
+
+.jjum-write-progress {
+    margin: .6rem 1rem;
+    padding: .5rem .75rem;
+    border-inline-start: 3px solid #936a83;
+    color: #533956;
+}
+.jjum-write-badge {
+    display: inline-block;
+    padding: .15em .45em;
+    border-radius: .5em;
+    background: #f4e9f0;
+    color: #533956;
+    font-size: .8em;
+}
+
+.solo-host-example { margin-block: .5rem; overflow-wrap: anywhere; }
+.solo-host-example p, .solo-host-example ul { margin: .25rem 0; }
+.solo-host-example ul { padding-inline-start: 1.2rem; }
