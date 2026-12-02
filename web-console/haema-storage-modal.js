@@ -1,3 +1,4 @@
+// @editedBy YAONG1230 2026-12-03
 // @editedBy SherrySherry 2026-11-30
 // @editedBy YAONG1230 2026-11-30
 // @editedBy SherrySherry 2026-11-24
@@ -334,12 +335,16 @@ window.HAEMA_STORAGE_MODAL = (function () {
     let readyMessageSeen = false;
 
     // Only the guide step is shared with the tab opened by the launcher.
-    function rememberStep(step) {
+    function rememberStep(step, withdrawnStep) {
         installStep = step;
         try {
             if (["unpack", "run", "verify"].includes(step)) {
                 localStorage.setItem(onboardingKey, JSON.stringify({ step, platform: installPlatform, updating: updatingInstall, ready: readyMessageSeen }));
             } else {
+                if (withdrawnStep) {
+                    const saved = JSON.parse(localStorage.getItem(onboardingKey));
+                    if (saved?.step !== withdrawnStep || saved.platform !== installPlatform) return;
+                }
                 localStorage.removeItem(onboardingKey);
             }
         } catch { /* The guide remains usable within this tab. */ }
@@ -376,10 +381,17 @@ window.HAEMA_STORAGE_MODAL = (function () {
             const asset = release.downloads?.[installPlatform];
             const windows = installPlatform === "windows";
             const entry = asset?.registrationFile;
-            const download = installStep === "download";
-            const unpack = installStep === "unpack";
-            const run = installStep === "run";
-            const verify = installStep === "verify";
+            const missingInstaller = !asset && (installStep === "unpack" || installStep === "run");
+            if (missingInstaller && (release.state === "unpublished" || release.state === "available")) {
+                readyMessageSeen = false;
+                rememberStep("download", installStep);
+            }
+            // Keep saved progress until the catalog confirms whether this platform has an installer.
+            const visibleStep = missingInstaller ? "download" : installStep;
+            const download = visibleStep === "download";
+            const unpack = visibleStep === "unpack";
+            const run = visibleStep === "run";
+            const verify = visibleStep === "verify";
             const launcherControls = overlay.querySelector("#storageWindowsControls");
             const managingStore = !!overlay.querySelector("#storageManageOptions");
             if (launcherControls) launcherControls.hidden = (!managingStore && !verify) || installPlatform !== downloads?.detectPlatform?.();
@@ -388,8 +400,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
             title.textContent = download ? (updatingInstall ? "1. 새 설치 파일 다운로드" : "1. 설치 파일 다운로드") : unpack ? "2. 원하는 폴더에 압축 풀기" :
                 run ? "3. 압축을 푼 폴더의 실행 파일 열기" : "웹콘솔 연결 확인";
             overlay.querySelector("#storageDownloadChoice").hidden = !download;
-            overlay.querySelector(".storage-download-location").hidden = !(download || unpack);
-            showLauncherFiles(overlay, managingStore ? downloads?.detectPlatform?.() : installPlatform);
+            overlay.querySelector(".storage-download-location").hidden = !asset || !(download || unpack);
+            showLauncherFiles(overlay, managingStore ? downloads?.detectPlatform?.() : (asset || verify ? installPlatform : ""));
             overlay.querySelector("#storageInstalledOptions").hidden = !download || managingStore;
             overlay.querySelector("#storageUpdateGuide").textContent = updatingInstall ? "처음 설치 안내" : "설치본 갱신 안내";
             overlay.querySelector("#storageResetAction").hidden = !bridge?.canResetRememberedConnection?.() || !verify;
@@ -416,7 +428,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 link.setAttribute("aria-disabled", "true");
                 notice.textContent = release.state === "loading" ? "다운로드 파일을 확인하고 있어요." :
                     !installPlatform ? "사용할 컴퓨터의 운영체제를 선택해 주세요." :
-                    release.state === "unavailable" ? "다운로드 파일을 확인할 수 없어요." : "이 운영체제의 설치 파일은 아직 공개되지 않았어요.";
+                    release.state === "unavailable" ? "다운로드 파일을 확인할 수 없어요. 잠시 후 쩜통 연결창을 다시 열어 주세요." : "이 운영체제의 설치 파일은 아직 공개되지 않았어요.";
             }
             if (unpack) {
                 instructions.textContent = updatingInstall && windows
