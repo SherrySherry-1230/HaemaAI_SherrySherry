@@ -16,7 +16,7 @@
     document.addEventListener("DOMContentLoaded", () => {
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20261130-schema-headings";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20261202-downloads";
         document.body.append(entry);
     }, { once: true });
 })();
