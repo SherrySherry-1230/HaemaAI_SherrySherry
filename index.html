@@ -1,3 +1,4 @@
+<!-- @editedBy YAONG1230 2026-12-03 -->
 <!-- @editedBy SherrySherry 2026-11-30 -->
 <!-- @editedBy YAONG1230 2026-11-30: memory feedback background -->
 <!-- @editedBy YAONG1230 2026-11-23 -->
@@ -406,6 +407,25 @@
         .jjum-list-section:has(.empty-state) { min-height: 100%; display: grid; place-items: center; }
         .empty-state { width: 100%; min-height: 240px; padding: 28px 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; color: var(--ink); text-align: center; font: 400 17px/1.6 "CookieRun Black", Pretendard, sans-serif; }
         .empty-haema { display: block; width: clamp(96px, 12vw, 160px); max-width: 56%; height: auto; object-fit: contain; }
+        @media (min-width: 821px) and (max-height: 1000px) {
+            /* Give the preview its own row so the character and caption share the space below it. */
+            .haema-scroll:has(> .jjum-list-section > .empty-state) {
+                display: grid;
+                grid-template-rows: auto minmax(8rem, 1fr);
+            }
+            .jjum-list-section:has(> .empty-state) {
+                min-height: 0;
+                grid-template-rows: minmax(0, 1fr);
+            }
+            .jjum-list-section > .empty-state {
+                height: 100%;
+                min-height: 0;
+                padding-block: 12px;
+                gap: 8px;
+            }
+            .empty-state > .empty-haema { min-height: 0; }
+            .empty-state > .empty-text { flex: none; }
+        }
         .mobile-tabs { display: none; }
         .recall-note { margin: 0 0 16px; padding: 11px 13px; border-radius: 12px; background: rgba(var(--haema-white-rgb),.6); color: #706b69; font-size: 11px; line-height: 1.55; }
         .card-actions { display: flex; gap: 8px; padding: 6px 0 4px; }
