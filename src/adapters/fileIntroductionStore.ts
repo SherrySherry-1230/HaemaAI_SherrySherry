@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-02
 // @editedBy SherrySherry 2026-10-30
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -45,6 +46,18 @@ function hash(value: string): string {
 function errorCode(error: unknown): string | undefined {
   return error !== null && typeof error === 'object' && 'code' in error
     ? String(error.code) : undefined;
+}
+
+function validateExtraction(value: unknown): asserts value is IntroductionExtraction {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new IntroductionStoreError('invalid', 'Invalid introduction extraction receipt');
+  }
+  const { revision, status, digest } = value as Partial<IntroductionExtraction>;
+  validateIntroductionRevision(revision);
+  if (revision < 1 || !status || !['ready', 'partial', 'failed', 'pending', 'too-long'].includes(status)
+      || typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) {
+    throw new IntroductionStoreError('invalid', 'Invalid introduction extraction receipt');
+  }
 }
 
 /** 파일별 잠금과 revision 비교 후 임시 파일을 원자 교체한다. */
@@ -133,10 +146,8 @@ export class FileIntroductionStore {
         if (binding.syncedRevision > value.revision) throw new Error('Invalid user JJum synchronization revision');
       }
       if (stored.extraction !== undefined) {
-        const result = stored.extraction;
-        if (!result || !Number.isSafeInteger(result.revision) || result.revision < 1 || result.revision > value.revision
-          || !['ready', 'partial', 'failed', 'pending', 'too-long'].includes(result.status)
-          || typeof result.digest !== 'string' || !/^[0-9a-f]{64}$/.test(result.digest)) throw new Error('Invalid introduction extraction receipt');
+        validateExtraction(stored.extraction);
+        if (stored.extraction.revision > value.revision) throw new Error('Extraction revision exceeds the introduction revision');
       }
       return stored;
     } catch (cause) {
@@ -160,11 +171,18 @@ export class FileIntroductionStore {
   }
 
   markExtraction(ownerId: string, result: IntroductionExtraction, beforeCommit?: () => void) {
-    this.updateMetadata(ownerId, result.revision, stored => {
-      if (result.status === 'pending' && stored.extraction?.revision === result.revision) {
+    let receipt: unknown;
+    try {
+      receipt = JSON.parse(JSON.stringify(result));
+    } catch (cause) {
+      throw new IntroductionStoreError('invalid', 'Extraction receipt must be serializable', { cause });
+    }
+    validateExtraction(receipt);
+    this.updateMetadata(ownerId, receipt.revision, stored => {
+      if (receipt.status === 'pending' && stored.extraction?.revision === receipt.revision) {
         throw new IntroductionStoreError('conflict', 'Introduction extraction already claimed');
       }
-      stored.extraction = { ...result };
+      stored.extraction = receipt;
       return true;
     }, beforeCommit);
   }

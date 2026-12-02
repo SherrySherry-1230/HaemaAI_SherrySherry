@@ -1,10 +1,11 @@
+// @editedBy SherrySherry 2026-12-02
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { createJJum, FileIntroductionStore } from '../src/index.ts';
+import { createJJum, FileIntroductionStore, FileLayaJournal, setJournalEntry } from '../src/index.ts';
 
 test('the public entry creates a memory with a stable identity and creation record', () => {
   const now = 1700000000000;
@@ -27,4 +28,79 @@ test('saved introductions survive reopening and are isolated by owner', async t 
   assert.equal(reopened.read('another-owner').revision, 0);
   assert.throws(() => reopened.save('example-user', fixture, 0));
   assert.deepEqual(reopened.read('example-user'), first);
+});
+
+const owner = 'example-owner';
+const profile = { text: 'A synthetic introduction.', displayName: 'Example' };
+const digest = 'a'.repeat(64);
+
+async function createIntroductionStore(t) {
+  const root = await mkdtemp(join(tmpdir(), 'haema-extraction-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return { store: new FileIntroductionStore(root), reopen: () => new FileIntroductionStore(root) };
+}
+
+test('invalid extraction receipts leave the saved introduction and previous receipt readable', async t => {
+  const { store, reopen } = await createIntroductionStore(t);
+  const first = store.save(owner, profile, 0, undefined, { linkUserSelfJJum: true });
+  const binding = store.readUserSelfJJum(owner);
+  const valid = { revision: first.revision, status: 'ready', digest, annotation: 'synthetic' };
+  store.markExtraction(owner, valid);
+
+  for (const invalid of [
+    null, [], { ...valid, revision: 0 }, { ...valid, revision: '1' },
+    { ...valid, status: 'unknown' }, { ...valid, digest: 'bad' }, { status: 'ready', revision: first.revision },
+  ]) {
+    assert.throws(() => store.markExtraction(owner, invalid, () => assert.fail('invalid receipt reached commit')), { code: 'invalid' });
+    const reopened = reopen();
+    assert.deepEqual(reopened.read(owner), first);
+    assert.deepEqual(reopened.readExtraction(owner), valid);
+    assert.deepEqual(reopened.readUserSelfJJum(owner), binding);
+  }
+});
+
+test('valid extraction states survive reopening and an old revision cannot overwrite the current one', async t => {
+  const { store, reopen } = await createIntroductionStore(t);
+  const first = store.save(owner, profile, 0);
+  for (const status of ['pending', 'partial', 'failed', 'too-long', 'ready']) {
+    const receipt = { revision: first.revision, status, digest };
+    store.markExtraction(owner, receipt);
+    assert.deepEqual(reopen().readExtraction(owner), receipt);
+  }
+  const ready = store.readExtraction(owner);
+  assert.throws(() => store.markExtraction(owner, { ...ready, status: 'pending' }), { code: 'conflict' });
+
+  const second = store.save(owner, { ...profile, text: 'Updated synthetic introduction.' }, first.revision);
+  assert.deepEqual(reopen().readExtraction(owner), ready);
+  const pending = { revision: second.revision, status: 'pending', digest };
+  store.markExtraction(owner, pending);
+  assert.throws(() => store.markExtraction(owner, ready), { code: 'conflict' });
+  assert.deepEqual(reopen().readExtraction(owner), pending);
+});
+
+test('rejecting an unreadable journal update preserves the last review across a restart', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'haema-journal-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const scope = { storageId: 'store', ownerId: 'owner', hostChatbotId: 'host', conversationId: 'chat' };
+  const journal = new FileLayaJournal({ root });
+  const timestamp = '2026-01-01T12:00:00+09:00';
+  const pending = { state: 'pending', reason: 'Waiting for review.', timestamp };
+  const initial = await journal.transaction(scope, entries =>
+    setJournalEntry(entries, 'review', 'first', pending));
+
+  const invalidMutations = [
+    entries => entries.push(structuredClone(entries[0])),
+    entries => { entries[0].updatedAt = 'not a timestamp'; },
+    entries => { entries[0].data = []; },
+  ];
+  for (const mutate of invalidMutations) {
+    await assert.rejects(journal.transaction(scope, mutate), { code: 'invalid' });
+    assert.deepEqual(await new FileLayaJournal({ root }).read(scope), [initial]);
+  }
+
+  const reviewed = await journal.transaction(scope, entries =>
+    setJournalEntry(entries, 'review', 'first', {
+      state: 'reviewed', verdict: '정상', reason: 'Checked the synthetic example.', timestamp,
+    }));
+  assert.deepEqual(await new FileLayaJournal({ root }).read(scope), [reviewed]);
 });
