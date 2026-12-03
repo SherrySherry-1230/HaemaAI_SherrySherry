@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/⚡썬더톡'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -197,6 +197,9 @@ jobs:
               target.parent.mkdir(parents=True, exist_ok=True)
               shutil.copyfile(source, target)
           (destination / ".nojekyll").touch()
+      - name: Add isolated Korean test console
+        if: github.ref == 'refs/heads/⚡썬더톡'
+        run: node scripts/build-thunder-page.mjs _site
       - name: Upload site
         uses: actions/upload-pages-artifact@v5
         with:
