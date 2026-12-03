@@ -6,8 +6,10 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test test/console.test.mjs test/sdk.test.mjs test/role-preparation.test.mjs",
-    "typecheck": "tsc --noEmit"
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test test/console.test.mjs test/sdk.test.mjs test/role-preparation.test.mjs test/korean-candidates.test.mjs test/korean-candidates-challenge.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "test:korean": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test test/korean-candidates.test.mjs test/korean-candidates-challenge.test.mjs",
+    "benchmark:korean": "node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/benchmark-korean-candidates.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",

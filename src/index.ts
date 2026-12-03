@@ -9,6 +9,8 @@ export * from './conversationMemoryProgress.ts';
 export * from './consoleHosts.ts';
 export * from './layaReview.ts';
 export * from './layaJournal.ts';
+export { findKoreanCandidates } from './experimental/koreanCandidates.ts';
+export type { CandidateRecord, CandidateMatch, CandidateLabelMatch } from './experimental/koreanCandidates.ts';
 export type { JJumQuery, JJumSortKey, StorageAdapter } from './adapters/storageAdapter.ts';
 export type { AIUsageEvent, AITask, TokenCounts } from './adapters/aiUsage.ts';
 export { normalizeProviderUsage, createAIUsageReporter } from './adapters/aiUsage.ts';
