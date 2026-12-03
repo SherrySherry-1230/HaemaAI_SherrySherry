@@ -6,7 +6,7 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test test/console.test.mjs test/sdk.test.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test test/console.test.mjs test/sdk.test.mjs test/role-preparation.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

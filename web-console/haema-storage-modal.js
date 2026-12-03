@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-03
 // @editedBy YAONG1230 2026-12-03
 // @editedBy SherrySherry 2026-11-30
 // @editedBy YAONG1230 2026-11-30
@@ -365,7 +366,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
     function bindDownloads(overlay) {
         const platform = overlay.querySelector("#storageDownloadPlatform");
         const link = overlay.querySelector("#storageDownloadLink");
-        const notice = overlay.querySelector("#storageDownloadNotice");
+        const notice = overlay.querySelector("#storageDownloadReason");
         const title = overlay.querySelector("#storageInstallTitle");
         const next = overlay.querySelector("#storageInstallNext");
         const back = overlay.querySelector("#storageInstallBack");
@@ -426,9 +427,10 @@ window.HAEMA_STORAGE_MODAL = (function () {
             } else {
                 link.removeAttribute("href");
                 link.setAttribute("aria-disabled", "true");
-                notice.textContent = release.state === "loading" ? "다운로드 파일을 확인하고 있어요." :
-                    !installPlatform ? "사용할 컴퓨터의 운영체제를 선택해 주세요." :
-                    release.state === "unavailable" ? "다운로드 파일을 확인할 수 없어요. 잠시 후 쩜통 연결창을 다시 열어 주세요." : "이 운영체제의 설치 파일은 아직 공개되지 않았어요.";
+                notice.textContent = !installPlatform ? "사용할 컴퓨터의 운영체제를 선택해 주세요." :
+                    release.state === "loading" ? "다운로드 파일을 확인하고 있어요." :
+                    release.state === "unavailable" ? "설치 파일 목록을 불러오지 못했어요. 잠시 후 쩜통 연결창을 다시 열어 주세요." :
+                    "작업 중입니다. " + (windows ? "Windows" : "macOS") + " 설치 파일은 아직 공개되지 않았어요.";
             }
             if (unpack) {
                 instructions.textContent = updatingInstall && windows
@@ -490,6 +492,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
         link.addEventListener("click", event => {
             if (!link.hasAttribute("href")) {
                 event.preventDefault();
+                link.focus({ preventScroll: true });
                 return;
             }
             readyMessageSeen = false;
@@ -955,9 +958,9 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '          <option value="windows">Windows (64비트)</option>',
             '          <option value="macos">macOS 13.5 이상 (Apple Silicon / Intel)</option>',
             '        </select>',
-            '        <a class="btn" id="storageDownloadLink" target="_blank" rel="noopener noreferrer" aria-disabled="true">쩜통 다운로드</a>',
+            '        <a class="btn" id="storageDownloadLink" role="link" tabindex="0" target="_blank" rel="noopener noreferrer" aria-disabled="true" aria-describedby="storageDownloadNotice">쩜통 다운로드</a>',
             '        </div>',
-            '        <p class="form-hint" id="storageDownloadNotice" role="status"></p>',
+            '        <p class="form-hint" id="storageDownloadNotice" role="status"><img src="Resources/haema-design/crying-haema.png" width="32" height="32" alt=""><span id="storageDownloadReason"></span></p>',
             '        </div>',
             '        <figure class="storage-download-location">',
             '          <span class="storage-download-toolbar"><img src="Resources/haema-design/chrome-download-toolbar.png" width="276" height="82" alt="Chrome 주소창 오른쪽에 있는 아래쪽 화살표 버튼"></span>',

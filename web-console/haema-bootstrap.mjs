@@ -1,10 +1,11 @@
+// @editedBy SherrySherry 2026-12-03
 // @editedBy YAONG1230 2026-12-03
 // @editedBy SherrySherry 2026-11-30
 // @editedBy YAONG1230 2026-11-30
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-23: load current launcher and chat controls
 // @editedBy SherrySherry 2026-11-22
-import { connection } from './haema-local-connection.mjs?v=20261130-memory-history';
+import { connection } from './haema-local-connection.mjs?v=20261203-availability';
 import { detectDownloadPlatform, loadDownloads, launcherHandles } from './storage-downloads.mjs?v=20261202-downloads';
 globalThis.HAEMA_STORAGE_DOWNLOADS = Object.freeze({ detectPlatform: detectDownloadPlatform, load: loadDownloads, launcherHandles, windowsLauncherHandles: launcherHandles });
 const connectionStarted = connection.start();
@@ -40,7 +41,7 @@ globalThis.HAEMA_RECONNECT_LOCAL = () => {
     });
     return pending;
 };
-const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20261130-guided-setup", "web-console/haema-conversation-session.js?v=4", "web-console/haema-incremental-client.js?v=1", "web-console/haema-incremental-controller.js?v=20261130-memory-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20261130-memory-history", "web-console/haema-test-host.js?v=20261130-schedule-access", "web-console/haema-seon.js?v=20261202", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20261202", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20261203-install-guide"];
+const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20261130-guided-setup", "web-console/haema-conversation-session.js?v=4", "web-console/haema-incremental-client.js?v=1", "web-console/haema-incremental-controller.js?v=20261130-memory-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20261130-memory-history", "web-console/haema-test-host.js?v=20261130-schedule-access", "web-console/haema-seon.js?v=20261202", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20261202", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20261203-availability"];
 for (const source of scripts) {
     await new Promise((resolve, reject) => {
         const script = document.createElement('script');

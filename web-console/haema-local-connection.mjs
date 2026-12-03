@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-03
 // @editedBy SherrySherry 2026-11-30
 // @editedBy YAONG1230 2026-11-30
 // @editedBy SherrySherry 2026-11-24
@@ -38,6 +39,7 @@ export function createConsoleConnection(options = {}) {
   let pendingEnvelope = null, binding = null, failureError = null, permissionChecked = false, storeLoaded = false;
   let store, storeQueue = Promise.resolve(), renewalTimer = null, sessionExpiresAt = null, deferRenewalUntil = 0;
   let enrollmentGrant = null, storeObservation = null, blocked = false, closed = false, settingsRevision = 0;
+  let settingsWrites = 0, preparedProfile = null, announcedProfile = null, preparedRevision = -1;
   let state = Object.freeze({ connection: 'disconnected', events: 'idle', permission: 'unknown', runtimeMode: 'unknown',
     apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, noticeCode: 'CONNECTION_REQUIRED', firstFailure: null, eventFailure: null,
     remembered: false, rememberNoticeCode: '', recovering: false });
@@ -68,11 +70,13 @@ export function createConsoleConnection(options = {}) {
   function stopTimer() { if (renewalTimer !== null) clearTimer(renewalTimer); renewalTimer = null; }
   function stopCurrent() {
     generation++; starting = null; recovering = null; stopTimer();
+    settingsWrites = 0; preparedProfile = null; announcedProfile = null;
     streamController?.abort(); streamController = null;
     client?.close(); clients.delete(client); client = null; descriptor = null; sessionExpiresAt = null;
     deferRenewalUntil = 0; calendarNavigations.clear();
   }
   function unavailable(error, stage, { setup = false } = {}) {
+    preparedProfile = null; announcedProfile = null;
     const first = rememberFailure(safeError(error, stage));
     stopTimer(); streamController?.abort(); streamController = null; calendarNavigations.clear();
     // Recovery does not close another already-dispatched operation or response.
@@ -145,7 +149,15 @@ export function createConsoleConnection(options = {}) {
     if (!configured) return 'API_SETTINGS_REQUIRED';
     return ready ? '' : 'AI_SETUP_REQUIRED';
   }
+  function announcePreparation() {
+    if (!closed && !settingsWrites && state.connection === 'connected' && !state.recovering && state.aiReady &&
+        preparedRevision === settingsRevision && preparedProfile !== null && preparedProfile !== announcedProfile) {
+      announcedProfile = preparedProfile;
+      console.info('🤖해마.ai 기밀학습 완료🤖');
+    }
+  }
   function applySettings(value) {
+    preparedProfile = null;
     if (!value || typeof value.configured !== 'boolean' ||
         (value.mode !== undefined && !['setup-only', 'full'].includes(value.mode)) ||
         (value.aiReady !== undefined && typeof value.aiReady !== 'boolean') ||
@@ -156,16 +168,25 @@ export function createConsoleConnection(options = {}) {
     const apiConfigured = typeof value.providerConfigured === 'boolean' ? value.providerConfigured : value.configured;
     const aiReady = value.aiPaused !== true && !setupOnly && apiConfigured && value.configured && value.aiReady !== false;
     const runtimeMode = setupOnly ? 'setup-only' : 'full';
+    if (!settingsWrites) {
+      if (value.rolePreparation === 'ready' && value.mode === 'full' && value.providerConfigured === true && value.aiPaused === false && aiReady) {
+        preparedProfile = JSON.stringify([value.provider, value.model, value.baseUrl].map(item => typeof item === 'string' ? item : ''));
+        preparedRevision = settingsRevision;
+      } else {
+        announcedProfile = null;
+      }
+    }
     publish({ runtimeMode, apiConfigured, aiReady, aiPaused: value.aiPaused === true, aiPauseSupported: typeof value.aiPaused === 'boolean', noticeCode: value.aiPaused === true ? 'AI_PAUSED' : settingsNotice(runtimeMode, apiConfigured, aiReady) });
+    announcePreparation();
     return true;
   }
-  async function inspect(response, operation, activeGeneration, readRevision = null) {
+  async function inspect(response, operation, activeGeneration, readRevision = null, signal) {
     if (generation !== activeGeneration || operation !== 'settings.status' && operation !== 'calendar.connect' && response.status !== 503) return;
     let value;
     if (response.headers.get('content-type')?.split(';', 1)[0].trim() === 'application/json') {
       try { value = await response.clone().json(); } catch { /* Use validated fields only. */ }
     }
-    if (generation !== activeGeneration || (readRevision !== null && readRevision !== settingsRevision)) return;
+    if (signal?.aborted || generation !== activeGeneration || (readRevision !== null && readRevision !== settingsRevision)) return;
     if (operation === 'settings.status') {
       if (!applySettings(response.ok ? value : null)) throw new LocalConnectionError('SETTINGS_UNCONFIRMED', response.status, 'settings-status');
     } else if (operation === 'calendar.connect' && response.ok && value?.success === true && isCurrentRuntimeUrl(value.authorizationUrl)) {
@@ -296,10 +317,12 @@ export function createConsoleConnection(options = {}) {
         if (envelope) { stage = 'remember'; await enroll(selected, activeGeneration); }
         if (generation !== activeGeneration || client !== selected) return state;
         stage = 'settings-status';
+        const revision = ++settingsRevision;
         const response = await selected.invoke('settings.status', {});
-        try { await inspect(response, 'settings.status', activeGeneration); } finally { await response.body?.cancel(); }
+        try { await inspect(response, 'settings.status', activeGeneration, revision); } finally { await response.body?.cancel(); }
         if (generation !== activeGeneration || client !== selected) return state;
         clearFailure(); publish({ connection: 'connected', remembered: Boolean(binding), recovering: false });
+        announcePreparation();
         watchEvents(selected, activeGeneration); scheduleRenewal();
       } catch (caught) {
         if (generation === activeGeneration && !closed) {
@@ -336,6 +359,7 @@ export function createConsoleConnection(options = {}) {
         try { await inspect(response, 'settings.status', activeGeneration, revision); } finally { await response.body?.cancel(); }
         if (generation !== activeGeneration || client !== selected || closed) return state;
         clearFailure(); publish({ connection: 'connected', recovering: false, noticeCode: state.aiPaused ? 'AI_PAUSED' : settingsNotice(state.runtimeMode, state.apiConfigured, state.aiReady) });
+        announcePreparation();
         watchEvents(selected, activeGeneration); scheduleRenewal();
       } catch (caught) {
         if (generation === activeGeneration && client === selected && !closed) {
@@ -370,14 +394,18 @@ export function createConsoleConnection(options = {}) {
     if (!selected || state.connection !== 'connected') throw notConnected();
     const stage = operation === 'settings.status' ? 'settings-status' : 'operation';
     const readRevision = operation === 'settings.status' ? ++settingsRevision : null;
+    const changesSettings = operation === 'settings.save' || operation === 'settings.clear' || operation === 'settings.ai-state';
+    if (changesSettings) {
+      settingsRevision++; settingsWrites++; preparedProfile = null;
+    }
     try {
       // Each invocation is dispatched once. Authentication recovery never replays it.
       const response = await selected.invoke(operation, input, settings);
       if (generation !== activeGeneration || client !== selected || closed) {
         await response.body?.cancel(); throw new LocalConnectionError('CONNECTION_CLOSED', null, stage);
       }
-      if (response.ok && (operation === 'settings.save' || operation === 'settings.clear' || operation === 'settings.ai-state')) settingsRevision++;
-      await inspect(response, operation, activeGeneration, readRevision); return response;
+      if (response.ok && changesSettings) announcedProfile = null;
+      await inspect(response, operation, activeGeneration, readRevision, settings.signal); return response;
     } catch (caught) {
       const error = safeError(caught, stage);
       if (generation === activeGeneration && client === selected && !closed && (readRevision === null || readRevision === settingsRevision)
@@ -389,6 +417,10 @@ export function createConsoleConnection(options = {}) {
         throw unavailable(error, stage);
       }
       throw error;
+    } finally {
+      if (changesSettings && generation === activeGeneration) {
+        settingsRevision++; settingsWrites--;
+      }
     }
   }
   function start() {
@@ -462,6 +494,7 @@ export function createConsoleConnection(options = {}) {
     const selected = client, selectedBinding = binding, selectedObservation = storeObservation;
     const grantId = selectedBinding?.grantId ?? (enrollmentGrant?.generation === generation ? enrollmentGrant.grantId : null);
     generation++; starting = null; recovering = null; stopTimer(); streamController?.abort(); streamController = null;
+    settingsWrites = 0; preparedProfile = null; announcedProfile = null;
     client = null; descriptor = null; pendingEnvelope = null; binding = null; failureError = null;
     blocked = false; storeLoaded = true; sessionExpiresAt = null; deferRenewalUntil = 0; enrollmentGrant = null; storeObservation = null; calendarNavigations.clear();
     const activeGeneration = generation;
