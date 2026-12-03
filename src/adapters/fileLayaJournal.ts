@@ -1,4 +1,4 @@
-// @editedBy SherrySherry 2026-12-02
+// @editedBy SherrySherry 2026-12-03
 // @editedBy SherrySherry 2026-10-31
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -38,7 +38,7 @@ export class FileLayaJournal implements LayaJournal {
     for (const entry of record.entries) {
       if (!entry || typeof entry.kind !== 'string' || typeof entry.key !== 'string'
         || typeof entry.createdAt !== 'string' || !Number.isFinite(Date.parse(entry.createdAt))
-        || !Number.isFinite(Date.parse(entry.updatedAt))
+        || typeof entry.updatedAt !== 'string' || !Number.isFinite(Date.parse(entry.updatedAt))
         || !entry.data || typeof entry.data !== 'object' || Array.isArray(entry.data)) {
         throw new Error('Invalid journal entry');
       }

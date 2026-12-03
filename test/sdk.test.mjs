@@ -1,4 +1,4 @@
-// @editedBy SherrySherry 2026-12-02
+// @editedBy SherrySherry 2026-12-03
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -103,6 +103,8 @@ test('rejecting an unreadable journal update preserves the last review across a 
   const invalidMutations = [
     entries => entries.push(structuredClone(entries[0])),
     entries => { entries[0].updatedAt = 'not a timestamp'; },
+    entries => { entries[0].updatedAt = 2026; },
+    entries => { entries[0].updatedAt = ['2026-01-01T12:00:00+09:00']; },
     entries => { entries[0].data = []; },
   ];
   for (const mutate of invalidMutations) {
