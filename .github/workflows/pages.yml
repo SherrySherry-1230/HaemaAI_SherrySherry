@@ -1,4 +1,4 @@
-# @editedBy SherrySherry 2026-11-30
+# @editedBy SherrySherry 2026-12-03
 name: Publish console
 
 on:
@@ -17,6 +17,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
+      deployments: read
     steps:
       - name: Check out site
         uses: actions/checkout@v6
@@ -161,6 +165,7 @@ jobs:
               "web-console/configStore.js",
               "web-console/haema-api-key-modal.js",
               "web-console/haema-bootstrap.mjs",
+              "web-console/haema-connection-panel.mjs",
               "web-console/haema-brand.css",
               "web-console/haema-console.js",
               "web-console/haema-conversation-session.js",
@@ -197,6 +202,34 @@ jobs:
               target.parent.mkdir(parents=True, exist_ok=True)
               shutil.copyfile(source, target)
           (destination / ".nojekyll").touch()
+      - name: Find the last published test release
+        id: test-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          route="repos/$GITHUB_REPOSITORY/deployments"
+          releases=$(gh api --method GET "$route" -f environment=github-pages -f ref='⚡썬더톡' \
+            -F per_page=100 --paginate --jq '.[] | [.id, .sha] | @tsv')
+          while read -r id sha; do
+            [[ -n "$id" ]] || continue
+            states=$(gh api "$route/$id/statuses?per_page=100" --paginate --jq '.[].state')
+            if grep -qx success <<< "$states"; then
+              echo "sha=$sha" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done <<< "$releases"
+          echo "No successful test release was found." >&2
+          exit 1
+      - name: Check out the published test source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.test-release.outputs.sha }}
+          path: .published-test-source
+          persist-credentials: false
+      - name: Preserve the published test page
+        run: node .github/scripts/preserve-test-page.mjs .published-test-source _site
       - name: Upload site
         uses: actions/upload-pages-artifact@v5
         with:

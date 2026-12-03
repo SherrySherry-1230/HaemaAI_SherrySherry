@@ -18,7 +18,7 @@
     document.addEventListener("DOMContentLoaded", () => {
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20261203-ready";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20261203-connection-edition";
         document.body.append(entry);
     }, { once: true });
 })();

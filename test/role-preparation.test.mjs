@@ -208,3 +208,45 @@ test('completion during a settings write gets one readback after the write', asy
   assert.deepEqual(f.operations, ['settings.status', 'settings.save', 'settings.status']);
   assert.deepEqual(f.log.map(entry => entry.args), [[message]]);
 });
+
+const folderOnly = {
+  mode: 'setup-only', connectionOnly: true, configured: false, providerConfigured: false, aiReady: false,
+};
+
+test('a confirmed connection-only session limits requests to settings and folder status', async t => {
+  const f = fixture(t, folderOnly);
+  await f.connection.start();
+  assert.equal(f.connection.status().connectionOnly, true);
+  assert.equal(f.connection.status().aiReady, false);
+  const before = f.operations.length;
+  for (const op of ['settings.save', 'introduction.get', 'host.send', 'settings.ai-state', 'storage.activate']) {
+    await assert.rejects(f.connection.request(op), { code: 'CONNECTION_ONLY' });
+  }
+  assert.equal(f.operations.length, before);
+  assert.equal((await f.connection.request('storage.status')).ok, true);
+  assert.equal(f.operations.at(-1), 'storage.status');
+  await f.connection.disconnect();
+  assert.equal(f.connection.status().connectionOnly, true);
+  assert.deepEqual(f.log, []);
+});
+
+test('regular setup and full runtimes retain their own capabilities', async t => {
+  const f = fixture(t, folderOnly);
+  await f.connection.start();
+  await f.status({ mode: 'setup-only', configured: false });
+  assert.equal(f.connection.status().connectionOnly, false);
+  assert.equal((await f.connection.request('settings.save')).ok, true);
+  await f.status(active);
+  assert.equal(f.connection.status().aiReady, true);
+  assert.equal(f.connection.status().connectionOnly, false);
+  assert.equal(f.log.length, 1);
+});
+
+test('a contradictory capability announcement cannot establish a connection-only session', async t => {
+  for (const changes of [{ aiReady: true }, { configured: true }, { providerConfigured: true }, { mode: 'full' }]) {
+    const f = fixture(t, { ...folderOnly, ...changes });
+    await f.connection.start();
+    assert.notEqual(f.connection.status().connection, 'connected');
+    assert.equal(f.connection.status().connectionOnly, false);
+  }
+});

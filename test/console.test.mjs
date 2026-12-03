@@ -62,3 +62,58 @@ test('Pages contains the local scripts and styles required by the console entry 
     assert.ok(count > 0, 'No console assets checked for ' + entry);
   }
 });
+
+test('malformed or ambiguous connection check markers cannot fall back to the ordinary store', async () => {
+  const { createRememberedConnectionStore } = await import('../web-console/remembered-connection-store.mjs');
+  const marker = '0123456789abcdef01234567';
+  for (const query of ['?connection-check=', '?connection-check=short', '?connection-check=' + marker.toUpperCase(),
+    '?connection-check=' + marker + '&connection-check=' + marker]) {
+    assert.throws(() => createRememberedConnectionStore({ connectionSearch: query }), { code: 'REMEMBERED_CONNECTION_STORE_UNAVAILABLE' });
+  }
+  assert.doesNotThrow(() => createRememberedConnectionStore({ connectionSearch: '?connection-check=' + marker }));
+  assert.doesNotThrow(() => createRememberedConnectionStore({ connectionSearch: '?other=value' }));
+});
+
+test('a replaced connection cannot display the former folder or its late disconnect result', async () => {
+  const { createConnectionPanel } = await import('../web-console/haema-connection-panel.mjs');
+  const online = { connectionOnly: true, connection: 'connected' };
+  let state = online;
+  const first = Promise.withResolvers(), revoked = Promise.withResolvers();
+  const folderResponse = storageRoot => Response.json({
+    connected: true, connectionOnly: true, storageRoot, storageId: 'a'.repeat(64),
+  });
+  const replies = [first.promise, folderResponse('selected'), folderResponse('new selection')];
+  const nodes = {};
+  const app = { firstElementChild: { querySelector(selector) {
+    const node = { addEventListener(_type, callback) { this.click = callback; } };
+    nodes[selector] = node;
+    return node;
+  } } };
+  const offline = { connectionOnly: true, connection: 'disconnected' };
+  const panel = createConnectionPanel({
+    status: () => state,
+    async request(operation) {
+      assert.equal(operation, 'storage.status');
+      return replies.shift();
+    },
+    disconnect() { panel.show(app, state = offline); return revoked.promise; },
+  });
+  const folder = () => nodes['[data-connection-folder]'].textContent;
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  panel.show(app, state);
+  panel.show(app, state = offline);
+  panel.show(app, state = online);
+  await tick();
+  assert.equal(folder(), 'selected');
+  first.resolve(folderResponse('old selection'));
+  await tick();
+  assert.equal(folder(), 'selected');
+  const ending = nodes['[data-connection-end]'].click();
+  panel.show(app, state = online);
+  await tick();
+  revoked.resolve({ confirmed: true });
+  await ending;
+  assert.equal(folder(), 'new selection');
+  assert.equal(nodes['[data-connection-end]'].disabled, false);
+  assert.equal(nodes['[data-connection-state]'].textContent, '브라우저와 실행기가 연결됐어요.');
+});

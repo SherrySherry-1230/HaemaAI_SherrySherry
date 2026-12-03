@@ -181,6 +181,7 @@ HAEMA_CONSOLE.holdCompositionClick = function(event) {
 };
 
 HAEMA_CONSOLE.render = function() {
+    if (globalThis.HAEMA_CONNECTION_PANEL?.show(document.getElementById('app'), HAEMA_LOCAL_CONNECTION.status())) return;
     // Launcher targets must also change in preserved modals and while IME input defers rendering.
     globalThis.HAEMA_STORAGE_MODAL?.refreshLauncherControls?.();
     if (this.isComposing || this.compositionPointer) {
@@ -3269,7 +3270,7 @@ HAEMA_CONSOLE.init = async function() {
     try { const selected = sessionStorage.getItem('haema_test_host'); if (globalThis.HAEMA_TEST_HOST.hosts.some(host => host.id === selected)) this.selectedTestHost = selected; } catch {}
     this.storageStatusUnconfirmed = this.apiStatusUnconfirmed = !!globalThis.HAEMA_STORAGE_MODAL?.getPath?.();
     this.render();
-    if (this.selectedTestHost) this.activateTestHost();
+    if (this.selectedTestHost && !HAEMA_LOCAL_CONNECTION.status().connectionOnly) this.activateTestHost();
 };
 
 // 선택한 서버 저장소의 쩜을 읽고, 완료 후 다음 처리를 진행한다.
@@ -3354,7 +3355,7 @@ HAEMA_CONSOLE.mount = async function() {
     await this.init();
     let previous = null;
     const onConnectionState = state => {
-        const restored = state.connection === 'connected' && previous?.connection !== 'connected';
+        const restored = state.connection === 'connected' && (previous?.connection !== 'connected' || (previous.connectionOnly && !state.connectionOnly));
         const lost = state.connection !== 'connected' && previous?.connection === 'connected';
         const wasReady = previous?.aiReady;
         const settingsChanged = state.connection === 'connected' && previous?.connection === 'connected' &&
@@ -3393,6 +3394,11 @@ HAEMA_CONSOLE.mount = async function() {
             if (state.aiPaused) this.incrementalController?.pauseDelivery();
             else this.incrementalController?.stop();
             this.incrementalController = null;
+        }
+        if (state.connectionOnly) {
+            this.connectionRestoreTask = null;
+            this.render();
+            return;
         }
         if (state.aiReady && !wasReady) this.syncConversationPending();
         this.render();

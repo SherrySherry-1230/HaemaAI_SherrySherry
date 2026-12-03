@@ -1,8 +1,11 @@
+// @editedBy SherrySherry 2026-12-03
 // @editedBy SherrySherry 2026-11-18
-import { LocalConnectionError, validateRememberedBinding } from './local-connection-client.mjs?v=20261119-recovery';
+import { LocalConnectionError, validateRememberedBinding } from './local-connection-client.mjs?v=20261203-connection-edition';
 
 const STORE = 'connections';
-const KEY = 'current';
+const CHECK_SESSIONS = 'check-sessions';
+const MAX_CHECK_SESSIONS = 8;
+const checkSession = value => typeof value === 'string' && /^[0-9a-f]{24}$/.test(value);
 const unavailable = () => new LocalConnectionError('REMEMBERED_CONNECTION_STORE_UNAVAILABLE', null, 'remembered-store');
 const opaqueId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(value);
 const wrapped = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -47,6 +50,11 @@ export function createRememberedConnectionStore(options = {}) {
   const indexedDB = options.indexedDB ?? globalThis.indexedDB;
   const databaseName = options.databaseName ?? 'haema-local-connection';
   const settings = { currentOrigin: options.currentOrigin ?? globalThis.location?.origin, crypto: options.crypto, now: options.now };
+  const ids = new URLSearchParams(options.connectionSearch ?? '').getAll('connection-check');
+  if (ids.length > 1 || (ids.length === 1 && !checkSession(ids[0]))) throw unavailable();
+  const checkId = ids[0] ?? null;
+  // The public marker selects storage only. Every binding still requires normal pairing and validation.
+  const key = checkId ? 'check:' + checkId : 'current';
   const observations = new WeakMap();
   let observation = null;
   if (typeof databaseName !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(databaseName)) throw unavailable();
@@ -108,7 +116,7 @@ export function createRememberedConnectionStore(options = {}) {
   async function load() {
     observation = null;
     let value;
-    try { value = await transaction('readonly', store => store.get(KEY)); }
+    try { value = await transaction('readonly', store => store.get(key)); }
     catch (error) { observation = null; throw error; }
     observe(value);
     if (value === undefined) return null;
@@ -116,12 +124,25 @@ export function createRememberedConnectionStore(options = {}) {
   }
   async function save(value) {
     const binding = await validateRememberedBinding(value, settings);
-    await transaction('readwrite', store => store.put({ storageVersion: 1, revision: revision(), binding }, KEY));
+    await transaction('readwrite', store => {
+      const write = store.put({ storageVersion: 1, revision: revision(), binding }, key);
+      if (checkId) {
+        const list = store.get(CHECK_SESSIONS);
+        list.onsuccess = () => {
+          const previous = Array.isArray(list.result) ? list.result.filter(id => checkSession(id) && id !== checkId) : [];
+          const recent = [...previous, checkId];
+          const overflow = Math.max(0, recent.length - MAX_CHECK_SESSIONS);
+          for (const id of recent.slice(0, overflow)) store.delete('check:' + id);
+          store.put(recent.slice(overflow), CHECK_SESSIONS);
+        };
+      }
+      return write;
+    });
     const saved = await load();
     if (!saved || canonical(saved) !== canonical(binding)) throw unavailable();
     return saved;
   }
-  async function clear() { await transaction('readwrite', store => store.delete(KEY)); }
+  async function clear() { await transaction('readwrite', store => store.delete(key)); }
   async function clearIf(expectedGrantId) {
     if (!opaqueId(expectedGrantId)) {
       throw new LocalConnectionError('REMEMBERED_CONNECTION_INVALID', null, 'remembered-store');
@@ -134,13 +155,13 @@ export function createRememberedConnectionStore(options = {}) {
           const pending = database.transaction(STORE, 'readwrite');
           pending.oncomplete = () => resolve(deleted);
           pending.onerror = pending.onabort = () => reject(unavailable());
-          const store = pending.objectStore(STORE), request = store.get(KEY);
+          const store = pending.objectStore(STORE), request = store.get(key);
           request.onerror = () => reject(unavailable());
           request.onsuccess = () => {
             try {
               const binding = wrapped(request.result) ? request.result.binding : request.result;
               if (binding?.grantId !== expectedGrantId) return;
-              const deletion = store.delete(KEY);
+              const deletion = store.delete(key);
               deletion.onerror = () => reject(unavailable());
               deletion.onsuccess = () => { deleted = true; };
             } catch {
@@ -164,7 +185,7 @@ export function createRememberedConnectionStore(options = {}) {
           const pending = database.transaction(STORE, 'readwrite');
           pending.oncomplete = () => resolve(deleted);
           pending.onerror = pending.onabort = () => reject(unavailable());
-          const store = pending.objectStore(STORE), request = store.get(KEY);
+          const store = pending.objectStore(STORE), request = store.get(key);
           request.onerror = () => reject(unavailable());
           request.onsuccess = () => {
             try {
@@ -172,7 +193,7 @@ export function createRememberedConnectionStore(options = {}) {
               if (value === undefined || (expected.revision
                 ? !wrapped(value) || value.revision !== expected.revision
                 : wrapped(value) || metadata(value) !== expected.metadata)) return;
-              const deletion = store.delete(KEY);
+              const deletion = store.delete(key);
               deletion.onerror = () => reject(unavailable());
               deletion.onsuccess = () => { deleted = true; };
             } catch {

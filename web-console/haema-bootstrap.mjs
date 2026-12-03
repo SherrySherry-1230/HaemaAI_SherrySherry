@@ -5,7 +5,9 @@
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-23: load current launcher and chat controls
 // @editedBy SherrySherry 2026-11-22
-import { connection } from './haema-local-connection.mjs?v=20261203-ready';
+import { connection } from './haema-local-connection.mjs?v=20261203-connection-edition';
+import { createConnectionPanel } from './haema-connection-panel.mjs?v=20261203-connection-edition';
+globalThis.HAEMA_CONNECTION_PANEL = createConnectionPanel(connection);
 import { detectDownloadPlatform, loadDownloads, launcherHandles } from './storage-downloads.mjs?v=20261202-downloads';
 globalThis.HAEMA_STORAGE_DOWNLOADS = Object.freeze({ detectPlatform: detectDownloadPlatform, load: loadDownloads, launcherHandles, windowsLauncherHandles: launcherHandles });
 const connectionStarted = connection.start();
@@ -41,7 +43,7 @@ globalThis.HAEMA_RECONNECT_LOCAL = () => {
     });
     return pending;
 };
-const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20261130-guided-setup", "web-console/haema-conversation-session.js?v=4", "web-console/haema-incremental-client.js?v=1", "web-console/haema-incremental-controller.js?v=20261130-memory-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20261130-memory-history", "web-console/haema-test-host.js?v=20261130-schedule-access", "web-console/haema-seon.js?v=20261202", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20261202", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20261203-availability"];
+const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20261130-guided-setup", "web-console/haema-conversation-session.js?v=4", "web-console/haema-incremental-client.js?v=1", "web-console/haema-incremental-controller.js?v=20261130-memory-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20261130-memory-history", "web-console/haema-test-host.js?v=20261130-schedule-access", "web-console/haema-seon.js?v=20261202", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20261203-connection-edition", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20261203-availability"];
 for (const source of scripts) {
     await new Promise((resolve, reject) => {
         const script = document.createElement('script');
@@ -50,9 +52,9 @@ for (const source of scripts) {
         document.body.append(script);
     });
 }
-await globalThis.HAEMA_CONSOLE.mount();
+const app = document.getElementById('app');
+if (!app.hasChildNodes()) app.textContent = '연결 상태를 확인하고 있어요.';
 let connectionState = await connectionStarted;
-const resumed = globalThis.HAEMA_STORAGE_MODAL.resumeOnboarding();
 if (connectionState.connection === 'awaiting-permission') {
     let connecting;
     const confirmed = await globalThis.HAEMA_DIALOG.confirm(
@@ -62,8 +64,10 @@ if (connectionState.connection === 'awaiting-permission') {
     );
     if (confirmed && connecting) connectionState = await connecting;
 }
+await globalThis.HAEMA_CONSOLE.mount();
+const resumed = !connection.status().connectionOnly && globalThis.HAEMA_STORAGE_MODAL.resumeOnboarding();
 const restoreIssue = resettable.has(connectionState.firstFailure?.code) || resettable.has(connectionState.rememberNoticeCode);
-if (!resumed && !restoreIssue && (connectionState.firstFailure || connectionState.connection === 'permission-denied' ||
+if (!connection.status().connectionOnly && !resumed && !restoreIssue && (connectionState.firstFailure || connectionState.connection === 'permission-denied' ||
     (connectionState.connection === 'setup-required' && connectionState.rememberNoticeCode))) {
     await showConnectionNotice(connectionState);
 }

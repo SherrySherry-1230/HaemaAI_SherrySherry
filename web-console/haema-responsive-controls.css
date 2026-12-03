@@ -431,3 +431,19 @@
         overflow-wrap: anywhere;
     }
 }
+
+.storage-connection-panel {
+    box-sizing: border-box;
+    width: min(36rem, calc(100% - 2rem));
+    margin: auto;
+    padding: clamp(1.25rem, 4vw, 2.25rem);
+    border-radius: 1.25rem;
+    background: #fffaf3;
+    color: #292526;
+}
+.storage-connection-panel h1 { margin-top: 0; font-size: 1.6rem; }
+.storage-connection-panel h2 { margin-bottom: .35rem; font-size: 1rem; }
+.storage-connection-panel p { line-height: 1.5; overflow-wrap: anywhere; }
+.storage-connection-panel [data-connection-folder] { margin-top: 0; }
+.storage-connection-panel .btn { margin: .2rem .3rem .2rem 0; }
+.storage-connection-panel [hidden] { display: none; }
