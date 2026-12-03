@@ -40,6 +40,7 @@ export function createConsoleConnection(options = {}) {
   let store, storeQueue = Promise.resolve(), renewalTimer = null, sessionExpiresAt = null, deferRenewalUntil = 0;
   let enrollmentGrant = null, storeObservation = null, blocked = false, closed = false, settingsRevision = 0;
   let settingsWrites = 0, preparedProfile = null, announcedProfile = null, preparedRevision = -1;
+  let resumeSettingsEvent = null;
   let state = Object.freeze({ connection: 'disconnected', events: 'idle', permission: 'unknown', runtimeMode: 'unknown',
     apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, noticeCode: 'CONNECTION_REQUIRED', firstFailure: null, eventFailure: null,
     remembered: false, rememberNoticeCode: '', recovering: false });
@@ -220,6 +221,25 @@ export function createConsoleConnection(options = {}) {
     let streamStatus = null;
     publish({ events: 'connecting', eventFailure: null });
     const current = () => !controller.signal.aborted && client === selected && generation === activeGeneration && !closed;
+    let firstSettingsEvent = true, queued = false, reading = false;
+    const readSettingsEvent = async () => {
+      if (!queued || reading || settingsWrites || !current()) return;
+      queued = false; reading = true;
+      try {
+        const response = await request('settings.status', {}, { signal: controller.signal });
+        await response.body?.cancel();
+      } catch { /* The authenticated request already handles connection errors. */ }
+      finally {
+        reading = false;
+        if (settingsWrites) queued = true;
+        if (queued && !settingsWrites) void readSettingsEvent();
+      }
+    };
+    resumeSettingsEvent = () => {
+      if (reading) queued = true;
+      void readSettingsEvent();
+    };
+    controller.signal.addEventListener('abort', () => { resumeSettingsEvent = null; }, { once: true });
     const streamFailed = caught => {
       if (!current()) return;
       let error = safeError(caught, 'events-read');
@@ -240,6 +260,13 @@ export function createConsoleConnection(options = {}) {
           let value;
           try { value = JSON.parse(event.data); } catch { continue; }
           if (value?.status === 'streaming' && Number.isFinite(value.timestamp)) continue;
+          if (value?.status === 'settings-changed' && Object.keys(value).length === 1) {
+            if (!firstSettingsEvent || preparedProfile === null) {
+              queued = true;
+              void readSettingsEvent();
+            }
+            firstSettingsEvent = false;
+          }
         }
         streamFailed(new LocalConnectionError('CONNECTION_STREAM_ENDED', streamStatus, 'events-read'));
       } catch (error) { streamFailed(error); }
@@ -420,6 +447,7 @@ export function createConsoleConnection(options = {}) {
     } finally {
       if (changesSettings && generation === activeGeneration) {
         settingsRevision++; settingsWrites--;
+        if (!settingsWrites) resumeSettingsEvent?.();
       }
     }
   }

@@ -5,7 +5,7 @@
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-23: load current launcher and chat controls
 // @editedBy SherrySherry 2026-11-22
-import { connection } from './haema-local-connection.mjs?v=20261203-availability';
+import { connection } from './haema-local-connection.mjs?v=20261203-ready';
 import { detectDownloadPlatform, loadDownloads, launcherHandles } from './storage-downloads.mjs?v=20261202-downloads';
 globalThis.HAEMA_STORAGE_DOWNLOADS = Object.freeze({ detectPlatform: detectDownloadPlatform, load: loadDownloads, launcherHandles, windowsLauncherHandles: launcherHandles });
 const connectionStarted = connection.start();

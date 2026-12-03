@@ -9,9 +9,9 @@ const active = {
   provider: 'example', model: 'first', rolePreparation: 'ready',
 };
 
-function fixture(t, initial = active) {
+function fixture(t, initial = active, stream) {
   let current = initial;
-  const responses = new Map(), log = [];
+  const responses = new Map(), log = [], operations = [];
   const binding = { descriptor: {}, expiresAt: Date.now() + 600_000 };
   const connection = createConsoleConnection({
     location: { hash: '' }, permissions: { query: async () => ({ state: 'granted' }) },
@@ -19,22 +19,53 @@ function fixture(t, initial = active) {
     clientFactory: () => ({
       resume: async () => ({}), status: () => ({ state: 'connected' }),
       async invoke(operation) {
+        operations.push(operation);
         const queued = responses.get(operation)?.shift();
         if (queued) return queued;
         return operation === 'settings.status' ? Response.json(current) : Response.json({ success: true });
       },
-      async *events() {}, close() {}, forget: async () => ({ forgotten: true }),
+      events: stream?.events ?? (async function* () {}), close() {}, forget: async () => ({ forgotten: true }),
     }),
   });
   t.mock.method(console, 'info', (...args) => { log.push({ args, state: connection.status().connection }); });
   t.after(() => connection.close());
   return {
-    connection, log,
+    connection, log, operations,
     status(value) { current = value; return connection.recheck(); },
     next(operation, value) {
       if (!responses.has(operation)) responses.set(operation, []);
       responses.get(operation).push(value);
     },
+  };
+}
+
+function eventStream() {
+  let control;
+  const readable = new ReadableStream({ start(stream) { control = stream; } });
+  return {
+    async *events({ signal, onOpen }) {
+      signal.addEventListener('abort', () => control.close(), { once: true });
+      onOpen(200);
+      for await (const packet of readable) {
+        yield { data: JSON.stringify(packet.value) };
+        packet.acknowledge();
+      }
+    },
+    send(value) {
+      return new Promise(acknowledge => control.enqueue({ value, acknowledge }));
+    },
+  };
+}
+
+function observedResponse(value) {
+  const read = Promise.withResolvers();
+  const source = Response.json(value);
+  return {
+    response: {
+      ok: source.ok, status: source.status, headers: source.headers, clone: () => source.clone(),
+      body: { cancel: async () => { await source.body.cancel(); read.resolve(); } },
+    },
+    read: read.promise,
   };
 }
 
@@ -117,4 +148,63 @@ test('a cancelled status cannot announce a result', async t => {
   slow.resolve(Response.json(active));
   await read;
   assert.deepEqual(f.log, []);
+});
+
+const changed = { status: 'settings-changed' };
+const pending = { ...active, rolePreparation: 'pending' };
+
+test('the subscription notice catches completion between initial status and subscription', async t => {
+  const events = eventStream(), f = fixture(t, pending, events);
+  await f.connection.start();
+  await events.send({ status: 'streaming', timestamp: 123 });
+  await events.send({ ...changed, rolePreparation: 'ready' });
+  assert.deepEqual(f.operations, ['settings.status']);
+  const result = observedResponse(active);
+  f.next('settings.status', result.response);
+  await events.send(changed);
+  await result.read;
+  assert.deepEqual(f.log.map(entry => entry.args), [[message]]);
+  assert.deepEqual(f.operations, ['settings.status', 'settings.status']);
+});
+
+test('an already confirmed subscription skips the initial status reread', async t => {
+  const events = eventStream(), f = fixture(t, active, events);
+  await f.connection.start();
+  await events.send(changed);
+  assert.deepEqual(f.operations, ['settings.status']);
+  assert.equal(f.log.length, 1);
+});
+
+test('a burst during a status read triggers one final read and a failed result stays silent', async t => {
+  const events = eventStream(), f = fixture(t, pending, events);
+  await f.connection.start();
+  const delayed = Promise.withResolvers(), result = observedResponse({ ...active, rolePreparation: 'failed' });
+  f.next('settings.status', delayed.promise);
+  f.next('settings.status', result.response);
+  await events.send(changed);
+  await events.send(changed);
+  await events.send(changed);
+  assert.equal(f.operations.length, 2);
+  delayed.resolve(Response.json(pending));
+  await result.read;
+  assert.deepEqual(f.log, []);
+  assert.deepEqual(f.operations, Array(3).fill('settings.status'));
+});
+
+test('completion during a settings write gets one readback after the write', async t => {
+  const events = eventStream(), f = fixture(t, pending, events);
+  await f.connection.start();
+  const delayed = Promise.withResolvers(), result = observedResponse({ ...active, model: 'second' });
+  f.next('settings.save', delayed.promise);
+  const saving = f.connection.request('settings.save', { model: 'second' });
+  f.next('settings.status', result.response);
+  await events.send(changed);
+  await events.send(changed);
+  assert.deepEqual(f.operations, ['settings.status', 'settings.save']);
+  assert.deepEqual(f.log, []);
+  delayed.resolve(Response.json({ success: true }));
+  await saving;
+  await result.read;
+  assert.deepEqual(f.operations, ['settings.status', 'settings.save', 'settings.status']);
+  assert.deepEqual(f.log.map(entry => entry.args), [[message]]);
 });
