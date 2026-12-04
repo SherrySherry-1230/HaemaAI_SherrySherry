@@ -1,9 +1,23 @@
-// @editedBy SherrySherry 2026-12-03
+// @editedBy SherrySherry 2026-12-04
 // @editedBy SherrySherry 2026-10-31
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { LayaJournalError, layaDigest, validateLayaScope, type LayaJournal, type LayaJournalEntry, type LayaScope } from '../layaJournal.ts';
+
+function isJournalTimestamp(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  // Keep explicit offsets and the expanded years produced by Date.toISOString().
+  const parts = /^(\d{4}|[+-]\d{6})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!parts || !Number.isFinite(Date.parse(value))) return false;
+  const [, yearText, monthText, dayText, hour, minute, second, zone] = parts;
+  const year = Number(yearText), month = Number(monthText), day = Number(dayText);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (month < 1 || month > 12 || day < 1 || day > monthDays[month - 1]
+    || Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) return false;
+  return zone === 'Z' || (Number(zone.slice(1, 3)) <= 23 && Number(zone.slice(4)) <= 59);
+}
 
 /** 단일 파일을 원자 교체한다. 실패·잠금 잔존은 원본을 보존하며 빈 이력으로 덮어쓰지 않는다. */
 export class FileLayaJournal implements LayaJournal {
@@ -37,8 +51,7 @@ export class FileLayaJournal implements LayaJournal {
     const keys = new Set<string>();
     for (const entry of record.entries) {
       if (!entry || typeof entry.kind !== 'string' || typeof entry.key !== 'string'
-        || typeof entry.createdAt !== 'string' || !Number.isFinite(Date.parse(entry.createdAt))
-        || typeof entry.updatedAt !== 'string' || !Number.isFinite(Date.parse(entry.updatedAt))
+        || !isJournalTimestamp(entry.createdAt) || !isJournalTimestamp(entry.updatedAt)
         || !entry.data || typeof entry.data !== 'object' || Array.isArray(entry.data)) {
         throw new Error('Invalid journal entry');
       }

@@ -1,6 +1,6 @@
-// @editedBy SherrySherry 2026-12-03
+// @editedBy SherrySherry 2026-12-04
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -117,4 +117,73 @@ test('rejecting an unreadable journal update preserves the last review across a 
       state: 'reviewed', verdict: '정상', reason: 'Checked the synthetic example.', timestamp,
     }));
   assert.deepEqual(await new FileLayaJournal({ root }).read(scope), [reviewed]);
+});
+
+async function createJournalFixture(t) {
+  const root = await mkdtemp(join(tmpdir(), 'haema-journal-time-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const scope = { storageId: 'store', ownerId: 'owner', hostChatbotId: 'host', conversationId: 'chat' };
+  const journal = new FileLayaJournal({ root });
+  await journal.transaction(scope, entries => setJournalEntry(entries, 'review', 'first', {
+    state: 'failed', reason: 'Synthetic review failure.', timestamp: '2026-12-04T22:00:00+09:00',
+  }));
+  const directory = join(root, '.laya-journal');
+  const filename = (await readdir(directory)).find(name => name.endsWith('.json'));
+  return { journal, scope, file: join(directory, filename), reopen: () => new FileLayaJournal({ root }) };
+}
+
+test('journal timestamps preserve UTC, explicit offsets and producer year boundaries on reload', async t => {
+  const { journal, scope, reopen } = await createJournalFixture(t);
+  for (const [createdAt, updatedAt] of [
+    ['2026-12-04T13:00:00.000Z', '2026-12-04T13:00:01.000Z'],
+    ['2024-02-29T09:00:00+09:00', '2024-02-29T01:00:00Z'],
+    ['2024-02-29T00:00:00-05:30', '2024-02-29T06:00:00.123456Z'],
+    ['0000-02-29T00:00:00Z', '2000-02-29T00:00:00Z'],
+    [new Date(-62198755200000).toISOString(), new Date(253402300800000).toISOString()],
+  ]) {
+    await journal.transaction(scope, entries => Object.assign(entries[0], { createdAt, updatedAt }));
+    const [entry] = await reopen().read(scope);
+    assert.equal(entry.createdAt, createdAt);
+    assert.equal(entry.updatedAt, updatedAt);
+    assert.equal(entry.data.state, 'failed');
+    assert.equal(Object.hasOwn(entry.data, 'verdict'), false);
+  }
+});
+
+test('invalid calendar dates and missing journal timezones cannot replace the saved review', async t => {
+  const { journal, scope, file, reopen } = await createJournalFixture(t);
+  const beforeBytes = await readFile(file);
+  const before = await reopen().read(scope);
+  for (const field of ['createdAt', 'updatedAt']) {
+    for (const timestamp of [
+      '2026-02-30T12:00:00Z', '2025-02-29T12:00:00+09:00', '2026-04-31T12:00:00-05:00',
+      '1900-02-29T12:00:00Z', '2100-02-29T12:00:00Z',
+      '2026-12-04T13:00:00', '2026-12-04', '2026-12-04T24:00:00Z',
+      '2026-00-04T13:00:00Z', '2026-12-00T13:00:00Z', '2026-12-04T13:00:00+24:00',
+    ]) {
+      await assert.rejects(journal.transaction(scope, entries => {
+        entries[0][field] = timestamp;
+      }), { code: 'invalid' }, `${field}: ${timestamp}`);
+      assert.deepEqual(await readFile(file), beforeBytes);
+      assert.deepEqual(await reopen().read(scope), before);
+    }
+  }
+});
+
+test('malformed persisted journal dates report corruption without modifying the original', async t => {
+  const { journal, scope, file, reopen } = await createJournalFixture(t);
+  const original = JSON.parse(await readFile(file, 'utf8'));
+  for (const field of ['createdAt', 'updatedAt']) {
+    for (const timestamp of ['2026-02-30T12:00:00Z', '2026-12-04T13:00:00']) {
+      const fixture = structuredClone(original);
+      fixture.entries[0][field] = timestamp;
+      const bytes = Buffer.from(JSON.stringify(fixture));
+      await writeFile(file, bytes);
+      await assert.rejects(reopen().read(scope), { code: 'corrupt' });
+      let mutationRan = false;
+      await assert.rejects(journal.transaction(scope, () => { mutationRan = true; }), { code: 'corrupt' });
+      assert.equal(mutationRan, false);
+      assert.deepEqual(await readFile(file), bytes);
+    }
+  }
 });
