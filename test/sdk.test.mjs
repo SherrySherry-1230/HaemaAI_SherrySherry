@@ -1,4 +1,4 @@
-// @editedBy SherrySherry 2026-12-04
+// @editedBy SherrySherry 2026-12-05
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -186,4 +186,49 @@ test('malformed persisted journal dates report corruption without modifying the 
       assert.deepEqual(await readFile(file), bytes);
     }
   }
+});
+
+test('journal scopes require own enumerable data identifiers before reading or updating records', async t => {
+  const { journal, scope, file, reopen } = await createJournalFixture(t);
+  const before = await readFile(file);
+  const original = await journal.read(scope);
+  const malformed = [Object.create(scope), Object.assign([], scope)];
+  for (const field of Object.keys(scope)) {
+    const hidden = { ...scope };
+    Object.defineProperty(hidden, field, { value: scope[field], enumerable: false });
+    malformed.push(hidden);
+    const accessor = { ...scope };
+    Object.defineProperty(accessor, field, {
+      enumerable: true, get() { assert.fail('A scope getter must not be evaluated'); },
+    });
+    malformed.push(accessor);
+  }
+  for (const invalidScope of malformed) {
+    await assert.rejects(journal.read(invalidScope), { code: 'invalid' });
+    let mutationRan = false;
+    await assert.rejects(journal.transaction(invalidScope, () => { mutationRan = true; }), { code: 'invalid' });
+    assert.equal(mutationRan, false);
+    assert.deepEqual(await readFile(file), before);
+    assert.deepEqual(await reopen().read(scope), original);
+  }
+});
+
+test('plain and null-prototype journal scopes keep their existing identities and owner separation', async t => {
+  const { journal, scope, file, reopen } = await createJournalFixture(t);
+  const before = await readFile(file);
+  const original = await journal.read(scope);
+  const reordered = Object.fromEntries(Object.entries(scope).reverse());
+  const withoutPrototype = Object.assign(Object.create(null), scope);
+  for (const equivalent of [reordered, withoutPrototype]) {
+    assert.deepEqual(await reopen().read(equivalent), original);
+    await journal.transaction(equivalent, entries => { assert.deepEqual(entries, original); });
+    assert.deepEqual(await reopen().read(scope), original);
+  }
+  const other = { ...scope, ownerId: 'another-owner' };
+  assert.deepEqual(await journal.read(other), []);
+  await journal.transaction(other, entries => setJournalEntry(entries, 'review', 'first', {
+    state: 'pending', reason: 'Separate synthetic owner.', timestamp: '2026-12-05T22:00:00+09:00',
+  }));
+  assert.deepEqual(await reopen().read(scope), original);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), JSON.parse(before.toString('utf8')));
 });

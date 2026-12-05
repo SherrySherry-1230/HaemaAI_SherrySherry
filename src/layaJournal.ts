@@ -1,4 +1,4 @@
-// @editedBy SherrySherry 2026-10-31
+// @editedBy SherrySherry 2026-12-05
 /** 검토·전송 관찰은 .jj 밖에서 보관한다. 호출 서비스가 인증 문맥을 제공한다. */
 import { createHash } from 'node:crypto';
 
@@ -31,8 +31,15 @@ export function layaIdentifier(value: unknown, field: string): asserts value is 
     || /[\u0000-\u001f\u007f-\u009f]/u.test(value)) throw new LayaJournalError('invalid', `Invalid ${field}`);
 }
 export function validateLayaScope(scope: LayaScope): void {
-  if (!scope || typeof scope !== 'object') throw new LayaJournalError('invalid', 'A scoped context is required');
-  for (const key of ['storageId', 'ownerId', 'hostChatbotId', 'conversationId'] as const) layaIdentifier(scope[key], key);
+  if (!scope || typeof scope !== 'object' || Array.isArray(scope)) throw new LayaJournalError('invalid', 'A scoped context is required');
+  for (const key of ['storageId', 'ownerId', 'hostChatbotId', 'conversationId'] as const) {
+    const property = Object.getOwnPropertyDescriptor(scope, key);
+    // Every identifier must participate in the digest and persisted JSON.
+    if (!property?.enumerable || !Object.hasOwn(property, 'value')) {
+      throw new LayaJournalError('invalid', `Invalid ${key}`);
+    }
+    layaIdentifier(property.value, key);
+  }
 }
 function canonical(value: unknown): unknown {
   if (value === undefined || typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint') {
