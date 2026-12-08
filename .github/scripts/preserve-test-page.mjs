@@ -8,8 +8,8 @@ import { pathToFileURL } from 'node:url';
 const source = resolve(process.argv[2]);
 const site = resolve(process.argv[3]);
 // Update these together after a separate test release has been verified from its Pages artifact.
-const publishedCommit = 'b4c95ab74cf88b26eb9b8bb5ad059a2fc631cda7';
-const publishedManifest = '7c12e7285cb18e5642012d4ceb8db689ae63192e4b3950a00fe926ab858d2690';
+const publishedCommit = '8d9418e87adf0dfd6cf8bec2dd537458d33a9315';
+const publishedManifest = '7e485409253ad6939612b6c9ebc274c96729626346cca664cd6c4ec82592b266';
 const commit = execFileSync('git', ['-C', source, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 if (commit !== publishedCommit) throw new Error('Review the new test release before publishing main.');
 
