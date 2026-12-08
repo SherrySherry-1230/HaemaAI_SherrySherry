@@ -18,7 +18,7 @@ env:
 jobs:
   build:
     if: github.ref == 'refs/heads/⚡썬더톡'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - name: Check out site
@@ -221,7 +221,7 @@ jobs:
 
   deploy:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
       pages: write
