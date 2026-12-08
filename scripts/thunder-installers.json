@@ -1,1 +1,10 @@
-{}
+{
+  "macos": {
+    "fileName": "haema-ai-thunder-test-macos-20261208.zip",
+    "sha256": "e4553db6a64b1dfaeea23f7b51616b97f2419838e73889105647d77abbf1b2e4"
+  },
+  "windows": {
+    "fileName": "haema-ai-thunder-test-windows-x64-20261208.zip",
+    "sha256": "05a6638e4332be01d3eecc29bdc02fb07500e70c62575598cf9664d19af51cce"
+  }
+}

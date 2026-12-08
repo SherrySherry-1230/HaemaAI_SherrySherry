@@ -581,3 +581,34 @@ test('an older calendar item requires approval for that item in the active sched
   assert.deepEqual(JSON.parse(JSON.stringify(sent[0])), ['calendar.legacy.confirm',
     { ...scope, turnId: 't', token: 'consent', approved: true }]);
 });
+
+test('closing one interrupted schedule request requires local confirmation in the active conversation', async () => {
+  const raw = await readFile(join(repositoryRoot, 'web-console/haema-test-host.js'), 'utf8');
+  const source = transformInstallerConsole('haema-test-host.js', raw, {});
+  const fragment = source.slice(source.indexOf('    async function refresh('), source.indexOf('    function activate('));
+  const scope = { storageId: 's', ownerId: 'o', hostId: 'schedule', conversationId: 'c' };
+  async function exercise(approved, switchHost = false) {
+    const session = { scope, hostReady: false, catalogReady: false }, calls = [], dialogs = [];
+    const open = { turns: [{ state: 'pending', turnId: 'old', text: '까페 약속' }], unverifiedClose: { turnId: 'old', token: 'local' } };
+    const context = {
+      active: session, accept() {}, changed() {}, schedulePoll() {}, message() {},
+      updateReady() { session.ready = session.hostReady && session.catalogReady; },
+      loadHosts() { session.catalogReady = true; calls.push('loadHosts'); },
+      checkHostReady() { session.hostReady = true; calls.push('checkHostReady'); },
+      async request(name, input) { calls.push([name, input]); return name === 'host.conversation.get' ? open : { turns: [] }; },
+      HAEMA_DIALOG: { async confirm(text, options) { dialogs.push([text, options.confirmText]); if (switchHost) context.active = null; return approved; } }
+    };
+    vm.runInNewContext(fragment,context);
+    await context.refresh(session,true);
+    return { calls: JSON.parse(JSON.stringify(calls)), dialogs, ready: session.ready };
+  }
+  for (const [approved, switchHost] of [[false, false], [true, true], [true, false]]) {
+    const { calls, dialogs, ready } = await exercise(approved, switchHost);
+    assert.equal(ready, approved && !switchHost);
+    assert.match(dialogs[0][0], /까페 약속/);
+    assert.equal(dialogs[0][1], '이 기기에서 닫기');
+    const expected = [['host.conversation.get', scope]];
+    if (approved && !switchHost) expected.push(['host.conversation.closeUnverified', { ...scope, turnId: 'old', token: 'local', approved: true }], 'loadHosts', 'checkHostReady');
+    assert.deepEqual(calls, expected);
+  }
+});

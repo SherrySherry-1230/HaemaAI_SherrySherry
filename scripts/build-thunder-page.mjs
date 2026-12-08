@@ -59,9 +59,35 @@ export function transformInstallerConsole(name, source, downloads) {
           }`, name);
   }
   if (name === 'haema-test-host.js') {
-    const readHistory = "            accept(session, await request('host.conversation.get', session.scope));";
+    const readiness = `            if (checkReadiness) {
+                session.ready = false; session.loading = true;
+                await Promise.all([loadHosts(), checkHostReady(session)]);
+            }`;
+    const readHistory = readiness + "\n            accept(session, await request('host.conversation.get', session.scope));";
     source = replaceExpected(source, readHistory, `            const history = await request('host.conversation.get', session.scope);
             accept(session, history);
+            const close = history.unverifiedClose;
+            const tail = history.turns.at(-1);
+            if (session === active && session.scope.hostId === 'schedule' && !history.legacyRecovery &&
+                close && typeof close.token === 'string' && close.turnId === tail?.turnId && tail.state === 'pending') {
+                if (checkReadiness || session.lastCloseOffer !== close.turnId) {
+                    session.lastCloseOffer = close.turnId;
+                    const approved = await globalThis.HAEMA_DIALOG.confirm([
+                        tail.text, '이 요청을 기기에서 미확인으로 닫고 다음 대화를 계속합니다. 원문은 쩜통에 남습니다.'
+                    ].join('\\n'), { title: '이 일정 요청을 미확인으로 닫을까요?', confirmText: '이 기기에서 닫기', cancelText: '유지하기' });
+                    if (approved && session === active) {
+                        const result = await request('host.conversation.closeUnverified', {
+                            ...session.scope, turnId: close.turnId, token: close.token, approved: true
+                        });
+                        if (session === active) {
+                            accept(session, result);
+                            await Promise.all([loadHosts(), checkHostReady(session)]);
+                        }
+                    }
+                }
+                return true;
+            }
+${readiness}
             const offer = history.legacyRecovery;
             if (session === active && session.scope.hostId === 'schedule' &&
                 offer && typeof offer.token === 'string' && ['create','update'].includes(offer.action) &&
@@ -70,7 +96,7 @@ export function transformInstallerConsole(name, source, downloads) {
                 (checkReadiness || session.lastRecoveryTurn !== offer.turnId)) {
                 session.lastRecoveryTurn = offer.turnId;
                 const question = [offer.title, offer.when,
-                    '이 일정 한 건의 처리 상태를 조회합니다. 확인된 제목과 시간, 이번 확인용 식별자를 해마.ai 테스트 서버에 보냅니다.'].filter(Boolean).join('\\n');
+                    '이 일정 한 건의 처리 상태를 조회합니다. 해마.ai 테스트 서버에는 요청 종류와 처리 결과, 이번 확인용 식별자만 보냅니다.'].filter(Boolean).join('\\n');
                 const approved = await globalThis.HAEMA_DIALOG.confirm(question, {
                     title: '예전 일정 한 건을 확인할까요?', confirmText: '이 일정만 확인', cancelText: '나중에'
                 });
@@ -83,6 +109,9 @@ export function transformInstallerConsole(name, source, downloads) {
                 }
                 return true;
             }`, name);
+    const notice = "        HOST_RESPONSE_INVALID: '";
+    source = replaceExpected(source, notice,
+      "        CALENDAR_CLOSED_UNVERIFIED: '이 기기에서 닫은 요청입니다. 실제 일정 처리 결과는 미확인입니다.',\n" + notice, name);
     const anchor = '    return { hosts, get state()';
     const apply = `    function applyDraftScores(event) {
         const session = active, observer = session?.observer, scope = session?.scope;
