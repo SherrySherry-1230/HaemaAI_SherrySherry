@@ -547,3 +547,37 @@ test('host score updates apply only to the matching current editor and paired sc
   assert.equal(count,1);
   assert.equal(active.draftRecall.values[0].jjumId,'pink');
 });
+
+test('an older calendar item requires approval for that item in the active schedule conversation', async () => {
+  const raw = await readFile(join(repositoryRoot, 'web-console/haema-test-host.js'), 'utf8');
+  const source = transformInstallerConsole('haema-test-host.js', raw, {});
+  const fragment = source.slice(source.indexOf('    async function refresh('), source.indexOf('    function activate('));
+  const scope = { storageId: 'local', ownerId: 'fixture', hostId: 'schedule', conversationId: 'c' };
+  const item = { token: 'consent', action: 'create', turnId: 't', title: '핑크와 까페', when: '09:00' };
+  async function exercise({ approve, fresh = false, switchHost = false, hostId = 'schedule' }) {
+    const session = { scope: { ...scope, hostId } }, sent = [], prompts = [];
+    const history = { turns: [{ state: 'pending', turnId: 't' }], ...(fresh ? {} : { legacyRecovery: item }) };
+    const context = { active: session, async request(op, input) {
+      if (op === 'host.conversation.get') return history;
+      sent.push([op, input]); return { confirmationText: '확인했어요' };
+    }, accept() {}, changed() {}, updateReady() {}, schedulePoll() {}, message() {},
+    HAEMA_DIALOG: { async confirm(message) {
+      prompts.push(message); if (switchHost) context.active = null; return approve;
+    }, async alert() {} } };
+    vm.runInNewContext(fragment, context);
+    await context.refresh(session, false);
+    if (!approve) await context.refresh(session, false);
+    return { sent, prompts };
+  }
+  for (const input of [{ approve: false }, { approve: true, switchHost: true },
+    { approve: true, fresh: true }, { approve: true, hostId: 'friend' }]) {
+    const { sent, prompts } = await exercise(input);
+    assert.equal(sent.length, 0);
+    assert.equal(prompts.length, input.fresh || input.hostId === 'friend' ? 0 : 1);
+  }
+  const { sent, prompts } = await exercise({ approve: true });
+  assert.match(prompts[0], /핑크와 까페\n09:00/);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent[0])), ['calendar.legacy.confirm',
+    { ...scope, turnId: 't', token: 'consent', approved: true }]);
+});

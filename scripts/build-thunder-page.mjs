@@ -59,6 +59,30 @@ export function transformInstallerConsole(name, source, downloads) {
           }`, name);
   }
   if (name === 'haema-test-host.js') {
+    const readHistory = "            accept(session, await request('host.conversation.get', session.scope));";
+    source = replaceExpected(source, readHistory, `            const history = await request('host.conversation.get', session.scope);
+            accept(session, history);
+            const offer = history.legacyRecovery;
+            if (session === active && session.scope.hostId === 'schedule' &&
+                offer && typeof offer.token === 'string' && ['create','update'].includes(offer.action) &&
+                typeof offer.title === 'string' && typeof offer.when === 'string' &&
+                history.turns.at(-1)?.state === 'pending' && history.turns.at(-1).turnId === offer.turnId &&
+                (checkReadiness || session.lastRecoveryTurn !== offer.turnId)) {
+                session.lastRecoveryTurn = offer.turnId;
+                const question = [offer.title, offer.when,
+                    '이 일정 한 건의 처리 상태를 조회합니다. 확인된 제목과 시간, 이번 확인용 식별자를 해마.ai 테스트 서버에 보냅니다.'].filter(Boolean).join('\\n');
+                const approved = await globalThis.HAEMA_DIALOG.confirm(question, {
+                    title: '예전 일정 한 건을 확인할까요?', confirmText: '이 일정만 확인', cancelText: '나중에'
+                });
+                if (approved && session === active) {
+                    const checked = await request('calendar.legacy.confirm', { ...session.scope, turnId: offer.turnId, token: offer.token, approved: true });
+                    if (session === active) {
+                        accept(session, checked);
+                        if (checked.confirmationText) await globalThis.HAEMA_DIALOG.alert(checked.confirmationText);
+                    }
+                }
+                return true;
+            }`, name);
     const anchor = '    return { hosts, get state()';
     const apply = `    function applyDraftScores(event) {
         const session = active, observer = session?.observer, scope = session?.scope;
