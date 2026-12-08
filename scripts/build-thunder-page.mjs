@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-08
 // @editedBy SherrySherry 2026-12-03
 import { copyFile, lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -7,6 +8,94 @@ export const TEST_DIRECTORY = 'thunder_test1230';
 export const STORAGE_PREFIX = `${TEST_DIRECTORY}__`;
 export const LAN_HOST_KEY = `${STORAGE_PREFIX}lan_host_v1`;
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
+
+export function validateTestInstallers(catalog) {
+  if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)
+    || Object.keys(catalog).some(platform => !['windows', 'macos'].includes(platform))) {
+    throw new Error('Invalid test installer catalog');
+  }
+  const downloads = {}, ids = new Set();
+  for (const [platform, value] of Object.entries(catalog)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)
+      || Object.keys(value).sort().join(',') !== 'fileId,fileName,sha256'
+      || typeof value.fileId !== 'string' || !/^[A-Za-z0-9_-]{10,200}$/.test(value.fileId)
+      || typeof value.fileName !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.zip$/.test(value.fileName)
+      || !value.fileName.includes(platform === 'windows' ? '-windows-' : '-macos-')
+      || typeof value.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.sha256)
+      || ids.has(value.fileId)) throw new Error('Invalid test installer asset');
+    ids.add(value.fileId);
+    downloads[platform] = {
+      fileName: value.fileName, sha256: value.sha256,
+      url: `https://drive.google.com/file/d/${value.fileId}/view`, restricted: true,
+      registrationFile: platform === 'windows' ? '🪣쩜통🪣_연결🖇️.cmd' : '🪣쩜통🪣_연결🖇️.command',
+    };
+  }
+  return downloads;
+}
+
+export function transformInstallerConsole(name, source, downloads) {
+  if (name === 'storage-downloads.mjs') {
+    const handles = "export const launcherHandles = Object.freeze({\n"
+      + "    aiStart: 'haema-ai://ai-start',\n    start: 'haema-ai://start',\n    stop: 'haema-ai://stop',\n});";
+    source = replaceExpected(source, handles, 'export const launcherHandles = Object.freeze({});', name);
+    const loader = source.match(/export async function loadDownloads\(fetcher = globalThis\.fetch\) \{[\s\S]*?\n\}\s*$/)?.[0];
+    if (!loader) throw new Error('Test installer loader changed');
+    return replaceExpected(source, loader, `// This page uses only its reviewed test installers. No production fallback.\n`
+      + `const testDownloads = ${JSON.stringify(downloads)};\n`
+      + `export async function loadDownloads() {\n`
+      + `    return { state: Object.keys(testDownloads).length ? 'available' : 'unpublished',\n`
+      + `        downloads: Object.fromEntries(Object.entries(testDownloads).map(([platform, asset]) => [platform, { ...asset }])) };\n}\n`, name);
+  }
+  if (name !== 'haema-storage-modal.js') return source;
+  const edits = [
+    ['asset?.restricted ? "Windows 테스트용 쩜통 다운로드" : "설치 파일 다운로드"',
+      'asset?.restricted ? (windows ? "Windows" : "macOS") + " 테스트용 쩜통 다운로드" : "설치 파일 다운로드"'],
+    ['"공유받은 Google 계정으로 다운로드해 주세요."',
+      '"공유 권한이 있는 Google 계정으로 열린 Drive 화면의 다운로드 버튼을 눌러 주세요. 한국어 후보 검색 테스트용 설치본입니다."'],
+    ['"작업 중입니다. " + (windows ? "Windows" : "macOS") + " 설치 파일은 아직 공개되지 않았어요."',
+      '(windows ? "Windows" : "macOS") + " 테스트용 설치 파일이 아직 준비되지 않았어요."'],
+    ['next.textContent = run ? "준비 문구를 확인했어요 · 웹 연결" : "압축을 풀었어요";',
+      'next.textContent = run ? "실행 파일을 열었어요 · 웹 연결" : "압축을 풀었어요";'],
+    ['next.disabled = !asset || (run && (!asset.registrationFile || !asset.readyMessage));',
+      'next.disabled = !asset || (run && !asset.registrationFile);'],
+    ['if (installStep !== "run" || !release.downloads?.[installPlatform]?.readyMessage) return;',
+      'if (installStep !== "run" || !release.downloads?.[installPlatform]?.registrationFile) return;'],
+    ['const prefix = readyMessageSeen ? "실행기 준비 문구를 확인했어요. " : "";',
+      'const prefix = readyMessageSeen ? "테스트 실행 파일을 열었어요. " : "";'],
+    ['const registrationHint = "현재 쩜통의 준비 모드를 열어요. 실행기 확인 창에서 쩜통 위치를 확인해 주세요.";',
+      'const registrationHint = "테스트 ZIP의 쩜통 연결 파일을 열어 이 테스트본에 연결해 주세요.";'],
+    ['const confirmationHint = "브라우저에서 실행기 열기를 허용한 뒤 표시된 쩜통과 동작을 확인해 주세요. 창이 열리지 않으면 쩜통 설치 안내에서 등록 파일을 확인해 주세요.";',
+      'const confirmationHint = "테스트 ZIP의 쩜통 연결 파일이 연 웹콘솔에서 연결을 확인해 주세요.";'],
+    ['const help = !stopTarget && target.coldStart ? "마지막으로 연결한 쩜통의 준비 모드를 열어요." :\n                target.storageReady ?',
+      'const help = target.storageReady ?'],
+    ['const href = launcherHref(action, target);\n        const disabled = releasing',
+      'if (!globalThis.HAEMA_STORAGE_DOWNLOADS?.launcherHandles?.[action.handle]) {\n'
+      + '            return { href: "", disabled: true, lamp: "off", help: "이 테스트본은 ZIP의 쩜통 연결 파일로 실행해 주세요." };\n'
+      + '        }\n        const href = launcherHref(action, target);\n        const disabled = releasing'],
+    ['<span class="form-label">설치한 실행기를 준비 모드로 열기</span>',
+      '<span class="form-label">테스트 ZIP의 쩜통 연결 파일로 실행</span>'],
+  ];
+  for (const [before, after] of edits) source = replaceExpected(source, before, after, name);
+  const runInstructions = 'instructions.textContent = "압축을 푼 폴더에서 " + entry + "를 열고 " +\n'
+    + '                    (updatingInstall ? "기존 쩜통 폴더" : "사용할 쩜통 폴더") + "를 선택하세요. " +\n'
+    + '                    (asset.readyMessage ? terminal + "에 ‘" + asset.readyMessage + "’가 뜨면 창을 열어 둔 채 연결하세요." : "실행기가 연 Chrome 탭에서 연결하세요.");';
+  source = replaceExpected(source, runInstructions,
+    'instructions.textContent = "압축을 푼 폴더에서 " + entry + "를 여세요. 이 설치본의 테스트 쩜통을 컴퓨터에 저장하고 테스트 웹콘솔을 엽니다.";', name);
+  const unpackInstructions = 'instructions.textContent = updatingInstall && windows\n'
+    + '                    ? "기존 폴더에서 🛑모두 정지🛑.cmd(구판은 Stop.cmd)를 실행한 뒤 새 ZIP을 별도 폴더에 풀어 주세요."\n'
+    + '                    : "내려받은 ZIP 파일의 압축을 원하는 폴더에 모두 풀어 주세요.";';
+  source = replaceExpected(source, unpackInstructions,
+    'instructions.textContent = "내려받은 테스트 ZIP 파일의 압축을 새 폴더에 모두 풀어 주세요.";', name);
+  const filesGuide = source.match(/    function renderLauncherFiles\(\) \{[\s\S]*?\n    \}/)?.[0];
+  if (!filesGuide) throw new Error('Test installer guide changed');
+  return replaceExpected(source, filesGuide, `    function renderLauncherFiles() {
+        return '<details id="storageLauncherFiles" hidden><summary>테스트 실행 파일 안내</summary>' +
+            '<dl data-launcher-platform="windows" hidden><dt>🪣쩜통🪣_연결🖇️.cmd</dt>' +
+            '<dd>이 설치본의 테스트 쩜통과 웹콘솔을 엽니다.</dd></dl>' +
+            '<dl data-launcher-platform="macos" hidden><dt>🪣쩜통🪣_연결🖇️.command</dt>' +
+            '<dd>이 설치본의 테스트 쩜통과 웹콘솔을 엽니다.</dd></dl></details>';
+    }`, name);
+}
 
 // The test console accepts canonical loopback or RFC1918 IPv4 endpoints only.
 export function testConnectionHost(value) {
@@ -166,19 +255,22 @@ async function snapshot(root, relative = '') {
   return files.sort();
 }
 
-export async function buildThunderPage(siteDirectory = '_site') {
+export async function buildThunderPage(siteDirectory = '_site', options = {}) {
   const root = resolve(siteDirectory);
   const sourceFiles = await snapshot(root);
   const approved = await approvedSiteFiles();
   if (JSON.stringify(sourceFiles) !== JSON.stringify(approved)) {
     throw new Error('Site snapshot differs from the public allowlist; no test files were written');
   }
+  const catalog = options.installers ?? JSON.parse(await readFile(join(repositoryRoot, 'scripts/thunder-installers.json'), 'utf8'));
+  const downloads = validateTestInstallers(catalog);
   const transformed = new Map();
   for (const name of sourceFiles) {
     if (/^web-console\/[^/]+\.(?:js|mjs)$/.test(name)) {
       const source = await readFile(join(root, name), 'utf8');
       const filename = name.slice('web-console/'.length);
-      transformed.set(name, transformLanConsole(filename, transformStorageLiterals(filename, source)));
+      transformed.set(name, transformInstallerConsole(filename,
+        transformLanConsole(filename, transformStorageLiterals(filename, source)), downloads));
     }
   }
   for (const name of Object.keys(STORAGE_LITERALS)) {
