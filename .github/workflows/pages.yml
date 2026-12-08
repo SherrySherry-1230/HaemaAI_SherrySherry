@@ -3,14 +3,19 @@ name: Publish console
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Hosted build and deploy runner
+        type: choice
+        default: ubuntu-latest
+        options:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+          - macos-15
 
 permissions:
   contents: read
   pages: read
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 env:
   PRODUCTION_COMMIT: 66626f7e81bff15957a890c0574e853078ccddb2
@@ -18,7 +23,7 @@ env:
 jobs:
   build:
     if: github.ref == 'refs/heads/⚡썬더톡'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Check out site
@@ -220,8 +225,11 @@ jobs:
           path: _site
 
   deploy:
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     needs: build
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       pages: write
