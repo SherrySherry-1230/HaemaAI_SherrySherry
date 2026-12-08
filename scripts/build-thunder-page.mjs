@@ -51,8 +51,44 @@ export function transformInstallerConsole(name, source, downloads) {
       + `    return { state: Object.keys(testDownloads).length ? 'available' : 'unpublished',\n`
       + `        downloads: Object.fromEntries(Object.entries(testDownloads).map(([platform, asset]) => [platform, { ...asset }])) };\n}\n`, name);
   }
+  if (name === 'haema-local-connection.mjs') {
+    const heartbeat = "if (value?.status === 'streaming' && Number.isFinite(value.timestamp)) continue;";
+    return replaceExpected(source, heartbeat, `if (value?.status === 'streaming' && Number.isFinite(value.timestamp)) {
+            if (value.event?.type === 'memory.candidates') globalThis.HAEMA_TEST_HOST?.applyDraftScores?.(value.event);
+            continue;
+          }`, name);
+  }
+  if (name === 'haema-test-host.js') {
+    const anchor = '    return { hosts, get state()';
+    const apply = `    function applyDraftScores(event) {
+        const session = active, observer = session?.observer, scope = session?.scope;
+        if (!observer || !scope || !event?.scope || event.inputId !== observer.inputId ||
+            event.revision !== observer.revision || session.draft !== observer.text ||
+            !['storageId','ownerId','hostId','conversationId'].every(k => scope[k] === event.scope[k]) ||
+            !Array.isArray(event.tentativeScores) || !event.tentativeScores.every(row =>
+                typeof row?.jjumId === 'string' && Number.isFinite(row.score) && row.score >= 0 && row.score <= 1)) return;
+        session.draftRecall = { inputId: event.inputId, revision: event.revision, text: observer.text, values: event.tentativeScores, refined: true };
+        globalThis.HAEMA_CONSOLE?.updateHostDraftScores?.(session);
+    }
+    return { applyDraftScores, hosts, get state()`;
+    source = replaceExpected(source, anchor, apply, name);
+    const assign = 'session.draftRecall = {inputId: sample.inputId, text: sample.text, values: result.tentativeScores};';
+    return replaceExpected(source, assign,
+      'if (session.draftRecall?.refined && session.draftRecall.inputId === sample.inputId && session.draftRecall.revision === sample.revision) return;\n                ' + assign, name);
+  }
+  if (name === 'haema-console.js') {
+    return replaceExpected(source, 'if (!response.ok || status.connected !== true || status.storageRoot !== scope.storageRoot ||',
+      'if (!response.ok || status.connected !== true || (status.ownerId ?? "demo") !== scope.ownerId || status.storageRoot !== scope.storageRoot ||', name);
+  }
   if (name !== 'haema-storage-modal.js') return source;
   const edits = [
+    ['const connected = status.connected === true;', `const ownerId = status.ownerId ?? "demo";
+        const validOwner = typeof ownerId === "string" && ownerId.length > 0 && ownerId.length <= 512 &&
+            ownerId.trim() === ownerId && !Array.from(ownerId).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
+        const connected = status.connected === true && validOwner;`],
+    ['const sameStore = consoleRef.storageIdentity?.storageId === status.storageId',
+      'const sameStore = consoleRef.conversationOwnerId === ownerId && consoleRef.storageIdentity?.storageId === status.storageId'],
+    ['consoleRef.storageIdentity = hasIdentity', 'if (hasIdentity) consoleRef.conversationOwnerId = ownerId;\n            consoleRef.storageIdentity = hasIdentity'],
     ['    function showFailure(error, fallback) {', `    function openTestDownload(platform) {
         const child = document.getElementById("existingStorageModalOverlay");
         if (isOpen(child)) closeExistingModal(child, false);

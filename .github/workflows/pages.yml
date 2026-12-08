@@ -12,6 +12,7 @@ on:
           - ubuntu-latest
           - ubuntu-24.04-arm
           - macos-15
+          - windows-installer-test
 
 permissions:
   contents: read
@@ -21,8 +22,41 @@ env:
   PRODUCTION_COMMIT: 66626f7e81bff15957a890c0574e853078ccddb2
 
 jobs:
+  windows-test:
+    if: github.ref == 'refs/heads/⚡썬더톡' && inputs.runner == 'windows-installer-test'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    # Draft assets are visible to collaborators with push access. The token is scoped to the download step.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Download and verify the reviewed test archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $asset = (Get-Content -Raw -Encoding utf8 scripts/thunder-installers.json | ConvertFrom-Json).windows
+          if (!$asset -or $asset.fileName -notmatch '^haema-ai-thunder-test-windows-x64-[0-9]{8}\.zip$' -or $asset.sha256 -notmatch '^[a-f0-9]{64}$') { throw 'Missing reviewed archive' }
+          $dir = Join-Path $env:RUNNER_TEMP 'haema-installer-test'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          gh release download thunder-test-installers-20261208 --repo $env:GITHUB_REPOSITORY --pattern $asset.fileName --dir $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed test archive unavailable' }
+          $zip = Join-Path $dir $asset.fileName
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $asset.sha256) { throw 'Archive digest mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+      - name: Exercise the installed Windows runtime and reload its local files
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'haema-installer-test/해마.ai_썬더톡_테스트'
+          & (Join-Path $root 'runtime/win-x64/node.exe') scripts/check-installer-runtime.mjs $root
+          exit $LASTEXITCODE
+
   build:
-    if: github.ref == 'refs/heads/⚡썬더톡'
+    if: github.ref == 'refs/heads/⚡썬더톡' && inputs.runner != 'windows-installer-test'
     runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:

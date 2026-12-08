@@ -110,7 +110,7 @@ test('build preserves every source byte and copies complete isolated console ass
   for (const file of files.filter(value => /^web-console\/.+\.(?:js|mjs)$/.test(value))) {
     const source = await readFile(join(root, file), 'utf8');
     const copied = await readFile(join(target, file), 'utf8');
-    if (!['web-console/local-connection-client.mjs', 'web-console/haema-local-connection.mjs',
+    if (!['web-console/haema-test-host.js', 'web-console/haema-console.js', 'web-console/local-connection-client.mjs', 'web-console/haema-local-connection.mjs',
       'web-console/storage-downloads.mjs', 'web-console/haema-storage-modal.js'].includes(file)) {
       assert.equal(copied.split(STORAGE_PREFIX).join(''), source);
     }
@@ -507,4 +507,43 @@ test('publishing requires both reviewed ZIPs to download without a session', asy
   assert.equal(count,2);
   await assert.rejects(checkThunderDownloads(catalog,()=>new Response('sign in')),/download unavailable/);
   await assert.rejects(checkThunderDownloads(catalog,()=>new Response('sign in',{headers})),/differ/);
+});
+
+
+test('test console scopes follow the owner confirmed by the paired local store', async t => {
+  const { root } = await fixture(t);
+  await buildThunderPage(root);
+  const modal = await readFile(join(root,TEST_DIRECTORY,'web-console/haema-storage-modal.js'),'utf8');
+  const content = modal.match(/async function applyStorageStatus\(status, refreshSettings = false\) \{[\s\S]*?\n    \}/)[0];
+  const consoleRef={conversationOwnerId:'demo', updateJJumList(){}};
+  const ctx={consoleRef,getStoredPath:()=>'',clearStoredPath(){},localStorage:{setItem(){},removeItem(){}},STORAGE_PATH_KEY:'test',rememberLauncherTarget(){},targetSuffix:()=>'',stopTarget:'',document:{getElementById:()=>null},isOpen:()=>false};
+  vm.runInNewContext(content,ctx);
+  const status={connected:true,storageRoot:'fixture',storageId:'fixture-id',ownerId:'우리집',jjums:[]};
+  await ctx.applyStorageStatus(status);
+  assert.equal(consoleRef.conversationOwnerId,'우리집');
+  await ctx.applyStorageStatus({...status,ownerId:'  '});
+  assert.equal(consoleRef.storageConnected,false);
+  const js=await readFile(join(root,TEST_DIRECTORY,'web-console/haema-console.js'),'utf8');
+  assert.ok(js.includes('(status.ownerId ?? "demo") !== scope.ownerId'));
+});
+
+
+test('host score updates apply only to the matching current editor and paired scope', async t => {
+  const {root}=await fixture(t);
+  await buildThunderPage(root);
+  const js=await readFile(join(root,TEST_DIRECTORY,'web-console/haema-test-host.js'),'utf8');
+  const apply=js.match(/function applyDraftScores\(event\) \{[\s\S]*?\n    \}/)[0];
+  const scope={storageId:'s',ownerId:'o',hostId:'friend',conversationId:'c'};
+  const active={scope,draft:'핑크한테',observer:{inputId:'u',revision:3,text:'핑크한테'}};
+  let count=0;
+  const context={active,HAEMA_CONSOLE:{updateHostDraftScores(){count++}}};
+  vm.runInNewContext(apply,context);
+  const event={scope,inputId:'u',revision:3,tentativeScores:[{jjumId:'pink',score:0.4}]};
+  context.applyDraftScores({...event,scope:{...scope,hostId:'pet'}});
+  context.applyDraftScores({...event,revision:2});
+  context.applyDraftScores({...event,tentativeScores:[{jjumId:'pink',score:null}]});
+  assert.equal(count,0);
+  context.applyDraftScores(event);
+  assert.equal(count,1);
+  assert.equal(active.draftRecall.values[0].jjumId,'pink');
 });
