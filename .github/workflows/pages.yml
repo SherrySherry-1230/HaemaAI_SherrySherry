@@ -211,6 +211,8 @@ jobs:
               target.parent.mkdir(parents=True, exist_ok=True)
               shutil.copyfile(source, target)
           (destination / ".nojekyll").touch()
+      - name: Verify anonymous installer downloads
+        run: node scripts/check-thunder-downloads.mjs
       - name: Preserve production and assemble test console
         run: node scripts/assemble-thunder-site.mjs .production-source _test-site _site
       - name: Verify production has not changed

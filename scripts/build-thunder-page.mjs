@@ -7,6 +7,12 @@ import { fileURLToPath } from 'node:url';
 export const TEST_DIRECTORY = 'thunder_test1230';
 export const STORAGE_PREFIX = `${TEST_DIRECTORY}__`;
 export const LAN_HOST_KEY = `${STORAGE_PREFIX}lan_host_v1`;
+const installerRelease = 'https://github.com/SherrySherry-1230/HaemaAI_SherrySherry/releases/download/thunder-test-installers-20261208/';
+// These earlier internal packages shared names with the test assets.
+const retiredDigests = new Set([
+  '5a401ecdb78302511bc1f1846bafe2c40a13639a34c573a77cbc7c4d5db08c5d',
+  '58b2fca7ef570d6c4ef243238401214d6a5afac0a41586d5bb3c1c42b0bc7843',
+]);
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 
 export function validateTestInstallers(catalog) {
@@ -14,19 +20,18 @@ export function validateTestInstallers(catalog) {
     || Object.keys(catalog).some(platform => !['windows', 'macos'].includes(platform))) {
     throw new Error('Invalid test installer catalog');
   }
-  const downloads = {}, ids = new Set();
+  const downloads = {}, names = new Set();
   for (const [platform, value] of Object.entries(catalog)) {
     if (!value || typeof value !== 'object' || Array.isArray(value)
-      || Object.keys(value).sort().join(',') !== 'fileId,fileName,sha256'
-      || typeof value.fileId !== 'string' || !/^[A-Za-z0-9_-]{10,200}$/.test(value.fileId)
+      || Object.keys(value).sort().join(',') !== 'fileName,sha256'
       || typeof value.fileName !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.zip$/.test(value.fileName)
       || !value.fileName.includes(platform === 'windows' ? '-windows-' : '-macos-')
       || typeof value.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.sha256)
-      || ids.has(value.fileId)) throw new Error('Invalid test installer asset');
-    ids.add(value.fileId);
+      || retiredDigests.has(value.sha256) || names.has(value.fileName)) throw new Error('Invalid test installer asset');
+    names.add(value.fileName);
     downloads[platform] = {
       fileName: value.fileName, sha256: value.sha256,
-      url: `https://drive.google.com/file/d/${value.fileId}/view`, restricted: true,
+      url: installerRelease + value.fileName,
       registrationFile: platform === 'windows' ? '🪣쩜통🪣_연결🖇️.cmd' : '🪣쩜통🪣_연결🖇️.command',
     };
   }
@@ -42,16 +47,52 @@ export function transformInstallerConsole(name, source, downloads) {
     if (!loader) throw new Error('Test installer loader changed');
     return replaceExpected(source, loader, `// This page uses only its reviewed test installers. No production fallback.\n`
       + `const testDownloads = ${JSON.stringify(downloads)};\n`
-      + `export async function loadDownloads() {\n`
+      + `export function loadDownloads() {\n`
       + `    return { state: Object.keys(testDownloads).length ? 'available' : 'unpublished',\n`
       + `        downloads: Object.fromEntries(Object.entries(testDownloads).map(([platform, asset]) => [platform, { ...asset }])) };\n}\n`, name);
   }
   if (name !== 'haema-storage-modal.js') return source;
   const edits = [
-    ['asset?.restricted ? "Windows 테스트용 쩜통 다운로드" : "설치 파일 다운로드"',
-      'asset?.restricted ? (windows ? "Windows" : "macOS") + " 테스트용 쩜통 다운로드" : "설치 파일 다운로드"'],
-    ['"공유받은 Google 계정으로 다운로드해 주세요."',
-      '"공유 권한이 있는 Google 계정으로 열린 Drive 화면의 다운로드 버튼을 눌러 주세요. 한국어 후보 검색 테스트용 설치본입니다."'],
+    ['    function showFailure(error, fallback) {', `    function openTestDownload(platform) {
+        const child = document.getElementById("existingStorageModalOverlay");
+        if (isOpen(child)) closeExistingModal(child, false);
+        openModal();
+        const overlay = document.getElementById("storageModalOverlay");
+        if (!overlay) return;
+        const options = overlay.querySelector("#storageDownloadOptions");
+        if (options) {
+            options.open = true;
+            const state = modalFocus.get(overlay);
+            if (!state?.renderInstallStep) state?.openDownloads?.();
+        }
+        const select = overlay.querySelector("#storageDownloadPlatform");
+        select.value = platform;
+        select.dispatchEvent(new Event("change"));
+        if (platform) overlay.querySelector("#storageDownloadLink").click();
+        else select.focus();
+    }
+    function showFailure(error, fallback) {`],
+    ['const reconnect = openDownload ? openModal :', `const catalog = globalThis.HAEMA_STORAGE_DOWNLOADS;
+        const detected = openDownload && catalog?.detectPlatform?.();
+        const platform = detected && catalog.load?.()?.downloads?.[detected] ? detected : "";
+        const reconnect = openDownload ? () => openTestDownload(platform) :`],
+    ["confirmText: openDownload ? '쩜통 다운로드' : '다시 연결'",
+      "confirmText: openDownload ? (platform ? '쩜통 다운로드' : '운영체제 선택') : '다시 연결'"],
+    ['downloadOptions.addEventListener("toggle", openDownloads);',
+      'state.openDownloads = openDownloads;\n        downloadOptions.addEventListener("toggle", openDownloads);'],
+    ['let release = { state: "loading" };', 'const release = downloads?.load?.() ?? { state: "unavailable", downloads: {} };'],
+    [`        void (async () => {
+            try { release = await downloads.load(); }
+            catch { release = { state: "unavailable" }; }
+            if (isOpen(overlay)) renderStep();
+        })();`, ''],
+    ['asset?.restricted ? "Windows 테스트용 쩜통 다운로드" : "설치 파일 다운로드"', '"쩜통 다운로드"'],
+    ['if (!asset.restricted) link.download = asset.fileName;', 'link.download = asset.fileName;'],
+    ['id="storageDownloadLink" role="link" tabindex="0" target="_blank" rel="noopener noreferrer"',
+      'id="storageDownloadLink" role="link" tabindex="0" rel="noreferrer"'],
+    [`notice.textContent = asset.restricted ? "공유받은 Google 계정으로 다운로드해 주세요." :
+                    "다운로드 파일 · " + asset.fileName + (windows ? " · 처음 연결할 때는 인터넷에 연결해 주세요." :
+                        " · 처음 연결할 때 인터넷과 Google Chrome이 필요해요.");`, 'notice.textContent = "다운로드 파일 · " + asset.fileName;'],
     ['"작업 중입니다. " + (windows ? "Windows" : "macOS") + " 설치 파일은 아직 공개되지 않았어요."',
       '(windows ? "Windows" : "macOS") + " 테스트용 설치 파일이 아직 준비되지 않았어요."'],
     ['next.textContent = run ? "준비 문구를 확인했어요 · 웹 연결" : "압축을 풀었어요";',
