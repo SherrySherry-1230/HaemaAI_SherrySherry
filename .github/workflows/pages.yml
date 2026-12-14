@@ -1,7 +1,12 @@
+# @editedBy SherrySherry 2026-12-14
 # @editedBy SherrySherry 2026-12-03
 name: Publish console
 
 on:
+  # One reviewed release. Subsequent deployments remain manual.
+  push:
+    branches: [main]
+    paths: ['.github/scripts/preserve-test-page.mjs']
   workflow_dispatch:
 
 permissions:
@@ -14,7 +19,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.before == 'a18f1fbd69076ee6cd2bf76124f6ed0fce6b461f')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -228,8 +233,14 @@ jobs:
           ref: ${{ steps.test-release.outputs.sha }}
           path: .published-test-source
           persist-credentials: false
-      - name: Preserve the published test page
-        run: node .github/scripts/preserve-test-page.mjs .published-test-source _site
+      - name: Read the exact console UI reviewed for this main release
+        uses: actions/checkout@v6
+        with:
+          ref: 2b4ae6677a41d39e00e220fd41009a243c6c0601
+          path: .reviewed-test-ui
+          persist-credentials: false
+      - name: Verify both manifests and assemble the console pages
+        run: node .github/scripts/preserve-test-page.mjs .published-test-source _site .reviewed-test-ui
       - name: Upload site
         uses: actions/upload-pages-artifact@v5
         with:

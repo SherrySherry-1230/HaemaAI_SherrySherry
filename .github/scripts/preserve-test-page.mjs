@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-14
 // @editedBy SherrySherry 2026-12-03
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -15,37 +16,61 @@ if (commit !== publishedCommit) throw new Error('Review the new test release bef
 
 const builder = await import(pathToFileURL(join(source, 'scripts/build-thunder-page.mjs')).href);
 const names = await builder.approvedSiteFiles();
-const stage = await mkdtemp(join(dirname(site), 'test-pages-'));
-try {
-  for (const name of names) {
-    const target = join(stage, name);
-    await mkdir(dirname(target), { recursive: true });
-    if (name === '.nojekyll') await writeFile(target, '');
-    else await copyFile(join(source, name), target);
-  }
-  await builder.buildThunderPage(stage);
-  const isolated = join(stage, builder.TEST_DIRECTORY);
-  // The published Pages archive excludes hidden files.
-  await rm(join(isolated, '.nojekyll'));
-  const publishedNames = names.filter(name => name !== '.nojekyll');
-  const hashes = new Map();
-  async function inspect(relative) {
-    for (const entry of await readdir(join(isolated, relative), { withFileTypes: true })) {
-      const name = join(relative, entry.name);
-      if (entry.isDirectory()) await inspect(name);
-      else if (entry.isFile()) {
-        hashes.set(name, createHash('sha256').update(await readFile(join(isolated, name))).digest('hex'));
-      } else throw new Error('Unexpected file type in the test page.');
+// main owns the deployment. Keep the published builder, network rules and installers pinned.
+// The reviewed UI inputs are data only. Never import a second release's build scripts.
+const reviewedUI = '2b4ae6677a41d39e00e220fd41009a243c6c0601';
+const reviewedManifest = '3d718f8b961282cc75ce948dcb3b272fd16766179dfd857eb08ac67f97bc4fa5';
+const uiFiles = new Set([
+  'index.html',
+  'web-console/haema-entry.js',
+  'web-console/haema-conversation-session.js',
+  'web-console/haema-console.js',
+  'web-console/haema-bootstrap.mjs',
+  'web-console/haema-responsive-controls.css',
+]);
+const ui = resolve(process.argv[4]);
+const git = (...args) => execFileSync('git', ['-C', ui, ...args]);
+if (git('rev-parse', 'HEAD').toString().trim() !== reviewedUI) throw new Error('Wrong UI revision.');
+if ([...uiFiles].some(name => !names.includes(name))) throw new Error('Unexpected UI input.');
+
+async function assemble(withUI, expected) {
+  const stage = await mkdtemp(join(dirname(site), 'test-pages-'));
+  try {
+    for (const name of names) {
+      const target = join(stage, name);
+      await mkdir(dirname(target), { recursive: true });
+      if (name === '.nojekyll') await writeFile(target, '');
+      else if (withUI && uiFiles.has(name)) await writeFile(target, git('show', reviewedUI + ':' + name));
+      else await copyFile(join(source, name), target);
     }
+    await builder.buildThunderPage(stage);
+    const isolated = join(stage, builder.TEST_DIRECTORY);
+    // The published Pages archive excludes hidden files.
+    await rm(join(isolated, '.nojekyll'));
+    const publishedNames = names.filter(name => name !== '.nojekyll');
+    const hashes = new Map();
+    async function inspect(relative) {
+      for (const entry of await readdir(join(isolated, relative), { withFileTypes: true })) {
+        const name = join(relative, entry.name);
+        if (entry.isDirectory()) await inspect(name);
+        else if (entry.isFile()) {
+          hashes.set(name, createHash('sha256').update(await readFile(join(isolated, name))).digest('hex'));
+        } else throw new Error('Unexpected file type in the test page.');
+      }
+    }
+    await inspect('');
+    if (publishedNames.length !== hashes.size || publishedNames.some(name => !hashes.has(name))) {
+      throw new Error('Test assets differ from the approved file list.');
+    }
+    const manifest = createHash('sha256');
+    for (const name of publishedNames.toSorted()) manifest.update(name + '\0' + hashes.get(name) + '\n');
+    if (manifest.digest('hex') !== expected) throw new Error('Test page content verification failed.');
+    console.log(withUI ? 'Reviewed test UI' : 'Published base', publishedNames.length, expected);
+    if (withUI) await rename(isolated, join(site, builder.TEST_DIRECTORY));
+  } finally {
+    await rm(stage, { recursive: true, force: true });
   }
-  await inspect('');
-  if (publishedNames.length !== hashes.size || publishedNames.some(name => !hashes.has(name))) {
-    throw new Error('Test assets differ from the approved file list.');
-  }
-  const manifest = createHash('sha256');
-  for (const name of publishedNames.toSorted()) manifest.update(name + '\0' + hashes.get(name) + '\n');
-  if (manifest.digest('hex') !== publishedManifest) throw new Error('Test assets differ from the published release.');
-  await rename(isolated, join(site, builder.TEST_DIRECTORY));
-} finally {
-  await rm(stage, { recursive: true, force: true });
 }
+
+await assemble(false, publishedManifest);
+await assemble(true, reviewedManifest);
