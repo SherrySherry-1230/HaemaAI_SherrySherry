@@ -3,10 +3,6 @@
 name: Publish console
 
 on:
-  # Only the reviewed transition from the previous public build can auto-publish.
-  push:
-    branches: ['⚡썬더톡']
-    paths: ['scripts/assemble-thunder-site.mjs']
   workflow_dispatch:
     inputs:
       runner:
@@ -24,7 +20,7 @@ permissions:
   pages: read
 
 env:
-  PRODUCTION_COMMIT: a18f1fbd69076ee6cd2bf76124f6ed0fce6b461f
+  PRODUCTION_COMMIT: c63fa98e94caee4bf4e955244444bcf59acf8655
 
 jobs:
   windows-test:
@@ -61,7 +57,7 @@ jobs:
           exit $LASTEXITCODE
 
   build:
-    if: github.ref == 'refs/heads/⚡썬더톡' && inputs.runner != 'windows-installer-test' && (github.event_name == 'workflow_dispatch' || github.event.before == '8d9418e87adf0dfd6cf8bec2dd537458d33a9315')
+    if: github.ref == 'refs/heads/⚡썬더톡' && inputs.runner != 'windows-installer-test'
     runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
