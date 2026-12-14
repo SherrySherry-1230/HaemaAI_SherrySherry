@@ -3,10 +3,6 @@
 name: Publish console
 
 on:
-  # One reviewed release. Subsequent deployments remain manual.
-  push:
-    branches: [main]
-    paths: ['.github/scripts/preserve-test-page.mjs']
   workflow_dispatch:
 
 permissions:
@@ -19,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.before == 'a18f1fbd69076ee6cd2bf76124f6ed0fce6b461f')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
