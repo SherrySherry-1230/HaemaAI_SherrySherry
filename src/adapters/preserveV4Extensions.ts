@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-14
 // @editedBy SherrySherry 2026-11-06
 /** 읽기 투영에 노출하지 않고, 파일 갱신 시 기존 v4 확장 정보만 보존한다. */
 import { isDeepStrictEqual } from 'node:util';
@@ -45,7 +46,8 @@ const CONTRACTS: ArrayContract[] = [
   // 사건은 변경 가능한 날짜/내용만 있고 안정적인 ID가 없다. 동일 내용만 안전하게 대응한다.
   { field: 'events', keys: ['date', 'summary', 'refJJumIds'] },
   { field: 'seons', keys: ['targetId', 'weight', 'label', 'lastActivated'], identity: item =>
-    text(item.targetId) ? item.targetId : undefined },
+    text(item.targetId) && (item.label === undefined || typeof item.label === 'string')
+      ? JSON.stringify([item.targetId, item.label ?? null]) : undefined },
   { field: 'responseFeedback', keys: ['timestamp', 'result', 'cues', 'responseId'], identity: item =>
     text(item.responseId) ? item.responseId : undefined },
 ];
