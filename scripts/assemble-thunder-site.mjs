@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-14
 // @editedBy SherrySherry 2026-12-08
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -6,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { approvedSiteFiles, buildThunderPage, TEST_DIRECTORY } from './build-thunder-page.mjs';
 
-export const PRODUCTION_COMMIT = '66626f7e81bff15957a890c0574e853078ccddb2';
+export const PRODUCTION_COMMIT = 'a18f1fbd69076ee6cd2bf76124f6ed0fce6b461f';
 export const PRODUCTION_ALLOWLIST_SHA256 = '15c9037b874d80654471b7f5af70a84355427b0ecb212e9638b839e2fb02db43';
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');

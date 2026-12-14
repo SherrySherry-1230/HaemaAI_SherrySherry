@@ -1,7 +1,12 @@
+# @editedBy SherrySherry 2026-12-14
 # @editedBy SherrySherry 2026-12-08
 name: Publish console
 
 on:
+  # Only the reviewed transition from the previous public build can auto-publish.
+  push:
+    branches: ['⚡썬더톡']
+    paths: ['scripts/assemble-thunder-site.mjs']
   workflow_dispatch:
     inputs:
       runner:
@@ -19,7 +24,7 @@ permissions:
   pages: read
 
 env:
-  PRODUCTION_COMMIT: 66626f7e81bff15957a890c0574e853078ccddb2
+  PRODUCTION_COMMIT: a18f1fbd69076ee6cd2bf76124f6ed0fce6b461f
 
 jobs:
   windows-test:
@@ -56,7 +61,7 @@ jobs:
           exit $LASTEXITCODE
 
   build:
-    if: github.ref == 'refs/heads/⚡썬더톡' && inputs.runner != 'windows-installer-test'
+    if: github.ref == 'refs/heads/⚡썬더톡' && inputs.runner != 'windows-installer-test' && (github.event_name == 'workflow_dispatch' || github.event.before == '8d9418e87adf0dfd6cf8bec2dd537458d33a9315')
     runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -70,6 +75,23 @@ jobs:
           ref: main
           path: .production-source
           persist-credentials: false
+      - name: Use Node for both console checks
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Validate SDK, console and synthetic search on both revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for folder in .production-source .; do
+            (
+              cd "$folder"
+              npm ci --ignore-scripts --no-audit --no-fund
+              npm test
+              npm run typecheck
+              npm run benchmark:korean > "$RUNNER_TEMP/korean-comparison.log"
+            )
+          done
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Collect test source files
@@ -249,6 +271,21 @@ jobs:
         run: node scripts/check-thunder-downloads.mjs
       - name: Preserve production and assemble test console
         run: node scripts/assemble-thunder-site.mjs .production-source _test-site _site
+      - name: Record the reviewed test page inventory
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFile } from 'node:fs/promises';
+          import { approvedSiteFiles, TEST_DIRECTORY } from './scripts/build-thunder-page.mjs';
+          const names = (await approvedSiteFiles()).filter(name => name !== '.nojekyll');
+          const manifest = createHash('sha256');
+          for (const name of names.toSorted()) {
+            const file = await readFile('_site/' + TEST_DIRECTORY + '/' + name);
+            manifest.update(name + '\0' + createHash('sha256').update(file).digest('hex') + '\n');
+          }
+          console.log('Test page:', names.length, manifest.digest('hex'));
+          NODE
       - name: Verify production has not changed
         shell: bash
         run: |

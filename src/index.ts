@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-14
 export * from './types/jjum.ts';
 export * from './types/jjumV5.ts';
 export * from './createJJum.ts';
@@ -17,3 +18,5 @@ export { normalizeProviderUsage, createAIUsageReporter } from './adapters/aiUsag
 export { FileIntroductionStore } from './adapters/fileIntroductionStore.ts';
 export { FileLayaJournal } from './adapters/fileLayaJournal.ts';
 export { FileTokenUsageStore, TokenUsageStoreError, type TokenUsageConversation } from './adapters/fileTokenUsageStore.ts';
+export * from './ensureEvidenceLink.ts';
+export { conversationHints, conversationRows, conversationStage, planMemoryActions } from '../web-console/haema-conversation-session.js';

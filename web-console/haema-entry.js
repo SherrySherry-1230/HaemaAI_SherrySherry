@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-14
 // @editedBy SherrySherry 2026-12-03
 // @editedBy YAONG1230 2026-12-03
 // @editedBy SherrySherry 2026-11-30
@@ -16,9 +17,14 @@
     if (!isMobileDevice) document.documentElement.classList.add("desktop-device");
     // Load the console only after the entry decision and its mount point are ready.
     document.addEventListener("DOMContentLoaded", () => {
+        if (new URLSearchParams(location.search).get("preview") === "conversation") {
+            void import("./haema-conversation-session.js?v=20261214-test").then(module =>
+                module.previewConversation(document.getElementById("app"), "test"));
+            return;
+        }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20261203-ready";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20261214-test";
         document.body.append(entry);
     }, { once: true });
 })();
