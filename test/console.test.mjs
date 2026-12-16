@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-16
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -33,6 +34,48 @@ test('only the published release and independently listed assets can provide dow
   }
   const otherAsset = { name: 'example.zip', state: 'uploaded', size: 1, browser_download_url: 'https://example.org/example.zip' };
   assert.deepEqual(parseInstallerRelease({ ...release, assets: [otherAsset] }), unpublished);
+});
+
+const officialAssets = [
+  {
+    name: 'haema-ai-windows-x64-20261216.zip',
+    digest: 'sha256:111a978f35c6d2aeb1c455241e58595acb2391528a22a5e0273fb1f52e2ac92c',
+  },
+  {
+    name: 'haema-ai-macos-20261216.zip',
+    digest: 'sha256:ff968e8dbfbb3e32f432f4047289cc39f82d3e41bcbd956e08f71efabcc5ed9e',
+  },
+].map(asset => ({
+  ...asset, state: 'uploaded', size: 1234,
+  browser_download_url: 'https://github.com/SherrySherry-1230/HaemaAI_SherrySherry/releases/download/console-installers/' + asset.name,
+}));
+
+test('published desktop downloads point to the verified archives and their launchers', async () => {
+  const catalog = await loadDownloads(() => Response.json({ ...release, assets: officialAssets }));
+  assert.equal(catalog.state, 'available');
+  assert.deepEqual(Object.keys(catalog.downloads).sort(), ['macos', 'windows']);
+  for (const [platform, asset, extension] of [['windows', officialAssets[0], 'cmd'], ['macos', officialAssets[1], 'command']]) {
+    assert.deepEqual(catalog.downloads[platform], {
+      fileName: asset.name, sha256: asset.digest.slice('sha256:'.length), url: asset.browser_download_url,
+      registrationFile: '🪣쩜통🪣_연결🖇️.' + extension, readyMessage: '해마.ai 연결 준비가 끝났어요.',
+    });
+  }
+});
+
+test('mismatched or duplicate installers fail closed for the affected platform', () => {
+  for (const [asset, other, remaining] of [[officialAssets[0], officialAssets[1], 'macos'], [officialAssets[1], officialAssets[0], 'windows']]) {
+    for (const change of [
+      { digest: other.digest }, { digest: undefined }, { browser_download_url: other.browser_download_url },
+      { state: 'new' }, { size: 0 }, { size: -1 }, { size: 0.5 }, { name: 'different.zip' },
+    ]) {
+      assert.deepEqual(parseInstallerRelease({ ...release, assets: [{ ...asset, ...change }] }), unpublished);
+    }
+    for (const duplicate of [asset, { ...asset, digest: other.digest }]) {
+      const catalog = parseInstallerRelease({ ...release, assets: [asset, duplicate, other] });
+      assert.equal(catalog.state, 'available');
+      assert.deepEqual(Object.keys(catalog.downloads), [remaining]);
+    }
+  }
 });
 
 test('installation and existing launcher controls use the selected desktop platform', () => {

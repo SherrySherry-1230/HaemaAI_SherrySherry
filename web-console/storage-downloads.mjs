@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-16
 // @editedBy SherrySherry 2026-12-02
 // @editedBy SherrySherry 2026-11-30
 // @editedBy SherrySherry 2026-11-24
@@ -8,7 +9,20 @@ const tag = 'console-installers';
 const releaseApi = 'https://api.github.com/repos/' + repository + '/releases/tags/' + tag;
 const downloadBase = 'https://github.com/' + repository + '/releases/download/' + tag + '/';
 // Published assets are pinned by name and SHA-256.
-const installers = Object.freeze({});
+const installers = Object.freeze({
+    windows: {
+        fileName: 'haema-ai-windows-x64-20261216.zip',
+        sha256: '111a978f35c6d2aeb1c455241e58595acb2391528a22a5e0273fb1f52e2ac92c',
+        registrationFile: '🪣쩜통🪣_연결🖇️.cmd',
+        readyMessage: '해마.ai 연결 준비가 끝났어요.',
+    },
+    macos: {
+        fileName: 'haema-ai-macos-20261216.zip',
+        sha256: 'ff968e8dbfbb3e32f432f4047289cc39f82d3e41bcbd956e08f71efabcc5ed9e',
+        registrationFile: '🪣쩜통🪣_연결🖇️.command',
+        readyMessage: '해마.ai 연결 준비가 끝났어요.',
+    },
+});
 
 // Unpaired setup uses these handles. Paired controls also pin the active store and launcher.
 export const launcherHandles = Object.freeze({

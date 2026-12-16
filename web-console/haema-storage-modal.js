@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-16
 // @editedBy SherrySherry 2026-12-03
 // @editedBy YAONG1230 2026-12-03
 // @editedBy SherrySherry 2026-11-30
@@ -395,16 +396,17 @@ window.HAEMA_STORAGE_MODAL = (function () {
             const verify = visibleStep === "verify";
             const launcherControls = overlay.querySelector("#storageWindowsControls");
             const managingStore = !!overlay.querySelector("#storageManageOptions");
-            if (launcherControls) launcherControls.hidden = (!managingStore && !verify) || installPlatform !== downloads?.detectPlatform?.();
+            if (launcherControls) launcherControls.hidden = (!managingStore && (!verify || readyMessageSeen)) ||
+                installPlatform !== downloads?.detectPlatform?.();
             const bridge = globalThis.HAEMA_LOCAL_CONNECTION;
             const state = bridge?.status?.();
-            title.textContent = download ? (updatingInstall ? "1. 새 설치 파일 다운로드" : "1. 설치 파일 다운로드") : unpack ? "2. 원하는 폴더에 압축 풀기" :
+            title.textContent = download ? (updatingInstall ? "1. 새 설치 파일 다운로드" : "1. 설치 파일 다운로드") : unpack ? "2. 새 폴더에 압축 풀기" :
                 run ? "3. 압축을 푼 폴더의 실행 파일 열기" : "웹콘솔 연결 확인";
             overlay.querySelector("#storageDownloadChoice").hidden = !download;
             overlay.querySelector(".storage-download-location").hidden = !asset || !(download || unpack);
-            showLauncherFiles(overlay, managingStore ? downloads?.detectPlatform?.() : (asset || verify ? installPlatform : ""));
+            showLauncherFiles(overlay, asset ? installPlatform : "");
             overlay.querySelector("#storageInstalledOptions").hidden = !download || managingStore;
-            overlay.querySelector("#storageUpdateGuide").textContent = updatingInstall ? "처음 설치 안내" : "설치본 갱신 안내";
+            overlay.querySelector("#storageUpdateGuide").textContent = updatingInstall ? "처음 설치 안내" : "새 버전 설치 안내";
             overlay.querySelector("#storageResetAction").hidden = !bridge?.canResetRememberedConnection?.() || !verify;
             back.parentElement.hidden = download;
             next.parentElement.hidden = !unpack && !run;
@@ -422,8 +424,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 link.setAttribute("aria-disabled", "false");
                 if (!asset.restricted) link.download = asset.fileName;
                 notice.textContent = asset.restricted ? "공유받은 Google 계정으로 다운로드해 주세요." :
-                    "다운로드 파일 · " + asset.fileName + (windows ? " · 처음 연결할 때는 인터넷에 연결해 주세요." :
-                        " · 처음 연결할 때 인터넷과 Google Chrome이 필요해요.");
+                    "다운로드 파일 · " + asset.fileName;
             } else {
                 link.removeAttribute("href");
                 link.setAttribute("aria-disabled", "true");
@@ -432,15 +433,14 @@ window.HAEMA_STORAGE_MODAL = (function () {
                     release.state === "unavailable" ? "설치 파일 목록을 불러오지 못했어요. 잠시 후 쩜통 연결창을 다시 열어 주세요." :
                     "작업 중입니다. " + (windows ? "Windows" : "macOS") + " 설치 파일은 아직 공개되지 않았어요.";
             }
-            if (unpack) {
-                instructions.textContent = updatingInstall && windows
-                    ? "기존 폴더에서 🛑모두 정지🛑.cmd(구판은 Stop.cmd)를 실행한 뒤 새 ZIP을 별도 폴더에 풀어 주세요."
-                    : "내려받은 ZIP 파일의 압축을 원하는 폴더에 모두 풀어 주세요.";
+            if (download && asset) {
+                instructions.textContent = "새 폴더에 설치하면 새 쩜통이 만들어져요. 기존 쩜통은 자동으로 옮겨지지 않아요.";
+            } else if (unpack) {
+                instructions.textContent = "ZIP 파일을 새 폴더에 모두 풀어 주세요. 기존 쩜통이나 설치 폴더에 덮어쓰지 마세요.";
             } else if (run && entry) {
                 const terminal = windows ? "실행 창" : "터미널";
-                instructions.textContent = "압축을 푼 폴더에서 " + entry + "를 열고 " +
-                    (updatingInstall ? "기존 쩜통 폴더" : "사용할 쩜통 폴더") + "를 선택하세요. " +
-                    (asset.readyMessage ? terminal + "에 ‘" + asset.readyMessage + "’가 뜨면 창을 열어 둔 채 연결하세요." : "실행기가 연 Chrome 탭에서 연결하세요.");
+                instructions.textContent = "압축을 푼 폴더에서 " + entry + " 파일을 여세요. 처음 실행하면 같은 폴더에 새 쩜통이 만들어지고 기본 브라우저에서 웹콘솔이 열려요. " +
+                    terminal + "에 ‘" + asset.readyMessage + "’가 뜨면 창을 열어 둔 채 연결하세요. 종료할 때는 이 창에서 Ctrl+C를 누르세요. 다음에도 같은 파일을 열어 주세요.";
             } else if (run) {
                 instructions.textContent = notice.textContent;
             } else if (verify) {
@@ -449,15 +449,15 @@ window.HAEMA_STORAGE_MODAL = (function () {
                     instructions.textContent = prefix + "웹콘솔과 실행기의 연결을 확인하고 있어요.";
                 } else if (state?.connection === "permission-denied" || state?.connection === "awaiting-permission") {
                     instructions.textContent = prefix + (state.connection === "permission-denied"
-                        ? "Chrome 주소창의 사이트 설정에서 로컬 네트워크 접근을 허용한 뒤 연결을 다시 확인해 주세요."
-                        : "‘웹 연결 허용’을 누르고 Chrome이 로컬 네트워크 접근을 물으면 허용해 주세요.");
+                        ? "브라우저의 사이트 설정에서 로컬 네트워크 접근을 허용한 뒤 연결을 다시 확인해 주세요."
+                        : "‘웹 연결 허용’을 누르고 브라우저가 로컬 네트워크 접근을 물으면 허용해 주세요.");
                 } else if (bridge?.canResetRememberedConnection?.()) {
                     instructions.textContent = "이 브라우저에 저장된 이전 연결을 복원하지 못했어요. 아래에서 연결 기억을 재설정한 뒤 쩜통 연결 파일을 다시 열어 주세요.";
                 } else if (state?.rememberNoticeCode === "REMEMBERED_CONNECTION_STORE_UNAVAILABLE" ||
                     state?.connection !== "setup-required" && state?.firstFailure) {
-                    instructions.textContent = prefix + (bridge.describeFailure?.() || "실행기가 연 Chrome 탭에서 웹 연결을 다시 확인해 주세요.");
+                    instructions.textContent = prefix + (bridge.describeFailure?.() || "실행기가 연 브라우저 탭에서 웹 연결을 다시 확인해 주세요.");
                 } else {
-                    instructions.textContent = prefix + "이 탭은 아직 실행기에 연결되지 않았어요. 실행기가 연 Chrome 탭에서 계속해 주세요. 새 탭이 없다면 압축을 푼 폴더에서 " +
+                    instructions.textContent = prefix + "이 탭은 아직 실행기에 연결되지 않았어요. 실행기가 연 브라우저 탭에서 계속해 주세요. 새 탭이 없다면 압축을 푼 폴더에서 " +
                         (entry || "쩜통 연결 파일") + "을 다시 열어 주세요.";
                 }
             }
@@ -913,16 +913,10 @@ window.HAEMA_STORAGE_MODAL = (function () {
     }
 
     function renderLauncherFiles() {
-        return '<details id="storageLauncherFiles" hidden><summary>실행 파일 안내</summary>' +
-            '<dl data-launcher-platform="windows" hidden>' +
-            '<dt>🪣쩜통🪣_연결🖇️.cmd</dt><dd>처음에는 쩜통을 골라 등록해요. 다시 연결할 때도 이 파일을 열어요.</dd>' +
-            '<dt>🤖AI🤖시작하기▶️.cmd</dt><dd>선택한 쩜통에서 AI 대화를 시작해요.</dd>' +
-            '<dt>🛑모두 정지🛑.cmd</dt><dd>이 쩜통의 해마.ai를 종료해요.</dd></dl>' +
-            '<dl data-launcher-platform="macos" hidden>' +
-            '<dt>쩜통_연결.command</dt><dd>쩜통 폴더를 선택해 등록해요.</dd>' +
-            '<dt>Start.command</dt><dd>이 쩜통을 설정 모드로 열어요.</dd>' +
-            '<dt>StartAI.command</dt><dd>이 쩜통에서 AI 대화를 시작해요.</dd>' +
-            '<dt>Stop.command</dt><dd>이 쩜통의 해마.ai를 종료해요.</dd></dl></details>';
+        const guide = "<dd>다시 연결할 때도 이 파일을 여세요. 사용하는 동안 창을 열어 두고 종료하려면 그 창에서 Ctrl+C를 누르세요.</dd>";
+        return '<details id="storageLauncherFiles" hidden><summary>새 버전 실행 파일 안내</summary>' +
+            '<dl data-launcher-platform="windows" hidden><dt>🪣쩜통🪣_연결🖇️.cmd</dt>' + guide + '</dl>' +
+            '<dl data-launcher-platform="macos" hidden><dt>🪣쩜통🪣_연결🖇️.command</dt>' + guide + '</dl></details>';
     }
 
     function renderStorageControls() {
@@ -955,8 +949,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '        <div class="storage-download-row">',
             '        <select class="form-input" id="storageDownloadPlatform">',
             '          <option value="">운영체제를 선택해 주세요</option>',
-            '          <option value="windows">Windows (64비트)</option>',
-            '          <option value="macos">macOS 13.5 이상 (Apple Silicon / Intel)</option>',
+            '          <option value="windows">Windows (x64)</option>',
+            '          <option value="macos">macOS</option>',
             '        </select>',
             '        <a class="btn" id="storageDownloadLink" role="link" tabindex="0" target="_blank" rel="noopener noreferrer" aria-disabled="true" aria-describedby="storageDownloadNotice">쩜통 다운로드</a>',
             '        </div>',
@@ -964,7 +958,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '        </div>',
             '        <figure class="storage-download-location">',
             '          <span class="storage-download-toolbar"><img src="Resources/haema-design/chrome-download-toolbar.png" width="276" height="82" alt="Chrome 주소창 오른쪽에 있는 아래쪽 화살표 버튼"></span>',
-            '          <figcaption>받은 ZIP 파일은 Chrome 오른쪽 위 다운로드 버튼에서 찾을 수 있어요. 버튼이 안 보이면 ⋮ 메뉴에서 ‘다운로드’를 여세요.</figcaption>',
+            '          <figcaption>받은 ZIP 파일은 브라우저의 다운로드 목록에서 찾을 수 있어요. 그림은 Chrome의 예시예요.</figcaption>',
             '        </figure>',
             '        <p id="storageInstallInstructions" aria-live="polite"></p>',
             '        <div class="input-group">',
@@ -974,7 +968,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '        </div>',
             '        <details id="storageInstalledOptions"><summary>이미 설치하셨나요?</summary>',
             '          <button class="btn" id="storageUseInstalled" type="button">설치된 쩜통 연결 확인</button>',
-            '          <button class="btn" id="storageUpdateGuide" type="button">설치본 갱신 안내</button>',
+            '          <button class="btn" id="storageUpdateGuide" type="button">새 버전 설치 안내</button>',
             '        </details>',
             '        <p id="storageResetAction" hidden><button class="btn" id="storageResetConnection" type="button">저장된 연결 기억 재설정</button></p>',
         ].join("\n");
@@ -1018,7 +1012,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
 
             '      </details>',
             '      <details id="storageDownloadOptions">',
-            '        <summary>설치본 갱신 안내</summary>',
+            '        <summary>새 버전 설치 안내</summary>',
             downloadControls,
             '      </details>',
         ].join("\n");
