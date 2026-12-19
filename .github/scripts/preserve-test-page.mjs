@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-14
 // @editedBy SherrySherry 2026-12-03
 import { execFileSync } from 'node:child_process';
@@ -33,13 +34,36 @@ const git = (...args) => execFileSync('git', ['-C', ui, ...args]);
 if (git('rev-parse', 'HEAD').toString().trim() !== reviewedUI) throw new Error('Wrong UI revision.');
 if ([...uiFiles].some(name => !names.includes(name))) throw new Error('Unexpected UI input.');
 
-async function assemble(withUI, expected) {
+// Only the reviewed browser assets can differ from the verified UI snapshot.
+// These pins cover the output of the original release builder, including its test-only rewrites.
+const connectionUI = 'c173cd071c6442fde97579eebd3be79d1c06a89b';
+const connectionFiles = new Map([
+  ['index.html', '7fa5723f5f35d410b0a2f393f47d85662a1d85ebfd8035bed9c9cb0f31f51518'],
+  ['web-console/haema-bootstrap.mjs', '0a74b51f48ce56f7aa19d432bd33852512868bf71e12ef4fee6be33b5e300245'],
+  ['web-console/haema-console.js', '441dcadfd5289f402cad9413d504a7c54746417fecadecf37e8645cc2a89b95c'],
+  ['web-console/haema-entry.js', '1586b21a865830e47792fe6e4a9f342172b2c54c701e51e56960c5110942e437'],
+  ['web-console/haema-responsive-controls.css', 'b5012a393e93162053cf8fc82aee5667e1f0eb4996c61b6f4927dc1c71f5b1cc'],
+  ['web-console/haema-storage-modal.js', '0ebf259b0494233632d17dc48b096c385e234e3a82cd644eb3520a25bc1154fb'],
+]);
+if ([...connectionFiles.keys()].some(name => !names.includes(name))) throw new Error('Unexpected connection UI input.');
+const connections = resolve(process.argv[5]);
+const connectionGit = (...args) => execFileSync('git', ['-C', connections, ...args]);
+if (connectionGit('rev-parse', 'HEAD').toString().trim() !== connectionUI) throw new Error('Wrong connection UI revision.');
+
+function manifestHash(hashes) {
+  const manifest = createHash('sha256');
+  for (const name of [...hashes.keys()].sort()) manifest.update(name + '\0' + hashes.get(name) + '\n');
+  return manifest.digest('hex');
+}
+
+async function assemble(withUI, expected, publish = false) {
   const stage = await mkdtemp(join(dirname(site), 'test-pages-'));
   try {
     for (const name of names) {
       const target = join(stage, name);
       await mkdir(dirname(target), { recursive: true });
       if (name === '.nojekyll') await writeFile(target, '');
+      else if (publish && connectionFiles.has(name)) await writeFile(target, connectionGit('show', connectionUI + ':' + name));
       else if (withUI && uiFiles.has(name)) await writeFile(target, git('show', reviewedUI + ':' + name));
       else await copyFile(join(source, name), target);
     }
@@ -62,15 +86,16 @@ async function assemble(withUI, expected) {
     if (publishedNames.length !== hashes.size || publishedNames.some(name => !hashes.has(name))) {
       throw new Error('Test assets differ from the approved file list.');
     }
-    const manifest = createHash('sha256');
-    for (const name of publishedNames.toSorted()) manifest.update(name + '\0' + hashes.get(name) + '\n');
-    if (manifest.digest('hex') !== expected) throw new Error('Test page content verification failed.');
-    console.log(withUI ? 'Reviewed test UI' : 'Published base', publishedNames.length, expected);
-    if (withUI) await rename(isolated, join(site, builder.TEST_DIRECTORY));
+    if (manifestHash(hashes) !== expected) throw new Error('Test page content verification failed.');
+    console.log(publish ? 'Connection UI' : withUI ? 'Reviewed test UI' : 'Published base', publishedNames.length, expected);
+    if (publish) await rename(isolated, join(site, builder.TEST_DIRECTORY));
+    return hashes;
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
 }
 
 await assemble(false, publishedManifest);
-await assemble(true, reviewedManifest);
+const verified = await assemble(true, reviewedManifest);
+const expected = new Map([...verified, ...connectionFiles]);
+await assemble(true, manifestHash(expected), true);
