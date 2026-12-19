@@ -5,9 +5,6 @@ name: Publish console
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/scripts/preserve-test-page.mjs']
 
 permissions:
   contents: read
@@ -19,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.before == 'c781bc08f94aa1cb41a1584476de86c29517fbbe')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -236,17 +233,11 @@ jobs:
       - name: Read the exact console UI reviewed for this main release
         uses: actions/checkout@v6
         with:
-          ref: 2b4ae6677a41d39e00e220fd41009a243c6c0601
+          ref: c173cd071c6442fde97579eebd3be79d1c06a89b
           path: .reviewed-test-ui
           persist-credentials: false
-      - name: Read the reviewed test connection UI
-        uses: actions/checkout@v6
-        with:
-          ref: c173cd071c6442fde97579eebd3be79d1c06a89b
-          path: .connection-test-ui
-          persist-credentials: false
-      - name: Verify the base release and both UI snapshots
-        run: node .github/scripts/preserve-test-page.mjs .published-test-source _site .reviewed-test-ui .connection-test-ui
+      - name: Verify both manifests and assemble the console pages
+        run: node .github/scripts/preserve-test-page.mjs .published-test-source _site .reviewed-test-ui
       - name: Upload site
         uses: actions/upload-pages-artifact@v5
         with:

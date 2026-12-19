@@ -19,8 +19,8 @@ const builder = await import(pathToFileURL(join(source, 'scripts/build-thunder-p
 const names = await builder.approvedSiteFiles();
 // main owns the deployment. Keep the published builder, network rules and installers pinned.
 // The reviewed UI inputs are data only. Never import a second release's build scripts.
-const reviewedUI = '2b4ae6677a41d39e00e220fd41009a243c6c0601';
-const reviewedManifest = '3d718f8b961282cc75ce948dcb3b272fd16766179dfd857eb08ac67f97bc4fa5';
+const reviewedUI = 'c173cd071c6442fde97579eebd3be79d1c06a89b';
+const reviewedManifest = '3e00ecf07d5a02cfcacc1807c7abdd8f9fa29ac1db9f50484f1d3a53467910f2';
 const uiFiles = new Set([
   'index.html',
   'web-console/haema-entry.js',
@@ -28,42 +28,20 @@ const uiFiles = new Set([
   'web-console/haema-console.js',
   'web-console/haema-bootstrap.mjs',
   'web-console/haema-responsive-controls.css',
+  'web-console/haema-storage-modal.js',
 ]);
 const ui = resolve(process.argv[4]);
 const git = (...args) => execFileSync('git', ['-C', ui, ...args]);
 if (git('rev-parse', 'HEAD').toString().trim() !== reviewedUI) throw new Error('Wrong UI revision.');
 if ([...uiFiles].some(name => !names.includes(name))) throw new Error('Unexpected UI input.');
 
-// Only the reviewed browser assets can differ from the verified UI snapshot.
-// These pins cover the output of the original release builder, including its test-only rewrites.
-const connectionUI = 'c173cd071c6442fde97579eebd3be79d1c06a89b';
-const connectionFiles = new Map([
-  ['index.html', '7fa5723f5f35d410b0a2f393f47d85662a1d85ebfd8035bed9c9cb0f31f51518'],
-  ['web-console/haema-bootstrap.mjs', '0a74b51f48ce56f7aa19d432bd33852512868bf71e12ef4fee6be33b5e300245'],
-  ['web-console/haema-console.js', '441dcadfd5289f402cad9413d504a7c54746417fecadecf37e8645cc2a89b95c'],
-  ['web-console/haema-entry.js', '1586b21a865830e47792fe6e4a9f342172b2c54c701e51e56960c5110942e437'],
-  ['web-console/haema-responsive-controls.css', 'b5012a393e93162053cf8fc82aee5667e1f0eb4996c61b6f4927dc1c71f5b1cc'],
-  ['web-console/haema-storage-modal.js', '0ebf259b0494233632d17dc48b096c385e234e3a82cd644eb3520a25bc1154fb'],
-]);
-if ([...connectionFiles.keys()].some(name => !names.includes(name))) throw new Error('Unexpected connection UI input.');
-const connections = resolve(process.argv[5]);
-const connectionGit = (...args) => execFileSync('git', ['-C', connections, ...args]);
-if (connectionGit('rev-parse', 'HEAD').toString().trim() !== connectionUI) throw new Error('Wrong connection UI revision.');
-
-function manifestHash(hashes) {
-  const manifest = createHash('sha256');
-  for (const name of [...hashes.keys()].sort()) manifest.update(name + '\0' + hashes.get(name) + '\n');
-  return manifest.digest('hex');
-}
-
-async function assemble(withUI, expected, publish = false) {
+async function assemble(withUI, expected) {
   const stage = await mkdtemp(join(dirname(site), 'test-pages-'));
   try {
     for (const name of names) {
       const target = join(stage, name);
       await mkdir(dirname(target), { recursive: true });
       if (name === '.nojekyll') await writeFile(target, '');
-      else if (publish && connectionFiles.has(name)) await writeFile(target, connectionGit('show', connectionUI + ':' + name));
       else if (withUI && uiFiles.has(name)) await writeFile(target, git('show', reviewedUI + ':' + name));
       else await copyFile(join(source, name), target);
     }
@@ -86,16 +64,15 @@ async function assemble(withUI, expected, publish = false) {
     if (publishedNames.length !== hashes.size || publishedNames.some(name => !hashes.has(name))) {
       throw new Error('Test assets differ from the approved file list.');
     }
-    if (manifestHash(hashes) !== expected) throw new Error('Test page content verification failed.');
-    console.log(publish ? 'Connection UI' : withUI ? 'Reviewed test UI' : 'Published base', publishedNames.length, expected);
-    if (publish) await rename(isolated, join(site, builder.TEST_DIRECTORY));
-    return hashes;
+    const manifest = createHash('sha256');
+    for (const name of publishedNames.toSorted()) manifest.update(name + '\0' + hashes.get(name) + '\n');
+    if (manifest.digest('hex') !== expected) throw new Error('Test page content verification failed.');
+    console.log(withUI ? 'Reviewed test UI' : 'Published base', publishedNames.length, expected);
+    if (withUI) await rename(isolated, join(site, builder.TEST_DIRECTORY));
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
 }
 
 await assemble(false, publishedManifest);
-const verified = await assemble(true, reviewedManifest);
-const expected = new Map([...verified, ...connectionFiles]);
-await assemble(true, manifestHash(expected), true);
+await assemble(true, reviewedManifest);

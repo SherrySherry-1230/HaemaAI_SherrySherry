@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-14
 // Public-only smoke test. No connected device, secrets or real notifications.
 import assert from 'node:assert/strict';
@@ -51,6 +52,31 @@ try {
     assert.equal(page.url(), site + route);
     assert.deepEqual(errors, []);
     console.log(name, 'console booted');
+
+    // This fresh browser has neither an active launcher nor a saved pairing.
+    const bar = page.locator('#storageSignalBar');
+    const notice = page.locator('#storageSignalNotice');
+    const action = bar.locator('#storageSignalAction');
+    await bar.locator('strong').filter({ hasText: '쩜통 연결 전' }).waitFor();
+    await action.click();
+    await page.locator('#storageInstalledOptions summary').click();
+    await page.locator('#storageUseInstalled').click();
+    await notice.locator('strong').filter({ hasText: '이 탭에 연결 정보가 없어요' }).waitFor();
+    assert.equal(await notice.getAttribute('data-tone'), 'error');
+    const guidance = await notice.locator('[role="status"]').textContent();
+    assert.match(guidance, /실행기가 연 탭/);
+    await page.locator('#storageModalClose').click();
+    await page.locator('#storageModalOverlay').waitFor({ state: 'detached' });
+    assert.equal(await bar.getAttribute('data-tone'), 'error');
+    assert.equal(await bar.locator('[role="status"]').textContent(), guidance);
+    assert.equal(await action.innerText(), '연결 방법');
+    await action.click();
+    await notice.waitFor();
+    assert.equal(await notice.locator('[role="status"]').textContent(), guidance);
+    await page.locator('#storageModalClose').click();
+    await page.locator('#storageModalOverlay').waitFor({ state: 'detached' });
+    assert.deepEqual(errors, []);
+    console.log(name, 'connection guidance survived close and reopen');
 
     // Exercise the actual console view with an isolated, synthetic scope and a virtual clock.
     const outcomes = await page.evaluate(async () => {
