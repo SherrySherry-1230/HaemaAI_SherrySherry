@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-08
 // @editedBy SherrySherry 2026-12-03
 import test from 'node:test';
@@ -365,6 +366,7 @@ function downloadGuide(source, downloads, platformName, bindInitially = true) {
     if (selector === '#storageManageOptions') return null;
     if (!elements.has(selector)) elements.set(selector, {
       hidden: false, disabled: false, parentElement: {}, listeners: {}, attributes: {},
+      querySelector: sub => element(selector + " " + sub),
       addEventListener(event, callback) { this.listeners[event] = callback; },
       setAttribute(name, value) { this.attributes[name] = value; },
       removeAttribute(name) { delete this.attributes[name]; if (name === 'href') delete this.href; },
@@ -377,7 +379,8 @@ function downloadGuide(source, downloads, platformName, bindInitially = true) {
   const begin = source.indexOf('    function bindDownloads(overlay) {');
   const end = source.indexOf('\n    const connectLabel', begin);
   assert.ok(begin >= 0 && end > begin);
-  const context = { overlay, HAEMA_STORAGE_DOWNLOADS: { detectPlatform: () => platformName, load: () => downloads },
+  const context = { overlay, refreshFeedback: () => ({ tone: 'idle' }), refreshInstallGuide() {},
+    webCheck: false, resetPhase: '', checkResult: '', HAEMA_STORAGE_DOWNLOADS: { detectPlatform: () => platformName, load: () => downloads },
     modalFocus: new WeakMap([[overlay, {}]]), showLauncherFiles() {}, isOpen: () => true };
   vm.runInNewContext(`let installPlatform = '', installStep = 'download', updatingInstall = false, readyMessageSeen = false;
     function rememberStep(step) { installStep = step; }
@@ -516,7 +519,7 @@ test('test console scopes follow the owner confirmed by the paired local store',
   const modal = await readFile(join(root,TEST_DIRECTORY,'web-console/haema-storage-modal.js'),'utf8');
   const content = modal.match(/async function applyStorageStatus\(status, refreshSettings = false\) \{[\s\S]*?\n    \}/)[0];
   const consoleRef={conversationOwnerId:'demo', updateJJumList(){}};
-  const ctx={consoleRef,getStoredPath:()=>'',clearStoredPath(){},localStorage:{setItem(){},removeItem(){}},STORAGE_PATH_KEY:'test',rememberLauncherTarget(){},targetSuffix:()=>'',stopTarget:'',document:{getElementById:()=>null},isOpen:()=>false};
+  const ctx={consoleRef,folderPhase:'idle',refreshFeedback(){},getStoredPath:()=>'',clearStoredPath(){},localStorage:{setItem(){},removeItem(){}},STORAGE_PATH_KEY:'test',rememberLauncherTarget(){},targetSuffix:()=>'',stopTarget:'',document:{getElementById:()=>null},isOpen:()=>false};
   vm.runInNewContext(content,ctx);
   const status={connected:true,storageRoot:'fixture',storageId:'fixture-id',ownerId:'우리집',jjums:[]};
   await ctx.applyStorageStatus(status);

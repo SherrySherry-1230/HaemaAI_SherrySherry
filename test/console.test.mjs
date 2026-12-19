@@ -1,3 +1,5 @@
+// @editedBy SherrySherry 2026-12-19
+import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -61,4 +63,78 @@ test('Pages contains the local scripts and styles required by the console entry 
     }
     assert.ok(count > 0, 'No console assets checked for ' + entry);
   }
+});
+
+async function feedbackHarness() {
+  const script = await readFile(new URL('../web-console/haema-storage-modal.js', import.meta.url), 'utf8');
+  const title = {}, detail = {}, action = {};
+  const copy = { setAttribute() {}, querySelector: selector => selector === 'strong' ? title : detail };
+  const bar = { dataset: {}, querySelector: selector => selector === 'button' ? action : copy };
+  const state = { connection: 'setup-required' };
+  const bridge = { status: () => state, canResetRememberedConnection: () => false };
+  let afterDelay;
+  const window = {};
+  const app = {
+    isStorageReady() { return this.storageConnected && !this.storageStatusUnconfirmed; },
+    updateJJumList() {},
+  };
+  runInNewContext(script, {
+    window,
+    document: { getElementById: id => id === 'storageSignalBar' ? bar : null },
+    HAEMA_LOCAL_CONNECTION: bridge,
+    setTimeout(callback) { afterDelay = callback; return 1; },
+    clearTimeout() { afterDelay = undefined; },
+  });
+  const modal = window.HAEMA_STORAGE_MODAL;
+  modal.setConsole(app);
+  function update(changes = {}) {
+    Object.assign(state, changes);
+    modal.refreshLauncherControls();
+    return [bar.dataset.tone, title.textContent];
+  }
+  return { update, bridge, app, modal, detail, action, delay: () => afterDelay?.() };
+}
+
+test('the conversation keeps the actionable restoration error when the dialog is closed', async () => {
+  const { update, bridge, modal, action, detail } = await feedbackHarness();
+  assert.match(modal.renderConnectionFeedback(true), /storageSignalAction/);
+  assert.match(modal.renderConnectionFeedback(), /role="status"/);
+  bridge.canResetRememberedConnection = () => true;
+  assert.deepEqual(update(), ['error', '이전 연결 복원 실패']);
+  assert.equal(action.textContent, '해결 방법');
+  assert.match(detail.textContent, /재설정/);
+  bridge.canResetRememberedConnection = () => false;
+  assert.deepEqual(update({ connection: 'awaiting-permission' }), ['waiting', '브라우저 허용 대기']);
+  assert.deepEqual(update({ connection: 'permission-denied' }), ['error', '로컬 네트워크 접근 차단됨']);
+});
+
+test('a slow reply remains pending, and a connected browser still needs a verified store', async () => {
+  const { update, delay, detail, bridge, modal } = await feedbackHarness();
+  assert.deepEqual(update({ connection: 'connecting' }), ['checking', '웹콘솔 연결 중']);
+  delay();
+  assert.match(detail.textContent, /늦어지고/);
+  assert.deepEqual(update({ connection: 'connected' }), ['checking', '저장 폴더 확인 중']);
+  assert.doesNotMatch(detail.textContent, /늦어지고/);
+  bridge.request = async () => Response.json({ connected: false });
+  await modal.autoConnect();
+  assert.deepEqual(update(), ['waiting', '저장 폴더 선택 필요']);
+  bridge.request = async () => Response.json({ connected: true });
+  await modal.autoConnect();
+  assert.deepEqual(update(), ['error', '저장 폴더 확인 실패']);
+});
+
+test('a stale store check cannot hide a verified connection or reveal a local path', async () => {
+  const { update, detail, bridge, modal } = await feedbackHarness();
+  update({ connection: 'connected' });
+  const late = Promise.withResolvers();
+  bridge.request = () => late.promise;
+  const pending = modal.autoConnect();
+  bridge.request = async () => Response.json({ connected: true, storageId: 'sample', storageRoot: 'private-folder', jjums: [] });
+  await modal.autoConnect();
+  late.resolve(Response.json({ connected: false }));
+  assert.equal((await pending).stale, true);
+  assert.deepEqual(update({ eventFailure: { stage: 'events-read' } }), ['ready', '쩜통 연결 완료']);
+  assert.doesNotMatch(detail.textContent, /private-folder/);
+  assert.deepEqual(update({ recovering: true }), ['checking', '쩜통 다시 연결 중']);
+  assert.deepEqual(update({ recovering: false, connection: 'disconnected', firstFailure: { stage: 'resume' } }), ['error', '웹콘솔 연결 실패']);
 });

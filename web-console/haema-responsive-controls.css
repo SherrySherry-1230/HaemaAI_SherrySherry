@@ -1,3 +1,4 @@
+/* @editedBy SherrySherry 2026-12-19 */
 /* @editedBy SherrySherry 2026-12-03 */
 /* @editedBy SherrySherry 2026-11-30 */
 /* @editedBy YAONG1230 2026-11-30 */
@@ -453,3 +454,93 @@
 .topic-lab input[type=text] { font: inherit; background: white; border: 1px solid #ae999e; margin: 6px 0; }
 .topic-lab small { color: #645a5c; }
 .lab-question, .lab-hits { margin: 8px 0 16px; min-height: 1.6em; color: #245a54; }
+
+/* The same status stays visible above the conversation after the dialog closes. */
+.storage-signal {
+    --signal-bg: #fff9e3;
+    --signal-line: #ead6a5;
+    --signal-ink: #77521d;
+    --signal-symbol: "i";
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: none;
+    min-width: 0;
+    margin-bottom: 14px;
+    padding: 14px 16px;
+    background: var(--signal-bg);
+    border: 1px solid var(--signal-line);
+    border-radius: 18px;
+    color: var(--signal-ink);
+    font: 500 13px/1.55 Pretendard, "Malgun Gothic", sans-serif;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+}
+.storage-startup { margin: auto; width: min(410px, 90%); }
+.storage-signal[hidden], #storageModal [hidden] { display: none !important; }
+.storage-signal[data-tone="error"] {
+    --signal-bg: #fff0f3;
+    --signal-line: #f5c1cd;
+    --signal-ink: #912f50;
+    --signal-symbol: "!";
+}
+.storage-signal[data-tone="checking"] {
+    --signal-bg: #f5f1fb;
+    --signal-line: #ddd0ea;
+    --signal-ink: #614783;
+}
+.storage-signal[data-tone="ready"] {
+    --signal-bg: #e9f8f0;
+    --signal-line: #b6decc;
+    --signal-ink: #25634e;
+    --signal-symbol: "✓";
+}
+.storage-signal-icon {
+    flex: none;
+    width: 25px;
+    height: 25px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--signal-ink);
+    color: white;
+    font: 700 16px/1 system-ui, sans-serif;
+}
+.storage-signal-icon::before { content: var(--signal-symbol); }
+.storage-signal[data-tone="checking"] .storage-signal-icon {
+    background: transparent;
+    border: 3px solid var(--signal-line);
+    border-top-color: var(--signal-ink);
+    animation: storage-signal-spin .85s linear infinite;
+}
+.storage-signal[data-tone="checking"] .storage-signal-icon::before { content: none; }
+@keyframes storage-signal-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+    .storage-signal[data-tone="checking"] .storage-signal-icon { animation: none; }
+}
+.storage-signal-copy { min-width: 0; flex: 1; }
+.storage-signal-copy strong { display: block; font: 400 15px/1.45 "CookieRun Black", Pretendard, sans-serif; }
+.storage-signal-copy span:not(:empty) { display: block; margin-top: 3px; color: var(--ink); }
+#storageSignalBar { gap: 10px; padding: 10px 13px; margin: 0 0 10px; font-size: 12px; }
+#storageSignalBar strong { font-size: 13px; }
+#storageSignalBar[data-tone="ready"] { padding-block: 5px; }
+#storageSignalAction {
+    flex: none;
+    border: 1px solid var(--signal-line);
+    border-radius: 999px;
+    background: #fffdfb;
+    color: inherit;
+    padding: 7px 12px;
+    font: 700 12px/1.4 Pretendard, "Malgun Gothic", sans-serif;
+    cursor: pointer;
+}
+#storageSignalAction::after { content: " ›"; }
+#storageSignalAction:hover { border-color: currentColor; }
+#storageSignalAction:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+#storageModal #storageResetConnection { --storage-control-opacity: 1; font-weight: 700; }
+#storageModal #storageConfirmedPath { font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+    #storageSignalBar { display: grid; grid-template-columns: auto 1fr; gap: 6px 9px; }
+    #storageSignalBar[hidden] { display: none; }
+    #storageSignalAction { grid-column: 2; justify-self: start; }
+}
