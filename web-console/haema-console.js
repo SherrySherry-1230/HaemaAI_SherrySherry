@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-14
 // @editedBy SherrySherry 2026-11-30
 // @editedBy YAONG1230 2026-11-30: schedule host calendar pilot.
@@ -1586,6 +1587,7 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
     });
     document.querySelectorAll('[data-result-key]').forEach(button => button.addEventListener('click', () => this.selectHistoryResult(button.dataset.resultKey)));
     document.getElementById('previewLatestBtn')?.addEventListener('click', () => this.openLatestResult());
+    document.getElementById("storageSignalAction")?.addEventListener("click", () => HAEMA_STORAGE_MODAL.open());
     if (storageBtn) storageBtn.addEventListener("click", () => {
         if (typeof HAEMA_STORAGE_MODAL !== "undefined" && typeof HAEMA_STORAGE_MODAL.open === "function") {
             HAEMA_STORAGE_MODAL.open();
@@ -3289,6 +3291,7 @@ HAEMA_CONSOLE.renderLeftPanel = function() {
     return '<section class="panel panel-left" aria-label="대화"><div class="conversation-toolbar">' + storageBtn + apiBtn + introductionBtn + '</div>' +
         '<div class="chat-panel-art" aria-hidden="true"><span class="panel-art-slices"></span></div>' +
         '<div class="panel-viewport chat-panel-viewport"><div class="chat-panel-layout">' +
+        (globalThis.HAEMA_STORAGE_MODAL?.renderConnectionFeedback?.(true) || '') +
         (test ? this.renderTestHostControls() : '') +
         '<div class="conversation-history" data-scroll-key="' + (test ? 'host-history-' + this.selectedTestHost : 'history') + '" aria-live="polite">' +
         (test ? this.renderTestHostHistory() : this.renderHaemaHistory()) + '</div>' +

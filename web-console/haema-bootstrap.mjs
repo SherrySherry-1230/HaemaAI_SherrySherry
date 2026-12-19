@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-16
 // @editedBy SherrySherry 2026-12-14
 // @editedBy SherrySherry 2026-12-03
@@ -47,7 +48,7 @@ globalThis.HAEMA_RECONNECT_LOCAL = () => {
 };
 import { conversationSession } from "./haema-conversation-session.js?v=20261214-main";
 globalThis.HAEMA_CONVERSATION_SESSION = conversationSession;
-const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20261130-guided-setup", "web-console/haema-incremental-client.js?v=1", "web-console/haema-incremental-controller.js?v=20261130-memory-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20261130-memory-history", "web-console/haema-test-host.js?v=20261130-schedule-access", "web-console/haema-seon.js?v=20261202", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20261214-main", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20261216-installers"];
+const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20261130-guided-setup", "web-console/haema-incremental-client.js?v=1", "web-console/haema-incremental-controller.js?v=20261130-memory-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20261130-memory-history", "web-console/haema-test-host.js?v=20261130-schedule-access", "web-console/haema-seon.js?v=20261202", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20261219-connection-status", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20261219-connection-status"];
 for (const source of scripts) {
     await new Promise((resolve, reject) => {
         const script = document.createElement('script');
@@ -57,8 +58,16 @@ for (const source of scripts) {
     });
 }
 const app = document.getElementById('app');
-if (!app.hasChildNodes()) app.textContent = '연결 상태를 확인하고 있어요.';
-let connectionState = await connectionStarted;
+if (!app.hasChildNodes()) {
+    app.innerHTML = '<div class="storage-signal storage-startup" data-tone="checking">' +
+        '<span class="storage-signal-icon" aria-hidden="true"></span>' +
+        '<div class="storage-signal-copy" role="status"><strong>쩜통 연결 확인 중</strong><span></span></div></div>';
+}
+const startupHint = app.querySelector('.storage-startup .storage-signal-copy span');
+const slowStartup = setTimeout(() => {
+    if (startupHint?.isConnected) startupHint.textContent = '응답이 늦어지고 있어요. 실행 창과 브라우저의 권한 요청을 확인해 주세요.';
+}, 12000);
+let connectionState = await connectionStarted.finally(() => clearTimeout(slowStartup));
 if (connectionState.connection === 'awaiting-permission') {
     let connecting;
     const confirmed = await globalThis.HAEMA_DIALOG.confirm(
@@ -66,7 +75,10 @@ if (connectionState.connection === 'awaiting-permission') {
         { title: '내 컴퓨터와 연결할까요?', confirmText: '연결', cancelText: '나중에',
             onConfirm() { connecting = connection.connect(); } }
     );
-    if (confirmed && connecting) connectionState = await connecting;
+    if (confirmed && connecting) {
+        if (startupHint) startupHint.textContent = '브라우저가 로컬 네트워크 접근을 물으면 허용해 주세요.';
+        connectionState = await connecting;
+    }
 }
 await globalThis.HAEMA_CONSOLE.mount();
 const resumed = !connection.status().connectionOnly && globalThis.HAEMA_STORAGE_MODAL.resumeOnboarding();
