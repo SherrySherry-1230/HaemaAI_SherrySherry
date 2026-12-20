@@ -56,9 +56,10 @@ jobs:
           if (!$source.Contains($marker)) { throw 'Unexpected fixture' }
           $source = $source.Replace($marker, "assert.match(ready.type,/^(?:haema|thunder)(?:[.-][a-z]+)*[.-]ready$/i); console.log('stage ready');")
           $source = $source.Replace('assert.ok(token);', "assert.ok(token); console.log('stage paired');")
+          $source = $source.Replace("assert.ok(r.status>=200", "if(r.status>=400){const known=['INVALID_INPUT','INVALID_REQUEST','INVALID_SETTINGS','UNSUPPORTED_PROVIDER','MODEL_NOT_SUPPORTED','AI_SETUP_REQUIRED','UNAVAILABLE','INVALID_PROVIDER','NOT_CONFIGURED','INVALID_BASE_URL'];const reason=r.value?.error?.code??r.value?.code;console.log('stage code',known.includes(reason)?reason.toLowerCase().replaceAll('_','-'):'unspecified')} assert.ok(r.status>=200")
           $body = @'
           import { createServer } from 'node:http';
-          const model = 'fixture-model';
+          const model = 'gpt-4o-mini';
           const stage = (...words)=>console.log('stage', ...words);
           async function inspect(provider, port) {
             let calls=0, lookups=0;
@@ -88,9 +89,23 @@ jobs:
               const scope={ownerId,storageId:status.storageId};
               assert.ok(status.connected && scope.storageId);
               const initial=await runtime.call('settings.status');
-              assert.ok(!initial.configured || initial.model===model);
+              assert.ok(!initial.configured);
+              const first=await runtime.call('introduction.save',{...scope,revision:0,text:'저는 수채화를 좋아해요.'});
+              const next=await runtime.call('introduction.save',{...scope,revision:1,text:'저는 수채화를 좋아하고 주말에는 등산을 해요.'});
+              assert.equal(first.userSelfJJum.jjumId,next.userSelfJJum.jjumId);
+              assert.equal(next.introduction.revision,2);
+              const read=async()=>{
+                const {jjums}=await runtime.call('memory.list',{ownerId});
+                const j=jjums.find(j=>j.jjumId===next.userSelfJJum.jjumId);
+                assert.ok(j);
+                stage('self-id-preserved','intro-updates',j.editHistory?.filter(h=>h.introductionRevision>0).length??0,'facts',j.facts?.length??0,'events',j.events?.length??0);
+                stage('intro-confirmed',String(next.userSelfJJum.contentSynced===true),'in-fact',String(!!j.facts?.some(f=>f.text?.includes('수채화'))),'in-summary',String(!!j.summary?.includes('수채화')));
+              };
+              await read();
+              await runtime.close();runtime=await open();
+              await read();
               const baseUrl='http://127.0.0.1:'+port+'/v1';
-              const cfg={provider,baseUrl,apiKey:''};
+              const cfg={provider,baseUrl,apiKey:'offline-synthetic-value'};
               const catalog=await probe('models.list',cfg);
               stage(provider,'model-listed',String(!!catalog?.models?.some(m=>m.id===model)),'lookups',lookups);
               const saved=await probe('settings.save',{...cfg,model});
@@ -123,8 +138,7 @@ jobs:
               stage(provider,'new-name',String(jjums.some(j=>j.jjumName?.includes('별솔'))),'model-requests',calls);
             }finally{await runtime?.close();server.close();server.closeAllConnections()}
           }
-          await inspect('ollama',11434);
-          await inspect('lmstudio',1234);
+          await inspect('openai-compatible',12443);
           '@
           $source = $source.Substring(0, $source.IndexOf('let runtime=await open();')) + $body
           $test = Join-Path $env:RUNNER_TEMP 'verify-memory.mjs'
