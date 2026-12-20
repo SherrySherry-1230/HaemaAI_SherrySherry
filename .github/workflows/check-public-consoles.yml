@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          ref: 11a91400fbc0498063bdba1cd473f435003b8c6b
+          ref: 112b89a9083dd51bedf7c8e2587cf1e888f1d5ca
           path: .candidate
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -38,7 +38,7 @@ jobs:
           import { checkConsoleForms } from './.github/scripts/check-console-forms.mjs';
           import { checkHostDelivery } from './.github/scripts/check-host-delivery.mjs';
           const names = await approvedSiteFiles();
-          const input = new Set(["web-console/haema-test-host.js","web-console/haema-local-connection.mjs","index.html","web-console/haema-entry.js","web-console/haema-bootstrap.mjs","web-console/haema-api-key-modal.js","web-console/haema-console.js","web-console/haema-storage-modal.js","web-console/haema-conversation-session.js","web-console/haema-responsive-controls.css"]);
+          const input = new Set(["web-console/haema-introduction-modal.js","web-console/haema-test-host.js","web-console/haema-local-connection.mjs","index.html","web-console/haema-entry.js","web-console/haema-bootstrap.mjs","web-console/haema-api-key-modal.js","web-console/haema-console.js","web-console/haema-storage-modal.js","web-console/haema-conversation-session.js","web-console/haema-responsive-controls.css"]);
           for (const name of names) {
             const path = join('.site',name);
             await mkdir(dirname(path), {recursive:true});
@@ -74,7 +74,7 @@ jobs:
               await page.goto(prefix,{waitUntil:'domcontentloaded'});
               try { await check(page); }
               catch(e) {
-                console.log(edition,await page.evaluate(()=>[document.readyState,typeof HAEMA_CONSOLE,document.scripts.length,document.scripts[document.scripts.length-1]?.src.split('/').at(-1),!!document.getElementById('storageBtn'),document.querySelector('#app')?.children.length,globalThis.HAEMA_TEST_HOST?.state.ready,globalThis.HAEMA_CONSOLE?.isConversationReady(),globalThis.hostFixture?.sends,globalThis.hostFixture?.lists]));
+                console.log(edition,await page.evaluate(()=>[document.readyState,typeof HAEMA_CONSOLE,document.scripts.length,document.scripts[document.scripts.length-1]?.src.split('/').at(-1),!!document.getElementById('storageBtn'),document.querySelector('#app')?.children.length,globalThis.HAEMA_TEST_HOST?.state.ready,globalThis.HAEMA_CONSOLE?.isConversationReady(),globalThis.hostFixture?.sends,globalThis.hostFixture?.lists,globalThis.HAEMA_TEST_HOST?.state.hostReady,globalThis.HAEMA_TEST_HOST?.state.historyReady,globalThis.HAEMA_TEST_HOST?.state.status,globalThis.HAEMA_TEST_HOST?.state.readinessNotice,globalThis.HAEMA_TEST_HOST?.state.refreshing,globalThis.HAEMA_CONSOLE?.selectedTestHost]));
                 throw e;
               }
               if(errors.length)throw Error('Page errors in '+edition);

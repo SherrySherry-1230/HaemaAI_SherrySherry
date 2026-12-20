@@ -172,7 +172,7 @@ window.HAEMA_TEST_HOST = (() => {
         const v5 = readV5Outcome(memory.v5);
         if (v5) result.v5 = v5;
         const intro = memory.introduction;
-        if (object(intro) && ['ready', 'partial', 'failed'].includes(intro.status) &&
+        if (object(intro) && ['ready', 'partial', 'failed', 'pending'].includes(intro.status) &&
             Number.isSafeInteger(intro.revision) && intro.revision > 0) {
             result.introduction = { status: intro.status,
                 ...(intro.code === 'INTRODUCTION_TOO_LONG' ? { tooLong: true } : {}),

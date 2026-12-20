@@ -19,7 +19,14 @@ export async function checkHostDelivery(page) {
       async request(operation, input) {
         switch (operation) {
           case 'storage.status': return ok({ connected: true, ...scope, jjums: [] });
-          case 'memory.list': mock.lists++; return ok({ jjums: [] });
+          case 'memory.list': mock.lists++; return ok({ jjums: mock.self ? [{
+            jjumId: 'synthetic-user', jjumName: '사용자', type: 'person', facts: mock.synced ? [{ text: '스키를 좋아한다.' }] : []
+          }] : [] });
+          case 'introduction.get': return ok({ ...scope,
+            introduction: { text: '소개 원문 예시', displayName: '사용자', revision: 1, updatedAt: '2026-12-01T03:00:00.000Z' },
+            userSelfJJum: { jjumId: 'synthetic-user', status: mock.synced ? 'synced' : 'pending',
+              syncedRevision: mock.synced ? 1 : 0, contentSynced: !!mock.synced } });
+          case 'introduction.save': mock.unsolicited = true; throw Error('Unexpected write');
           case 'conversation.usage': return ok({ conversationUsage: null });
           case 'host.list': return ok({ defaultMode: 'haema-only', hosts: globalThis.HAEMA_TEST_HOST.hosts,
             modes: [{ id: 'haema-only', name: 'standalone', hostReply: false }, { id: 'host', name: 'host', hostReply: true }] });
@@ -88,4 +95,33 @@ export async function checkHostDelivery(page) {
   assert.ok(warnings.some(line => line.includes('HTTP 503 · MODEL_UNAVAILABLE')));
   assert.ok(!warnings.join(' ').includes('hidden_fixture'));
   assert.ok(!(await page.locator('.host-diagnostic').allTextContents()).join(' ').includes('hidden_fixture'));
+
+  await page.evaluate(async () => {
+    const app = globalThis.HAEMA_CONSOLE;
+    globalThis.hostFixture.self = true;
+    app.introductionAvailable = true;
+    await app.loadLocalServerData();
+    app.openIntroduction();
+  });
+  await page.waitForFunction(() => document.getElementById('introductionStatus')?.textContent.includes('아직 완료되지'));
+  const introChecked = () => page.locator('#introductionBtn').evaluate(node => node.classList.contains('is-connected'));
+  assert.equal(await introChecked(), false);
+  await page.evaluate(() => { globalThis.hostFixture.synced = true; });
+  await page.locator('#introductionReload').click();
+  await page.waitForFunction(() => document.getElementById('introductionStatus')?.textContent.includes('facts 1개'));
+  assert.equal(await introChecked(), true);
+  await page.locator('#modalIntroduction').fill('수정 중인 소개');
+  await page.locator('#introductionReload').click();
+  await page.waitForFunction(() => !document.getElementById('introductionReload')?.disabled);
+  assert.equal(await page.locator('#modalIntroduction').inputValue(), '수정 중인 소개');
+  assert.equal(await page.evaluate(() => !!globalThis.hostFixture.unsolicited), false);
+  await page.evaluate(() => {
+    const app = globalThis.HAEMA_CONSOLE;
+    app.closeModal();
+    app.toggleJJum('synthetic-user');
+  });
+  const detail = page.locator('[data-jjum-id="synthetic-user"]');
+  assert.match(await detail.innerText(), /스키를 좋아한다/);
+  assert.equal(await detail.locator('[data-action="introduction"]').count(), 1);
+  assert.ok(!(await detail.innerText()).includes('소개 원문 예시'));
 }
