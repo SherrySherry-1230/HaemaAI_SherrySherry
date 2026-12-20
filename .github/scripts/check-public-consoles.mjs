@@ -36,15 +36,8 @@ try {
         assert.ok((await lab.locator('.lab-question').innerText()).length > 0);
       } else assert.equal(await lab.locator('.lab-question').innerText(), '');
     }
-    const toggle = lab.getByRole('checkbox');
-    assert.equal(await toggle.isChecked(), false);
-    await toggle.check();
-    for (const [word, ids] of [['핑크한테',['sample-1']], ['핑크색',[]], ['우리 아빠',['sample-2']],
-      ['친구 아빠',['sample-3']], ['지수',['sample-4','sample-5']]]) {
-      await lab.getByRole('textbox').fill(word);
-      const hits = await lab.locator('.lab-hits').innerText();
-      assert.deepEqual(hits.match(/sample-\d+/g) || [], ids);
-    }
+    assert.equal(await lab.locator('input, .lab-hits').count(), 0);
+    assert.doesNotMatch(await lab.innerText(), /한국어 (후보 )?탐색/);
     assert.deepEqual(calls, []);
     assert.deepEqual(errors, []);
     console.log(name, 'preview passed, no API requests');
@@ -103,6 +96,9 @@ try {
           jjumId: 'id' + i, status: 'active', memoryAccess: { scope: 'public' } }));
         model.syncTopicSession();
         model.paintTopics();
+        if (node.querySelector('#topicSearch') || 'conversationHints' in session || 'searchTopicInput' in model) {
+          throw Error('Unexpected interactive search controls');
+        }
       }
       count(36);
       const quiet = !next && !node.querySelector('#topicAlerts');

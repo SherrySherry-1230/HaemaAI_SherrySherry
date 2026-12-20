@@ -6,9 +6,6 @@ name: Publish console
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/scripts/preserve-test-page.mjs']
 
 permissions:
   contents: read
@@ -20,7 +17,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.before == '16637521f79d04ee080d6324f685002a8b542714')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
