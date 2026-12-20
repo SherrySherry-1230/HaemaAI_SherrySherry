@@ -1,3 +1,4 @@
+# @editedBy SherrySherry 2026-12-21
 # @editedBy SherrySherry 2026-12-20
 # @editedBy SherrySherry 2026-12-19
 # @editedBy SherrySherry 2026-12-14
@@ -234,7 +235,7 @@ jobs:
       - name: Read the exact console UI reviewed for this main release
         uses: actions/checkout@v6
         with:
-          ref: 8d3e3caf9580f4935172028f5c204b9f8b0d7db2
+          ref: 9ff74087398e947a8a604b5fa9ee8f94dca68851
           path: .reviewed-test-ui
           persist-credentials: false
       - name: Verify both manifests and assemble the console pages
