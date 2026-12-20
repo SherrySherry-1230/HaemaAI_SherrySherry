@@ -18,7 +18,7 @@
     <meta name="theme-color" content="#F7F3EA">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' http://127.0.0.1:* https://api.github.com; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'">
-    <script src="web-console/haema-entry.js?v=20261220-api"></script>
+    <script src="web-console/haema-entry.js?v=20261220-mounted"></script>
     <title>해마.ai | 기억 관리 웹 콘솔</title>
     <meta name="description" content="해마.ai 웹 콘솔. AI의 기억을 저장하고 연결하며 필요한 순간 회상하는 기억 관리 도구입니다.">
     <link rel="icon" href="Resources/favicon.ico?v=20261005" sizes="16x16 32x32 48x48 64x64">
@@ -225,6 +225,9 @@
         .host-picker::after { content: ''; position: absolute; right: 10px; top: 9px; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); color: #396257; pointer-events: none; }
         .host-picker select:focus-visible { outline: 2px solid #337467; outline-offset: 2px; }
         .top-state-area:has(.host-picker) { z-index: 2; }
+        .haema-mount { display: flex; flex: none; align-items: center; justify-content: center; flex-wrap: wrap; gap: 3px 10px; margin: 3px 6px; color: #396658; line-height: 1.45; font-size: 12px; }
+        .haema-mount strong { border-radius: 16px; padding: 2px 10px; background: #e6f6ee; }
+        .haema-mount span { color: #635b61; }
         .test-host-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: none; padding: 4px 10px; color: #395c51; font-size: 12px; }
         .haema-preview-group { width: calc(100% - 16px); max-width: 663.84px; min-width: 0; margin: 0 0 8px 16px; flex: 0 0 auto; }
         .haema-preview { position: relative; width: 100%; min-height: 146.58px; padding: 0; background: transparent; box-shadow: none; }

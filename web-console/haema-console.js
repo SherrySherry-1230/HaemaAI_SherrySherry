@@ -676,6 +676,16 @@ HAEMA_CONSOLE.aiReplyLabel = function() {
     return 'API 설정 준비됨 · AI 응답 미확인';
 };
 
+HAEMA_CONSOLE.renderMountNotice = function() {
+    if (!this.isConversationReady()) return '';
+    const preparation = globalThis.HAEMA_LOCAL_CONNECTION.status().rolePreparation;
+    const detail = preparation === 'ready' ? '🤖해마.ai 기밀학습 완료🤖' :
+        preparation === 'pending' ? '지침 준비 중' :
+        preparation === 'failed' ? '지침 준비 실패' : '지침 준비 미확인';
+    return '<div class="haema-mount" id="haemaMount" role="status" aria-atomic="true">' +
+        '<strong>🪸해마 장착완료🪸</strong><span>' + detail + '</span></div>';
+};
+
 HAEMA_CONSOLE.renderTestHostControls = function() {
     const host = globalThis.HAEMA_TEST_HOST.state;
     const name = globalThis.HAEMA_TEST_HOST.hosts.find(item => item.id === this.selectedTestHost)?.name || '';
@@ -789,11 +799,16 @@ HAEMA_CONSOLE.renderTransmissionStatus = function() {
     if (this.selectedTestHost) {
         const host = globalThis.HAEMA_TEST_HOST.state;
         const failed = host.records?.at(-1)?.state === 'failed';
-        status = host.uncertain || failed || (!host.sending && !!host.status && !host.loading) ? 'error' :
-            host.loading || host.sending ? 'working' : 'resting';
-        label = host.loading ? '대화 불러오는 중' : host.uncertain ? '전송 확인 필요' : host.sending ? '응답 확인 중' :
-            failed ? '처리 확인 필요' : status === 'error' ? '연결 확인 필요' : host.ready ? '호스트 연결' : '연결 준비 필요';
-        detail = host.status || label;
+        const busy = host.loading || host.refreshing || host.sending;
+        const checking = host.loading || host.refreshing;
+        const blocked = !this.isConversationReady() || !host.ready;
+        status = host.uncertain ? 'error' : busy ? 'working' :
+            blocked || failed || !!host.status ? 'error' : 'resting';
+        label = host.uncertain ? '전송 확인 필요' : checking ? '상태 확인 중' : host.sending ? '응답 확인 중' :
+            blocked ? (this.isConversationReady() ? '호스트 준비 필요' : this.runtimeReadinessLabel()) :
+            failed ? '직전 답변 실패' : status === 'error' ? '연결 확인 필요' : '호스트 연결';
+        detail = host.status || (failed && !blocked && !busy && !host.uncertain
+            ? '직전 메시지는 접수됐지만 AI 답변을 받지 못했어요. 대화 상태 확인으로 기록을 확인할 수 있어요.' : label);
         emojis = status === 'error' ? '💔💔💔' : status === 'working' ? '💛💚💛' : '💚💚💚';
     }
     if (status === 'resting' && ['해마 쉬는 중...', '호스트 연결', '연결 준비 필요'].includes(label)) {
@@ -1542,8 +1557,16 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
     this.bindHostPicker();
     document.getElementById('testHostReload')?.addEventListener('click', async () => {
         const host = globalThis.HAEMA_TEST_HOST.state;
+        if (host.refreshing || host.submitting || this.apiStatusReadInFlight) return;
+        const scope = this.getConversationScope();
+        await this.refreshApiStatus();
+        const same = () => host === globalThis.HAEMA_TEST_HOST.state && this.selectedTestHost &&
+            HAEMA_CONVERSATION_SESSION.sameScope(scope, this.getConversationScope()) && this.isStorageReady();
+        if (!same()) return;
         await globalThis.HAEMA_TEST_HOST.refresh();
+        if (!same()) return;
         if (host.memoryNotice) await this.refreshHostMemoryList(host, true);
+        if (same()) await globalThis.HAEMA_INTRODUCTION_MODAL?.refreshSavedName?.(this);
     });
     document.getElementById('testHostRetry')?.addEventListener('click', () => this.isConversationReady() ? globalThis.HAEMA_TEST_HOST.retry() : this.handleInputAreaClick());
     document.getElementById('calendarSettings')?.addEventListener('click', () => {
@@ -1704,7 +1727,9 @@ HAEMA_CONSOLE.isStorageReady = function() {
 };
 
 HAEMA_CONSOLE.isApiKeyReady = function() {
-    return !!HAEMA_API_KEY_MODAL.captureAiConnection();
+    const state = globalThis.HAEMA_LOCAL_CONNECTION?.status?.();
+    return !state?.recovering && !state?.settingsUpdating && !state?.aiPaused &&
+        !!HAEMA_API_KEY_MODAL.captureAiConnection();
 };
 
 HAEMA_CONSOLE.runtimeReadinessLabel = function() {
@@ -2212,7 +2237,7 @@ HAEMA_CONSOLE.receiveIncrementalState = function(controller, state) {
     this.status = state.error ? 'error' : queued || pending ? 'working' : 'resting';
     const latestStatus = submissions.at(-1)?.processing.status;
     this.statusText = state.error ? '연결 확인 필요' : queued ? '전송 대기 ' + queued + '건' : pending ? '접수 완료 · 기억 처리 중' :
-        latestStatus === 'failed' ? '접수 완료 · 처리 확인 필요' : submissions.length ? '기억 처리 확인' : '해마 쉬는 중...';
+        latestStatus === 'failed' ? '기억 처리 실패' : submissions.length ? '기억 처리 확인' : '해마 쉬는 중...';
     this.scheduleIncrementalUsage(controller);
     this.render();
 };
@@ -3173,7 +3198,8 @@ HAEMA_CONSOLE.renderIntroductionButton = function() {
     const name = label.textContent.replace(/^👤\s*:\s*/, '');
     const connected = button.classList.contains('is-connected');
     const savedOnly = button.dataset.savedOnly === 'true';
-    label.outerHTML = this.renderToolbarContent('👤', connected || savedOnly ? '③ 자기소개 · ' + name : '③ 자기소개',
+    const hasName = button.dataset.hasName === 'true';
+    label.outerHTML = this.renderToolbarContent('👤', hasName ? '③ ' + name : '③ 자기소개',
         savedOnly ? 'saved' : unconfirmed ? null : connected);
     button.setAttribute('aria-label', '③ 자기소개 · ' + (button.title || name) + (unconfirmed ? ', 확인 필요' : connected ? ', 저장됨' : ', 미설정'));
     return template.innerHTML;
@@ -3262,21 +3288,19 @@ HAEMA_CONSOLE.paintTopics = function() {
     const target = document.getElementById('conversationTopics');
     const view = this.topicView;
     if (!target) return;
-    target.hidden = !view || !view.stage || this.memoryListStatus !== 'ready';
+    target.hidden = !view?.stage?.canSuggest || this.memoryListStatus !== 'ready';
     if (target.hidden) { target.replaceChildren(); return; }
-    const can = view.stage.canSuggest;
-    const label = !can ? '경청 중' : view.stage.preferUpdates ? '기존 쩜 우선' : '새 주제 제안 가능';
+    const label = view.stage.preferUpdates ? '기존 쩜 우선' : '새 주제 제안 가능';
     const button = (id, name, pressed) => '<button type="button" id="' + id + '"' +
         (pressed === undefined ? '' : ' aria-pressed="' + pressed + '"') + '>' + name + '</button>';
-    const notice = can && (view.notice || (view.notify ? '이 대화가 열려 있을 때만 알려드려요.' : ''));
+    const notice = view.notice || (view.notify ? '이 대화가 열려 있을 때만 알려드려요.' : '');
     const line = [view.message, notice].filter(Boolean).map(value =>
         '<span>' + this.escapeHtml(value) + '</span>').join('');
     const focus = target.contains(document.activeElement) ? document.activeElement.id : '';
     target.innerHTML = '<div class="topic-tools"><span>' + label + '</span>' +
-        (can ? button('topicNext', '새 주제') + button('topicAlerts', '61분 알림 ' + (view.notify ? '켬' : '끔'), view.notify) : '') +
+        button('topicNext', '새 주제') + button('topicAlerts', '61분 알림 ' + (view.notify ? '켬' : '끔'), view.notify) +
         '</div><div class="topic-prompt" role="status">' + line + '</div>';
     if (focus) target.querySelector('#' + focus)?.focus({ preventScroll: true });
-    if (!can) return;
     target.querySelector('#topicNext').onclick = () => this.showNextTopic(view);
     target.querySelector('#topicAlerts').onclick = async event => {
         event.currentTarget.disabled = true;
@@ -3321,7 +3345,7 @@ HAEMA_CONSOLE.renderLeftPanel = function() {
         '<div class="chat-panel-art" aria-hidden="true"><span class="panel-art-slices"></span></div>' +
         '<div class="panel-viewport chat-panel-viewport"><div class="chat-panel-layout">' +
         (globalThis.HAEMA_STORAGE_MODAL?.renderConnectionFeedback?.(true) || '') +
-        (test ? this.renderTestHostControls() : '') +
+        this.renderMountNotice() + (test ? this.renderTestHostControls() : '') +
         '<div class="conversation-history" data-scroll-key="' + (test ? 'host-history-' + this.selectedTestHost : 'history') + '" aria-live="polite">' +
         (test ? this.renderTestHostHistory() : this.renderHaemaHistory()) + '</div>' +
         '<div class="conversation-topics" id="conversationTopics" hidden></div>' +

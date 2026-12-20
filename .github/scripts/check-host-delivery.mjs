@@ -11,13 +11,18 @@ export async function checkHostDelivery(page) {
   await page.evaluate(() => {
     const app = globalThis.HAEMA_CONSOLE;
     const scope = { ownerId: 'demo', storageRoot: '/fixture', storageId: 'sample' };
-    const state = () => ({ connection: 'connected', runtimeMode: mock.setup ? 'setup-only' : 'full', aiReady: !mock.setup });
+    const state = () => ({ connection: 'connected', runtimeMode: mock.setup ? 'setup-only' : 'full', aiReady: !mock.setup,
+      rolePreparation: mock.preparation, settingsUpdating: !!mock.updating });
     const mock = globalThis.hostFixture = { turns: [], sends: 0, lists: 0 };
     const ok = data => Response.json({ success: true, ...data });
     globalThis.HAEMA_LOCAL_CONNECTION = {
       status: state, subscribe: () => () => {}, describeFailure: () => null,
       async request(operation, input) {
         switch (operation) {
+          case 'settings.status':
+            mock.settingsReads = (mock.settingsReads || 0) + 1;
+            return ok({ mode: 'full', providerConfigured: true, configured: true, provider: 'openai',
+              model: 'fixture', maskedKey: 'hidden_fixture_profile', aiReady: true, introductionAvailable: !!mock.self });
           case 'storage.status': return ok({ connected: true, ...scope, jjums: [] });
           case 'memory.list': mock.lists++; return ok({ jjums: mock.self ? [{
             jjumId: 'synthetic-user', jjumName: '사용자', type: '사용자 자아쩜',
@@ -26,7 +31,7 @@ export async function checkHostDelivery(page) {
               text: mock.source === 'blank' ? '   ' : '스키를 좋아한다.' }] : []
           }] : [] });
           case 'introduction.get': return ok({ ...scope,
-            introduction: { text: '소개 원문 예시', displayName: '사용자', revision: 2, updatedAt: '2026-12-01T03:00:00.000Z' },
+            introduction: { text: '소개 원문 예시', displayName: mock.name || '여울', revision: 2, updatedAt: '2026-12-01T03:00:00.000Z' },
             userSelfJJum: { jjumId: 'synthetic-user', status: mock.synced ? 'synced' : 'pending',
               syncedRevision: mock.synced ? 2 : 0, contentSynced: !!mock.synced } });
           case 'introduction.save': mock.unsolicited = true; throw Error('Unexpected write');
@@ -39,6 +44,10 @@ export async function checkHostDelivery(page) {
             const n = ++mock.sends;
             const turn = { turnId: input.turnId, text: input.text };
             if (n === 1) await new Promise(resolve => { mock.release = resolve; });
+            if (n === 4) {
+              mock.turns.push({ ...turn, state: 'failed', error: { code: 'UNAVAILABLE' } });
+              return ok({ ...input, turns: mock.turns });
+            }
             if (n === 2) {
               mock.turns.push({ ...turn, state: 'complete', reply: {
                 text: '모의 답변', usage: { scope: 'host', inputTokens: 3, outputTokens: 2, totalTokens: 5 } },
@@ -77,7 +86,29 @@ export async function checkHostDelivery(page) {
     app.render();
   }, setup);
   assert.equal(await apiMarker(), '✅');
+  const mount = page.locator('#haemaMount');
+  assert.equal(await mount.count(), 1);
+  assert.match(await mount.innerText(), /🪸해마 장착완료🪸/);
+  assert.doesNotMatch(await mount.innerText(), /기밀학습 완료/);
+  const preparation = (phase, updating = false) => page.evaluate(([phase, updating]) => {
+    Object.assign(globalThis.hostFixture, { preparation: phase, updating });
+    const app = globalThis.HAEMA_CONSOLE;
+    app.localConnectionState = globalThis.HAEMA_LOCAL_CONNECTION.status();
+    app.render();
+  }, [phase, updating]);
+  await preparation('pending');
+  assert.match(await mount.innerText(), /지침 준비 중/);
+  await preparation('ready');
+  assert.match(await mount.innerText(), /🤖해마.ai 기밀학습 완료🤖/);
+  await preparation('ready', true);
+  assert.equal(await mount.count(), 0);
+  await preparation('failed');
+  assert.doesNotMatch(await mount.innerText(), /기밀학습 완료/);
+  await preparation('hidden_fixture');
+  assert.doesNotMatch(await mount.innerText(), /hidden_fixture/);
+  await preparation('ready');
   await mode(true);
+  assert.equal(await mount.count(), 0);
   assert.equal(await checked(), false);
   assert.equal(await apiMarker(), '💾');
   await mode(false);
@@ -89,6 +120,8 @@ export async function checkHostDelivery(page) {
   assert.equal(await input.inputValue(), '');
   await input.fill('다음 문장');
   assert.equal(await page.locator('#topicSearch').count(), 0);
+  assert.equal(await page.locator('#conversationTopics').isVisible(), false);
+  assert.doesNotMatch(await page.locator('.panel-left').innerText(), /경청 중/);
   await page.evaluate(() => globalThis.hostFixture.release());
   await ready();
   assert.equal(await input.inputValue(), '다음 문장');
@@ -114,6 +147,17 @@ export async function checkHostDelivery(page) {
   assert.match(await page.locator('#aiReplyStatus').innerText(), /AI 응답 미확인/);
   assert.match(await page.locator('.host-diagnostic').last().textContent(), /HTTP 503 · UNKNOWN · 기록 UNKNOWN/);
   assert.equal(await page.evaluate(() => globalThis.hostFixture.sends), 3);
+  await input.fill('네 번째 문장');
+  await input.press('Enter');
+  await ready();
+  assert.match(await page.locator('.host-diagnostic').last().textContent(), /HTTP 200 · 기록 UNAVAILABLE/);
+  assert.match(await page.locator('.haema-status-pill').innerText(), /직전 답변 실패/);
+  assert.equal(await mount.count(), 1);
+  assert.equal(await page.locator('.conversation-history #haemaMount').count(), 0);
+  await page.locator('#testHostReload').click();
+  await page.waitForFunction(() => !!globalThis.hostFixture.settingsReads && !globalThis.HAEMA_CONSOLE.apiStatusReadInFlight);
+  await ready();
+  assert.equal(await page.evaluate(() => globalThis.hostFixture.sends), 4);
   assert.equal(await page.evaluate(() => globalThis.hostFixture.turns[1].text), '다음 문장');
   assert.ok(await page.evaluate(() => globalThis.hostFixture.lists >= 3));
   assert.ok(warnings.some(line => line.includes('HTTP 503 · MODEL_UNAVAILABLE')));
@@ -130,6 +174,8 @@ export async function checkHostDelivery(page) {
   await page.waitForFunction(() => document.getElementById('introductionStatus')?.textContent.includes('아직 완료되지'));
   const introChecked = () => page.locator('#introductionBtn').evaluate(node => node.classList.contains('is-connected'));
   assert.equal(await introChecked(), false);
+  const introName = page.locator('#introductionBtn .tool-button-label');
+  assert.equal(await introName.textContent(), '③ 여울');
   const reloadFacts = async source => {
     await page.evaluate(value => Object.assign(globalThis.hostFixture, { synced: true, source: value }), source);
     await page.locator('#introductionReload').click();
@@ -145,6 +191,11 @@ export async function checkHostDelivery(page) {
   await reloadFacts('introduction');
   assert.match(await page.locator('#introductionStatus').innerText(), /자기소개에서 나온 사실 1개 확인/);
   assert.equal(await introChecked(), true);
+  assert.equal(await introName.textContent(), '③ 여울');
+  assert.equal(await page.locator('#introductionBtn .tool-button-status').textContent(), '✅');
+  await page.evaluate(() => { globalThis.hostFixture.name = '새봄'; });
+  await reloadFacts('introduction');
+  assert.equal(await introName.textContent(), '③ 새봄');
   await page.locator('#modalIntroduction').fill('수정 중인 소개');
   await page.locator('#introductionReload').click();
   await page.waitForFunction(() => !document.getElementById('introductionReload')?.disabled);
@@ -159,4 +210,11 @@ export async function checkHostDelivery(page) {
   assert.match(await detail.innerText(), /스키를 좋아한다/);
   assert.equal(await detail.locator('[data-action="introduction"]').count(), 1);
   assert.ok(!(await detail.innerText()).includes('소개 원문 예시'));
+  await page.evaluate(() => {
+    const app = globalThis.HAEMA_CONSOLE;
+    app.selectedTestHost = '';
+    app.render();
+  });
+  assert.equal(await mount.count(), 1);
+  assert.match(await mount.innerText(), /🪸해마 장착완료🪸/);
 }

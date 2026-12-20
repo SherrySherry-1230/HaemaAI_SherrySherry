@@ -37,6 +37,7 @@ window.HAEMA_TEST_HOST = (() => {
         SERVICE_PREPARATION_UNAVAILABLE: ['windows', 'macos'].includes(globalThis.HAEMA_STORAGE_DOWNLOADS?.detectPlatform?.())
             ? '대화 서비스에 연결하지 못했어요. 상단의 🤖AI🤖시작하기▶️ 버튼을 누르고 실행기에서 쩜통을 확인한 뒤 다시 시도해 주세요.'
             : '대화 서비스에 연결하지 못했어요. 이 컴퓨터의 해마.ai 실행 프로그램에서 대화 모드를 확인한 뒤 다시 시도해 주세요.',
+        INTRODUCTION_USER_JJUM_PENDING: '자기소개가 사용자 쩜에 반영되기를 기다리고 있어요. ③ 자기소개에서 저장 상태를 확인해 주세요.',
         HOST_MEMORY_PROCESSING_FAILED: '이 메시지의 기억 처리를 완료하지 못했어요. 대화 기록은 쩜통에 남아 있어요.',
         MEMORY_RESPONSE_INVALID: '기억 추출 결과의 형식이 맞지 않아 답변을 만들지 못했어요. 메시지는 쩜통에 남아 있어요.',
         MODEL_ACCESS_DENIED: '모델 요청 권한을 확인하지 못했어요. API 키의 모델 사용 권한과 실행 프로그램의 서비스 연결을 확인해 주세요.',
@@ -194,7 +195,7 @@ window.HAEMA_TEST_HOST = (() => {
         const generic = code => !code || code === 'UNKNOWN' || code === 'UNAVAILABLE';
         const code = generic(journalCode) ? sendCode : journalCode;
         return '메시지 접수 완료 · AI 답변 없음. ' + (generic(code)
-            ? '대화 처리를 완료하지 못했어요. 메시지는 쩜통에 남아 있어요.' : message(code));
+            ? '메시지는 쩜통에 남아 있어요. 대화 상태 확인을 누르면 다시 보내지 않고 연결과 기록을 확인해요.' : message(code));
     }
     function accept(session, result) {
         if (!scopeFields.every(key => result[key] === session.scope[key]) || !Array.isArray(result.turns) ||
@@ -254,6 +255,9 @@ window.HAEMA_TEST_HOST = (() => {
             }
         }
         session.sending = result.turns.some(turn => turn.state === 'pending') || !!session.pending;
+        if (session === active && pendingTurn?.state === 'complete' && pendingTurn.memory?.introduction?.status === 'ready') {
+            void globalThis.HAEMA_INTRODUCTION_MODAL?.refreshSavedName?.(globalThis.HAEMA_CONSOLE);
+        }
         const pendingCalendar = result.turns.find(turn => turn.state === 'pending' && calendarState(session, turn));
         const calendarMessage = pendingCalendar && ({
             pending: 'Google 처리 결과를 확인하고 있어요. 확인될 때까지 같은 일정을 새로 등록하지 않아요.',

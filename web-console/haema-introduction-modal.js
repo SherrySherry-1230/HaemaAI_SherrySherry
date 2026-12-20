@@ -98,7 +98,10 @@
             (detail || '저장된 내용으로 다시 반영할 수 있어요.');
         if (!record.error && !record.dirty) {
             const state = selfStatus(consoleApp, record);
-            if (state) return state.detail + (detail ? ' · ' + detail : '');
+            if (state) {
+                const name = record.displayName === '사용자' ? '호칭 미확인' : '저장된 호칭 · ' + record.displayName;
+                return name + ' · ' + state.detail + (detail ? ' · ' + detail : '');
+            }
         }
         return detail || (consoleApp.introductionOnboarding ? '자기소개는 선택 사항이에요. 비워 두고 완료해도 돼요.'
             : '이름이나 원하는 호칭, 기억해 줬으면 하는 내용을 자유롭게 적어주세요.');
@@ -196,8 +199,12 @@
         const confirmed = !!state?.confirmed && consoleApp.canUseIntroduction();
         const unconfirmed = !confirmed && (hasIntroduction || consoleApp.storageStatusUnconfirmed || consoleApp.apiStatusUnconfirmed ||
             (consoleApp.canUseIntroduction() && !record.loaded));
-        const label = hasIntroduction ? '👤: ' + record.displayName : unconfirmed ? '👤: 확인 필요' : '👤: 자신을 소개해주세요';
-        return '<button class="tool-button introduction-button' + (confirmed ? ' is-connected' : '') + '" id="introductionBtn" type="button" data-unconfirmed="' + Boolean(unconfirmed) + '" data-saved-only="' + Boolean(state?.savedOnly && consoleApp.canUseIntroduction()) + '" aria-haspopup="dialog" title="' + consoleApp.escapeHtml(state?.detail || label) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover has-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-connected-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-label">' + consoleApp.escapeHtml(label) + '</span></button>';
+        // The server owns the name. Its confirmation is independent of the self-memory list.
+        const hasName = !!(record.loaded && record.revision > 0 && hasIntroduction && isCurrent(consoleApp, record) &&
+            consoleApp.isStorageReady() && record.displayName && record.displayName !== '사용자');
+        const label = hasName ? '👤: ' + record.displayName : '👤: 자기소개';
+        const title = (hasName ? record.displayName + ' · ' : '') + (state?.detail || '자기소개');
+        return '<button class="tool-button introduction-button' + (confirmed ? ' is-connected' : '') + '" id="introductionBtn" type="button" data-has-name="' + hasName + '" data-unconfirmed="' + Boolean(unconfirmed) + '" data-saved-only="' + Boolean(state?.savedOnly && consoleApp.canUseIntroduction()) + '" aria-haspopup="dialog" title="' + consoleApp.escapeHtml(title) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover has-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-connected-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-label">' + consoleApp.escapeHtml(label) + '</span></button>';
     }
     function open(consoleApp, onboarding = false) {
         const record = currentRecord(consoleApp);
@@ -307,11 +314,18 @@
         const record = currentRecord(consoleApp);
         return identified(consoleApp, record) && record.loaded && record.revision > 0 && !!record.serverText.trim();
     }
+    // Read back a name selected after the introduction was saved. Never replay a save.
+    async function refreshSavedName(consoleApp) {
+        const record = currentRecord(consoleApp);
+        if (!record.loaded || !record.serverText.trim() || record.dirty || record.loading || record.saving ||
+            record.pendingRetry || !consoleApp.canUseIntroduction() || !isCurrent(consoleApp, record)) return;
+        await load(consoleApp, record);
+    }
     function retryLoad(consoleApp) {
         const record = currentRecord(consoleApp);
         if (consoleApp.canUseIntroduction() && record.attempted && !record.loaded && !record.loading) {
             void load(consoleApp, record);
         }
     }
-    global.HAEMA_INTRODUCTION_MODAL = { button, open, render, bind, save, hasSaved, retryLoad, statusForJJum };
+    global.HAEMA_INTRODUCTION_MODAL = { button, open, render, bind, save, hasSaved, retryLoad, refreshSavedName, statusForJJum };
 })(window);

@@ -42,11 +42,18 @@ export function createConsoleConnection(options = {}) {
   let enrollmentGrant = null, storeObservation = null, blocked = false, closed = false, settingsRevision = 0;
   let settingsWrites = 0, preparedProfile = null, announcedProfile = null, preparedRevision = -1;
   let resumeSettingsEvent = null;
+  let preparation = 'unknown', needsSettingsRead = false;
   let state = Object.freeze({ connectionOnly: false, connection: 'disconnected', events: 'idle', permission: 'unknown', runtimeMode: 'unknown',
-    apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, noticeCode: 'CONNECTION_REQUIRED', firstFailure: null, eventFailure: null,
+    apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, rolePreparation: 'unknown', settingsUpdating: false, noticeCode: 'CONNECTION_REQUIRED', firstFailure: null, eventFailure: null,
     remembered: false, rememberNoticeCode: '', recovering: false });
 
   function publish(next) {
+    const current = { ...state, ...next };
+    const connected = !closed && current.connection === 'connected' && !current.recovering;
+    const settingsUpdating = connected && (settingsWrites > 0 || needsSettingsRead);
+    const rolePreparation = connected && !settingsUpdating && current.aiReady && current.runtimeMode === 'full' &&
+      current.apiConfigured && !current.aiPaused ? preparation : 'unknown';
+    next = { ...next, rolePreparation, settingsUpdating };
     if (Object.keys(next).every(key => Object.is(next[key], state[key]))) return state;
     state = Object.freeze({ ...state, ...next });
     for (const listener of [...listeners]) { try { listener(state); } catch { /* A view cannot interrupt cleanup. */ } }
@@ -160,6 +167,8 @@ export function createConsoleConnection(options = {}) {
   }
   function applySettings(value) {
     preparedProfile = null;
+    preparation = 'unknown';
+    if (!settingsWrites) needsSettingsRead = false;
     if (!value || typeof value.configured !== 'boolean' ||
         (value.mode !== undefined && !['setup-only', 'full'].includes(value.mode)) ||
         (value.aiReady !== undefined && typeof value.aiReady !== 'boolean') ||
@@ -176,8 +185,10 @@ export function createConsoleConnection(options = {}) {
       if (value.rolePreparation === 'ready' && value.mode === 'full' && value.providerConfigured === true && value.aiPaused === false && aiReady) {
         preparedProfile = JSON.stringify([value.provider, value.model, value.baseUrl].map(item => typeof item === 'string' ? item : ''));
         preparedRevision = settingsRevision;
+        preparation = 'ready';
       } else {
         announcedProfile = null;
+        if (value.rolePreparation === 'pending' || value.rolePreparation === 'failed') preparation = value.rolePreparation;
       }
     }
     publish({ connectionOnly: value.connectionOnly === true, runtimeMode, apiConfigured, aiReady, aiPaused: value.aiPaused === true, aiPauseSupported: typeof value.aiPaused === 'boolean', noticeCode: value.aiPaused === true ? 'AI_PAUSED' : settingsNotice(runtimeMode, apiConfigured, aiReady) });
@@ -279,6 +290,8 @@ export function createConsoleConnection(options = {}) {
           if (value?.status === 'streaming' && Number.isFinite(value.timestamp)) continue;
           if (value?.status === 'settings-changed' && Object.keys(value).length === 1) {
             if (!firstSettingsEvent || preparedProfile === null) {
+              preparation = 'unknown'; preparedProfile = null;
+              publish({});
               queued = true;
               void readSettingsEvent();
             }
@@ -444,6 +457,7 @@ export function createConsoleConnection(options = {}) {
     const changesSettings = operation === 'settings.save' || operation === 'settings.clear' || operation === 'settings.ai-state';
     if (changesSettings) {
       settingsRevision++; settingsWrites++; preparedProfile = null;
+      preparation = 'unknown'; needsSettingsRead = true; publish({});
     }
     try {
       // Each invocation is dispatched once. Authentication recovery never replays it.
