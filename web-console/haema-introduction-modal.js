@@ -64,12 +64,22 @@
         const bound = record.binding;
         const listed = consoleApp.memoryListStatus === 'ready' && bound?.jjumId &&
             consoleApp.allJJums?.find(item => item.jjumId === bound.jjumId);
-        const confirmed = !!listed && bound.status === 'synced' && bound.contentSynced === true;
-        const label = record.pendingRetry ? '사용자 쩜 반영 대기' : confirmed ? '사용자 쩜 반영 확인' :
-            bound?.jjumId && !listed ? '목록에서 사용자 쩜 확인 필요' : '사용자 쩜 내용 반영 미확인';
-        const facts = listed && Array.isArray(listed.facts)
-            ? ' · facts ' + listed.facts.filter(item => typeof item?.text === 'string' && item.text.trim()).length + '개' : '';
-        return { confirmed, label, detail: '자기소개 저장됨 · ' + label + facts };
+        const facts = Array.isArray(listed?.facts)
+            ? listed.facts.filter(item => typeof item?.text === 'string' && item.text.trim()) : null;
+        const fromIntro = facts?.filter(item => item.source === 'introduction').length || 0;
+        const synced = !!listed && bound.status === 'synced' && bound.contentSynced === true &&
+            bound.syncedRevision === record.revision && !record.pendingRetry;
+        const latest = Array.isArray(listed?.editHistory) &&
+            listed.editHistory.filter(item => Number.isSafeInteger(item?.introductionRevision))
+                .at(-1)?.introductionRevision === record.revision;
+        const confirmed = synced && latest && fromIntro > 0;
+        const label = record.pendingRetry ? '사용자 쩜 반영 대기' :
+            confirmed ? '자기소개에서 나온 사실 ' + fromIntro + '개 확인' :
+            bound?.jjumId && !listed ? '목록에서 사용자 쩜 확인 필요' :
+            facts?.length === 0 ? '사용자 쩜에 저장된 사실이 없어요' :
+            '이번 자기소개에서 나온 사실을 확인하지 못했어요';
+        return { confirmed, savedOnly: !!facts && !confirmed && !record.pendingRetry, label,
+            detail: '자기소개 저장됨 · ' + label + (facts ? ' · facts ' + facts.length + '개' : '') };
     }
     function statusForJJum(consoleApp, id) {
         const record = currentRecord(consoleApp);
@@ -187,7 +197,7 @@
         const unconfirmed = !confirmed && (hasIntroduction || consoleApp.storageStatusUnconfirmed || consoleApp.apiStatusUnconfirmed ||
             (consoleApp.canUseIntroduction() && !record.loaded));
         const label = hasIntroduction ? '👤: ' + record.displayName : unconfirmed ? '👤: 확인 필요' : '👤: 자신을 소개해주세요';
-        return '<button class="tool-button introduction-button' + (confirmed ? ' is-connected' : '') + '" id="introductionBtn" type="button" data-unconfirmed="' + Boolean(unconfirmed) + '" aria-haspopup="dialog" title="' + consoleApp.escapeHtml(state?.detail || label) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover has-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-connected-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-label">' + consoleApp.escapeHtml(label) + '</span></button>';
+        return '<button class="tool-button introduction-button' + (confirmed ? ' is-connected' : '') + '" id="introductionBtn" type="button" data-unconfirmed="' + Boolean(unconfirmed) + '" data-saved-only="' + Boolean(state?.savedOnly && consoleApp.canUseIntroduction()) + '" aria-haspopup="dialog" title="' + consoleApp.escapeHtml(state?.detail || label) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover has-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-connected-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-label">' + consoleApp.escapeHtml(label) + '</span></button>';
     }
     function open(consoleApp, onboarding = false) {
         const record = currentRecord(consoleApp);

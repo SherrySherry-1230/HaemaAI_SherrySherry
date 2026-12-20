@@ -11,7 +11,7 @@ export async function checkHostDelivery(page) {
   await page.evaluate(() => {
     const app = globalThis.HAEMA_CONSOLE;
     const scope = { ownerId: 'demo', storageRoot: '/fixture', storageId: 'sample' };
-    const state = () => ({ connection: 'connected', runtimeMode: 'full', aiReady: true });
+    const state = () => ({ connection: 'connected', runtimeMode: mock.setup ? 'setup-only' : 'full', aiReady: !mock.setup });
     const mock = globalThis.hostFixture = { turns: [], sends: 0, lists: 0 };
     const ok = data => Response.json({ success: true, ...data });
     globalThis.HAEMA_LOCAL_CONNECTION = {
@@ -20,12 +20,15 @@ export async function checkHostDelivery(page) {
         switch (operation) {
           case 'storage.status': return ok({ connected: true, ...scope, jjums: [] });
           case 'memory.list': mock.lists++; return ok({ jjums: mock.self ? [{
-            jjumId: 'synthetic-user', jjumName: '사용자', type: 'person', facts: mock.synced ? [{ text: '스키를 좋아한다.' }] : []
+            jjumId: 'synthetic-user', jjumName: '사용자', type: '사용자 자아쩜',
+            editHistory: [{ introductionRevision: mock.source === 'stale' ? 1 : 2 }],
+            facts: mock.source ? [{ source: mock.source === 'other' ? 'conversation' : 'introduction',
+              text: mock.source === 'blank' ? '   ' : '스키를 좋아한다.' }] : []
           }] : [] });
           case 'introduction.get': return ok({ ...scope,
-            introduction: { text: '소개 원문 예시', displayName: '사용자', revision: 1, updatedAt: '2026-12-01T03:00:00.000Z' },
+            introduction: { text: '소개 원문 예시', displayName: '사용자', revision: 2, updatedAt: '2026-12-01T03:00:00.000Z' },
             userSelfJJum: { jjumId: 'synthetic-user', status: mock.synced ? 'synced' : 'pending',
-              syncedRevision: mock.synced ? 1 : 0, contentSynced: !!mock.synced } });
+              syncedRevision: mock.synced ? 2 : 0, contentSynced: !!mock.synced } });
           case 'introduction.save': mock.unsolicited = true; throw Error('Unexpected write');
           case 'conversation.usage': return ok({ conversationUsage: null });
           case 'host.list': return ok({ defaultMode: 'haema-only', hosts: globalThis.HAEMA_TEST_HOST.hosts,
@@ -62,9 +65,24 @@ export async function checkHostDelivery(page) {
   await ready();
   const input = page.locator('#userInput');
   const checked = () => page.locator('#apiKeyBtn').evaluate(node => node.classList.contains('is-connected'));
-  assert.equal(await checked(), false);
+  assert.equal(await checked(), true);
+  assert.match(await page.locator('#aiReplyStatus').innerText(), /AI 응답 미확인/);
   assert.equal(await page.locator('#topicSearch').count(), 0);
   assert.equal(await page.evaluate(() => 'conversationHints' in globalThis.HAEMA_CONVERSATION_SESSION), false);
+  const apiMarker = () => page.locator('#apiKeyBtn .tool-button-status').textContent();
+  const mode = setup => page.evaluate(value => {
+    globalThis.hostFixture.setup = value;
+    const app = globalThis.HAEMA_CONSOLE;
+    app.localConnectionState = globalThis.HAEMA_LOCAL_CONNECTION.status();
+    app.render();
+  }, setup);
+  assert.equal(await apiMarker(), '✅');
+  await mode(true);
+  assert.equal(await checked(), false);
+  assert.equal(await apiMarker(), '💾');
+  await mode(false);
+  assert.equal(await checked(), true);
+  assert.equal(await apiMarker(), '✅');
   await input.fill('hidden_fixture_text');
   await input.press('Enter');
   await page.waitForFunction(() => !!globalThis.hostFixture.release);
@@ -78,19 +96,22 @@ export async function checkHostDelivery(page) {
   await first.locator('summary').click();
   assert.match(await first.innerText(), /host\.conversation\.send · HTTP 503 · MODEL_UNAVAILABLE · 기록 UNAVAILABLE/);
   assert.match(await page.locator('.conversation-history').innerText(), /쩜 저장 결과 미확인/);
-  assert.equal(await checked(), false);
+  assert.equal(await checked(), true);
+  assert.match(await page.locator('#aiReplyStatus').innerText(), /AI 응답 미확인/);
   assert.equal(await page.locator('[data-test-host-role="assistant"]').count(), 0);
   await input.press('Enter');
   await ready();
   assert.equal(await input.inputValue(), '');
   assert.equal(await checked(), true);
+  assert.match(await page.locator('#aiReplyStatus').innerText(), /AI 답변 확인됨/);
   assert.equal(await page.locator('[data-test-host-role="assistant"]').count(), 1);
   assert.match(await page.locator('.conversation-history').innerText(), /기존 쩜 갱신 1개/);
   await input.fill('세 번째 문장');
   await input.press('Enter');
   await ready();
   assert.equal(await input.inputValue(), '');
-  assert.equal(await checked(), false);
+  assert.equal(await checked(), true);
+  assert.match(await page.locator('#aiReplyStatus').innerText(), /AI 응답 미확인/);
   assert.match(await page.locator('.host-diagnostic').last().textContent(), /HTTP 503 · UNKNOWN · 기록 UNKNOWN/);
   assert.equal(await page.evaluate(() => globalThis.hostFixture.sends), 3);
   assert.equal(await page.evaluate(() => globalThis.hostFixture.turns[1].text), '다음 문장');
@@ -109,9 +130,20 @@ export async function checkHostDelivery(page) {
   await page.waitForFunction(() => document.getElementById('introductionStatus')?.textContent.includes('아직 완료되지'));
   const introChecked = () => page.locator('#introductionBtn').evaluate(node => node.classList.contains('is-connected'));
   assert.equal(await introChecked(), false);
-  await page.evaluate(() => { globalThis.hostFixture.synced = true; });
-  await page.locator('#introductionReload').click();
-  await page.waitForFunction(() => document.getElementById('introductionStatus')?.textContent.includes('facts 1개'));
+  const reloadFacts = async source => {
+    await page.evaluate(value => Object.assign(globalThis.hostFixture, { synced: true, source: value }), source);
+    await page.locator('#introductionReload').click();
+    await page.waitForFunction(() => !document.getElementById('introductionReload')?.disabled);
+  };
+  for (const source of ['', 'blank', 'other', 'stale']) {
+    await reloadFacts(source);
+    assert.equal(await introChecked(), false);
+    assert.equal(await page.locator('#introductionBtn .tool-button-status').textContent(), '💾');
+    assert.match(await page.locator('#introductionStatus').innerText(),
+      !source || source === 'blank' ? /저장된 사실이 없어요/ : /사실을 확인하지 못했어요/);
+  }
+  await reloadFacts('introduction');
+  assert.match(await page.locator('#introductionStatus').innerText(), /자기소개에서 나온 사실 1개 확인/);
   assert.equal(await introChecked(), true);
   await page.locator('#modalIntroduction').fill('수정 중인 소개');
   await page.locator('#introductionReload').click();
