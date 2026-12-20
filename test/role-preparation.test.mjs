@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-03
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -207,4 +208,31 @@ test('completion during a settings write gets one readback after the write', asy
   await result.read;
   assert.deepEqual(f.operations, ['settings.status', 'settings.save', 'settings.status']);
   assert.deepEqual(f.log.map(entry => entry.args), [[message]]);
+});
+
+test('chat reflects only validated preparation changes for the current connection', async t => {
+  const f = fixture(t, pending);
+  const seen = [];
+  f.connection.subscribe(s => seen.push(s.rolePreparation));
+  await f.connection.start();
+  assert.equal(f.connection.status().rolePreparation, 'pending');
+  await f.status(active);
+  assert.equal(seen.at(-1), 'ready');
+  for (const rolePreparation of ['failed', 'pending', undefined, 'untrusted-text']) {
+    await f.status({ ...active, rolePreparation });
+    assert.equal(f.connection.status().rolePreparation,
+      ['failed', 'pending'].includes(rolePreparation) ? rolePreparation : 'unknown');
+  }
+  await f.status(active);
+  await f.status({ ...active, aiPaused: true });
+  assert.equal(f.connection.status().rolePreparation, 'unknown');
+  await f.status(active);
+  await f.connection.request('settings.save');
+  assert.equal(f.connection.status().rolePreparation, 'unknown');
+  assert.equal(f.connection.status().settingsUpdating, true);
+  await f.status(active);
+  assert.equal(f.connection.status().settingsUpdating, false);
+  assert.equal(f.connection.status().rolePreparation, 'ready');
+  f.connection.close();
+  assert.equal(f.connection.status().rolePreparation, 'unknown');
 });
