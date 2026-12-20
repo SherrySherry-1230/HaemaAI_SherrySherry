@@ -1756,9 +1756,7 @@ HAEMA_CONSOLE.refreshApiStatus = async function() {
             scope?.storageId === current?.storageId && scope?.storageRoot === current?.storageRoot;
     };
     try {
-        const response = await HAEMA_LOCAL_CONNECTION.request('settings.status');
-        if (!response.ok) throw new Error('AI 설정 상태를 확인하지 못했어요.');
-        const config = await response.json();
+        const config = await HAEMA_API_KEY_MODAL.readSettings();
         if (!stillCurrent()) return;
         this.apiStatusUnconfirmed = false;
         this.selfReviewSupported = config.introductionReview === true;

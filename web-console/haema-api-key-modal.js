@@ -117,21 +117,29 @@ function supportsCatalogue(provider) {
     return consoleRef?.apiModelCatalogue === true && ["openai", "anthropic", "google", "groq", "grok", "deepseek", "upstage", "openai-compatible"].includes(provider);
 }
 
-// Limit the whole read, including session recovery and response body decoding.
-async function withModelDeadline(controller, read) {
+// The deadline includes session recovery and reading the response body.
+const modelTimeout = "15초 동안 모델 응답이 없어요. 실행 창과 네트워크 연결을 확인하고 ‘모델 다시 조회’를 눌러 주세요.";
+const writeTimeout = "저장 결과를 확인하지 못했어요. API 연결 창을 다시 열어 현재 설정을 확인해 주세요.";
+async function withDeadline(controller, read, message = modelTimeout) {
     const signal = controller.signal;
     let timer;
     const cancelled = new Promise((_, reject) => {
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-        timer = setTimeout(() => controller.abort(safeError(
-            "15초 동안 모델 응답이 없어요. 실행 창과 네트워크 연결을 확인하고 ‘모델 다시 조회’를 눌러 주세요."
-        )), 15000);
+        timer = setTimeout(() => controller.abort(safeError(message)), 15000);
     });
     try {
         return await Promise.race([read(signal), cancelled]);
     } finally {
         clearTimeout(timer);
     }
+}
+
+function readSettings() {
+    return withDeadline(new AbortController(), async signal => {
+        const response = await requestLocal("settings.status", {}, { signal });
+        if (!response.ok) throw safeError("AI 설정 상태를 확인하지 못했어요.", response.status);
+        return response.json();
+    }, "현재 설정을 확인하지 못했어요. API 연결 창을 다시 열어 주세요.");
 }
 
 async function readModels(input, signal) {
@@ -711,7 +719,7 @@ async function saveApiKeyModal() {
 }
 
 async function validateProviderConnection(provider, apiKey, baseUrl, model, savedKeyStorageId) {
-    const models = await withModelDeadline(new AbortController(), signal =>
+    const models = await withDeadline(new AbortController(), signal =>
         readModels({ provider, apiKey, baseUrl, ...(savedKeyStorageId && { savedKeyStorageId }) }, signal));
     if (!models.some(item => item?.id === model)) {
         return { ok: false, message: "이 실행기의 AI 대화에서 선택한 모델을 사용할 수 없어요. 다른 대화 모델을 선택해 주세요." };
@@ -725,13 +733,28 @@ async function validateProviderConnection(provider, apiKey, baseUrl, model, save
 // 명시적인 성공 응답을 받은 뒤 선택한 프로필을 반영한다.
 async function saveConnectionSettings(keyItem) {
     invalidateAiConnection();
+    const controller = new AbortController();
+    const form = boundModalBodies.get(document.getElementById("modalBody"));
+    try {
+        return await withDeadline(controller, signal => sendSettings(keyItem, signal), writeTimeout);
+    } catch (error) {
+        // A lost acknowledgement is not proof the write failed. Never replay it.
+        if (controller.signal.aborted) {
+            form?.requireRecheck();
+            throw controller.signal.reason;
+        }
+        throw error;
+    }
+}
+
+async function sendSettings(keyItem, signal) {
     const response = await requestLocal("settings.save", {
         provider: keyItem.provider,
         model: keyItem.model,
         apiKey: keyItem.apiKey,
         baseUrl: keyItem.baseURL,
         ...(keyItem.savedKeyStorageId && { savedKeyStorageId: keyItem.savedKeyStorageId })
-    });
+    }, { signal });
 
     if (!response.ok) {
         throw safeError("실행 프로그램에 API 설정을 저장하지 못했어요.", response.status);
@@ -1154,7 +1177,8 @@ async function bindEvents() {
 
     let modelController = null;
     let modelState = "idle";
-    let listedModels = new Set();
+    const listedModels = new Set();
+    let unconfirmedWrite = false;
     const active = () => document.getElementById("modalBody") === modalBody &&
         (!consoleRef || consoleRef.modalMode === "apiKey" && consoleRef.modalData === draft);
     const draft = consoleRef?.modalData;
@@ -1174,7 +1198,7 @@ async function bindEvents() {
     }
 
     function canSave() {
-        if (!active() || !isReady() || profileActionBusy) return false;
+        if (!active() || !isReady() || profileActionBusy || unconfirmedWrite) return false;
         const snapshot = connectionSnapshot();
         if (!canDiscover(snapshot) || safeBaseUrl(snapshot.baseUrl) === null) return false;
         if (manualModel && snapshot.savedKey && !snapshot.apiKey) return false;
@@ -1228,7 +1252,7 @@ async function bindEvents() {
         connectionStatus.textContent = "모델 목록을 조회하고 있어요. 최대 15초 걸려요.";
         syncControls();
         try {
-            const models = await withModelDeadline(controller, async signal => {
+            const models = await withDeadline(controller, async signal => {
                 const { provider, baseUrl } = snapshot;
                 let { apiKey } = snapshot;
                 const catalogue = supportsCatalogue(provider);
@@ -1341,7 +1365,7 @@ async function bindEvents() {
     modalBody.addEventListener("input", markEdited);
     modalBody.addEventListener("change", markEdited);
     next.addEventListener("click", () => {
-        if (!unsavedEdits && !profileActionBusy && isReady() && confirmedProfile()) consoleRef.openIntroduction(true);
+        if (!unconfirmedWrite && !unsavedEdits && !profileActionBusy && isReady() && confirmedProfile()) consoleRef.openIntroduction(true);
     });
 
     function sync() {
@@ -1367,11 +1391,12 @@ async function bindEvents() {
             }
             apiKeyInput.placeholder = !formEdited && mask ? mask : "API 키 입력";
         }
+        if (unconfirmedWrite) summary = writeTimeout;
         if (currentSettings.textContent !== summary) currentSettings.textContent = summary;
-        next.hidden = !profile || unsavedEdits;
+        next.hidden = !profile || unsavedEdits || unconfirmedWrite;
         next.disabled = !profile || profileActionBusy;
         for (const button of modalBody.querySelectorAll(".saved-key-actions button")) {
-            button.disabled = profileActionBusy || !available;
+            button.disabled = profileActionBusy || !available || unconfirmedWrite;
         }
         if (!available) {
             modelGroup.hidden = true;
@@ -1417,7 +1442,12 @@ async function bindEvents() {
         connectionStatus.textContent = message;
         syncControls();
     }
-    boundModalBodies.set(modalBody, { scope, isReady, active, canSave, sync, cancelLookup, rejectSelection, markSaved() {
+    function requireRecheck() {
+        if (!active()) return;
+        unconfirmedWrite = true;
+        sync();
+    }
+    boundModalBodies.set(modalBody, { scope, isReady, active, canSave, sync, cancelLookup, rejectSelection, requireRecheck, markSaved() {
         if (!active()) return;
         unsavedEdits = false;
         formEdited = false;
@@ -1439,6 +1469,7 @@ return {
     setConsole,
     safeBaseUrl,
     displayMaskedKey,
+    readSettings,
     confirmedProfile,
     captureAiConnection,
     confirmAiConnection,

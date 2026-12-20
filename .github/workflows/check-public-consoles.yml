@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          ref: 586ad3dfdd84896275a8a44c7d6b1adc74254009
+          ref: 7159b570d384f5580efc2f695b0d20e608da4f54
           path: .candidate
           persist-credentials: false
       - uses: actions/setup-node@v6

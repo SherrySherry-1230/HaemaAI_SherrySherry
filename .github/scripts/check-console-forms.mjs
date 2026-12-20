@@ -20,6 +20,10 @@ export async function checkConsoleForms(page) {
         switch (operation) {
           case 'storage.status': return json({ connected: true, ...scope, jjums: [] });
           case 'storage.pick': return json({ cancelled: true });
+          case 'settings.save': {
+            mock.submissions = (mock.submissions || 0) + 1;
+            return new Promise(() => {});
+          }
           case 'settings.status': return json({ configured: false, modelCatalogue: mock.catalogue });
           case 'introduction.get': return json({ ...scope, success: true,
             introduction: { text: '', displayName: '사용자', revision: 0, updatedAt: null } });
@@ -35,7 +39,7 @@ export async function checkConsoleForms(page) {
           }
           case 'conversation.usage': return json({ success: true, conversationUsage: null });
           case 'memory.list': return json({ success: true, jjums: [] });
-          default: mock.unexpected.push(operation); throw new Error('Unexpected operation in a read-only fixture');
+          default: mock.unexpected.push(operation); throw new Error('Unexpected operation in a synthetic fixture');
         }
       }
     };
@@ -97,6 +101,22 @@ export async function checkConsoleForms(page) {
   assert.ok(await save.isDisabled());
   await model.fill('fixture-model');
   assert.ok(await save.isEnabled());
+  // Accelerate only the acknowledgement deadline for the deliberately silent mock.
+  await page.evaluate(() => {
+    const schedule = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...args) => {
+      if (ms === 15000) {
+        globalThis.setTimeout = schedule;
+        return schedule(fn, 200, ...args);
+      }
+      return schedule(fn, ms, ...args);
+    };
+  });
+  await save.click();
+  await page.locator('[data-dialog-action="confirm"]').click();
+  assert.ok(await save.isDisabled());
+  await page.locator('#currentApiSettings').filter({ hasText: '저장 결과를 확인하지 못했어요' }).waitFor();
+  assert.equal(await page.evaluate(() => globalThis.formFixture.submissions), 1);
   await close();
 
   await page.evaluate(() => globalThis.HAEMA_CONSOLE.openCreateModal());
