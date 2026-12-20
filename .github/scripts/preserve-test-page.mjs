@@ -18,10 +18,20 @@ if (commit !== publishedCommit) throw new Error('Review the new test release bef
 
 const builder = await import(pathToFileURL(join(source, 'scripts/build-thunder-page.mjs')).href);
 const names = await builder.approvedSiteFiles();
-// main owns the deployment. Keep the published builder, network rules and installers pinned.
+// Verify the published base before applying the reviewed UI and installer catalog.
 // The reviewed UI inputs are data only. Never import a second release's build scripts.
 const reviewedUI = '7159b570d384f5580efc2f695b0d20e608da4f54';
-const reviewedManifest = 'd45ece435828997a2ad72b0f192b03f2bbedd1e5fdcd79cacc31db1d718b822a';
+const reviewedManifest = '82ea28fefa2007c2230866372bcaf2b2788258df42ad42afe6b05c78531e34cc';
+const reviewedInstallers = {
+  "macos": {
+    "fileName": "haema-ai-thunder-test-macos-20261220.zip",
+    "sha256": "8679fcaf9f43065f47afc0bddc6b7d5bf715c4c1caec859255e32ee8cbc2e57c"
+  },
+  "windows": {
+    "fileName": "haema-ai-thunder-test-windows-x64-20261220.zip",
+    "sha256": "ed92296e19055700127105393d842225ea42d5ea6e3cb0af08fbea8c3a6e7192"
+  }
+};
 const uiFiles = new Set([
   'index.html',
   'web-console/haema-entry.js',
@@ -47,7 +57,7 @@ async function assemble(withUI, expected) {
       else if (withUI && uiFiles.has(name)) await writeFile(target, git('show', reviewedUI + ':' + name));
       else await copyFile(join(source, name), target);
     }
-    await builder.buildThunderPage(stage);
+    await builder.buildThunderPage(stage, withUI ? { installers: reviewedInstallers } : {});
     const isolated = join(stage, builder.TEST_DIRECTORY);
     // The published Pages archive excludes hidden files.
     await rm(join(isolated, '.nojekyll'));

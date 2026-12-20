@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-16
 import assert from 'node:assert/strict';
@@ -40,12 +41,12 @@ test('only the published release and independently listed assets can provide dow
 
 const officialAssets = [
   {
-    name: 'haema-ai-windows-x64-20261216.zip',
-    digest: 'sha256:111a978f35c6d2aeb1c455241e58595acb2391528a22a5e0273fb1f52e2ac92c',
+    name: 'haema-ai-windows-x64-20261220.zip',
+    digest: 'sha256:e16afffe4cdd1eb39dc9a383d87f775db5ee4cf2f46fa6458d87783a12ae8a72',
   },
   {
-    name: 'haema-ai-macos-20261216.zip',
-    digest: 'sha256:ff968e8dbfbb3e32f432f4047289cc39f82d3e41bcbd956e08f71efabcc5ed9e',
+    name: 'haema-ai-macos-20261220.zip',
+    digest: 'sha256:8d17676669bf97f700d3edfa444e2c242f0af606eec54186e5a5e07065a1ee03',
   },
 ].map(asset => ({
   ...asset, state: 'uploaded', size: 1234,
