@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-11-30
 // @editedBy YAONG1230 2026-11-30: finish optional introduction during onboarding.
 // @editedBy SherrySherry 2026-11-19
@@ -58,6 +59,22 @@
         if (isOpen(consoleApp, record)) refresh(consoleApp, record);
         if (isCurrent(consoleApp, record)) consoleApp.render();
     }
+    function selfStatus(consoleApp, record) {
+        if (!record.loaded || !isCurrent(consoleApp, record) || !record.serverText.trim()) return null;
+        const bound = record.binding;
+        const listed = consoleApp.memoryListStatus === 'ready' && bound?.jjumId &&
+            consoleApp.allJJums?.find(item => item.jjumId === bound.jjumId);
+        const confirmed = !!listed && bound.status === 'synced' && bound.contentSynced === true;
+        const label = record.pendingRetry ? '사용자 쩜 반영 대기' : confirmed ? '사용자 쩜 반영 확인' :
+            bound?.jjumId && !listed ? '목록에서 사용자 쩜 확인 필요' : '사용자 쩜 내용 반영 미확인';
+        const facts = listed && Array.isArray(listed.facts)
+            ? ' · facts ' + listed.facts.filter(item => typeof item?.text === 'string' && item.text.trim()).length + '개' : '';
+        return { confirmed, label, detail: '자기소개 저장됨 · ' + label + facts };
+    }
+    function statusForJJum(consoleApp, id) {
+        const record = currentRecord(consoleApp);
+        return id && record.binding?.jjumId === id ? selfStatus(consoleApp, record)?.label : null;
+    }
     function message(consoleApp, record) {
         if (!record.scope || !identified(consoleApp, record)) return '저장소를 연결한 뒤 자기소개를 저장할 수 있어요. 입력은 이 탭에 보관해요.';
         if (!isCurrent(consoleApp, record)) return '연결된 저장소가 바뀌었어요. 입력은 이전 저장소의 초안으로 보관해요.';
@@ -69,6 +86,10 @@
         const detail = record.error || record.notice;
         if (record.pendingRetry) return '자기소개와 호칭은 저장됐지만 자아쩜 반영은 아직 완료되지 않았어요. ' +
             (detail || '저장된 내용으로 다시 반영할 수 있어요.');
+        if (!record.error && !record.dirty) {
+            const state = selfStatus(consoleApp, record);
+            if (state) return state.detail + (detail ? ' · ' + detail : '');
+        }
         return detail || (consoleApp.introductionOnboarding ? '자기소개는 선택 사항이에요. 비워 두고 완료해도 돼요.'
             : '이름이나 원하는 호칭, 기억해 줬으면 하는 내용을 자유롭게 적어주세요.');
     }
@@ -100,6 +121,7 @@
         record.serverText = saved.text;
         record.displayName = saved.displayName;
         record.revision = saved.revision;
+        record.binding = result.userSelfJJum || null;
         record.loaded = true;
         // Each new introduction increases revision by one. A pending GET can
         // therefore restore the original request after a reload without storing
@@ -116,7 +138,7 @@
             record.notice += ' 쩜 목록을 불러오지 못했어요. 저장된 소개 다시 확인을 눌러 목록을 다시 불러올 수 있어요.';
         }
     }
-    async function load(consoleApp, record) {
+    async function load(consoleApp, record, reloadList = false) {
         if (record.loading || record.saving || !identified(consoleApp, record)) return;
         record.loading = true;
         record.attempted = true;
@@ -141,7 +163,7 @@
                 preserveDraft(record, true);
             }
             record.notice = record.dirty ? '저장된 소개를 확인했어요. 작성 중인 입력은 유지했으며, 저장하면 이 내용으로 갱신돼요.' : '';
-            if (wasPending && result.userSelfJJum?.status === 'synced') record.listNeedsRefresh = true;
+            if (reloadList || (wasPending && result.userSelfJJum?.status === 'synced')) record.listNeedsRefresh = true;
             await refreshSavedJJum(consoleApp, record);
         } catch (error) {
             record.loaded = false;
@@ -160,10 +182,12 @@
             Promise.resolve().then(() => load(consoleApp, record));
         }
         const hasIntroduction = record.serverText.trim().length > 0;
-        const unconfirmed = !hasIntroduction && (consoleApp.storageStatusUnconfirmed || consoleApp.apiStatusUnconfirmed ||
+        const state = selfStatus(consoleApp, record);
+        const confirmed = !!state?.confirmed && consoleApp.canUseIntroduction();
+        const unconfirmed = !confirmed && (hasIntroduction || consoleApp.storageStatusUnconfirmed || consoleApp.apiStatusUnconfirmed ||
             (consoleApp.canUseIntroduction() && !record.loaded));
         const label = hasIntroduction ? '👤: ' + record.displayName : unconfirmed ? '👤: 확인 필요' : '👤: 자신을 소개해주세요';
-        return '<button class="tool-button introduction-button' + (hasIntroduction ? ' is-connected' : '') + '" id="introductionBtn" type="button" data-unconfirmed="' + Boolean(unconfirmed) + '" aria-haspopup="dialog" title="' + consoleApp.escapeHtml(label) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover has-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-connected-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-label">' + consoleApp.escapeHtml(label) + '</span></button>';
+        return '<button class="tool-button introduction-button' + (confirmed ? ' is-connected' : '') + '" id="introductionBtn" type="button" data-unconfirmed="' + Boolean(unconfirmed) + '" aria-haspopup="dialog" title="' + consoleApp.escapeHtml(state?.detail || label) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover has-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/introduction-connected-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-label">' + consoleApp.escapeHtml(label) + '</span></button>';
     }
     function open(consoleApp, onboarding = false) {
         const record = currentRecord(consoleApp);
@@ -206,7 +230,7 @@
             preserveDraft(record, !record.dirty);
             refresh(consoleApp, record);
         });
-        document.getElementById('introductionReload')?.addEventListener('click', () => load(consoleApp, record));
+        document.getElementById('introductionReload')?.addEventListener('click', () => load(consoleApp, record, true));
         document.getElementById('introductionRetry')?.addEventListener('click', () => {
             if (record.pendingRetry) save(consoleApp, true);
         });
@@ -244,8 +268,8 @@
             record.dirty = record.text !== record.serverText;
             record.notice = record.dirty ? '작성 중인 입력은 유지했어요.' :
                 record.pendingRetry ? '' : result.userSelfJJum?.contentSynced === true
-                    ? '자기소개를 자아쩜에 반영했어요. 다음 호스트 대화에서 소개 속 기억을 확인해요.'
-                    : '자기소개가 저장됐어요.';
+                    ? '소개 속 다른 주제는 호스트 대화에서 따로 처리해요.'
+                    : '';
             preserveDraft(record, !record.dirty);
             if (result.ok && result.userSelfJJum?.status === 'synced') {
                 record.listNeedsRefresh = true;
@@ -279,5 +303,5 @@
             void load(consoleApp, record);
         }
     }
-    global.HAEMA_INTRODUCTION_MODAL = { button, open, render, bind, save, hasSaved, retryLoad };
+    global.HAEMA_INTRODUCTION_MODAL = { button, open, render, bind, save, hasSaved, retryLoad, statusForJJum };
 })(window);

@@ -636,7 +636,8 @@ HAEMA_CONSOLE.switchChatHost = function(value) {
         this.incrementalUsageTimer = null;
     }
     this.activeMobilePanel = 'chat';
-    if (this.selectedTestHost) this.activateTestHost();
+    // A changed scope activates the host after render has reset the previous session.
+    if (this.selectedTestHost && JSON.stringify(scope) === JSON.stringify(this.activeConversationScope)) this.activateTestHost();
     this.render();
     if (!this.selectedTestHost) {
         // Returning from a host preserves text typed before the memory session handshake.
@@ -739,6 +740,7 @@ HAEMA_CONSOLE.hostMemorySummary = function(memory) {
     const intro = memory.introduction;
     if (intro) {
         if (count(intro.storedCount)) parts.push(`자기소개에서 반영한 쩜 ${intro.storedCount}개`);
+        if (intro.status === 'pending') parts.push('자기소개 속 기억 처리 대기');
         if (intro.tooLong) {
             parts.push('자기소개 원문은 저장됐어요. 소개가 길어 기억 추출을 마치지 못했어요. 기억에 반영할 내용을 짧게 정리해 다시 저장해 주세요.');
         } else if (intro.status === 'partial' || intro.status === 'failed') {
@@ -1160,7 +1162,9 @@ HAEMA_CONSOLE.renderJJumDetails = function(jjum) {
     const reviewTime = reviewedAt && Number.isFinite(reviewedAt.getTime())
         ? reviewedAt.toLocaleString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }) : null;
     const statusLabels = { active: '활성', resting: '휴면', archived: '보관', merged: '병합' };
+    const selfStatus = globalThis.HAEMA_INTRODUCTION_MODAL?.statusForJJum?.(this, jjum.jjumId);
     const details = [
+        ['introduction', selfStatus],
         ['jjumPower', power ?? '미계산'],
         ...memoryAccessFields(jjum, this.getConversationScope()?.ownerId),
         ...layaReviewFields(tag),
@@ -1179,7 +1183,9 @@ HAEMA_CONSOLE.renderJJumDetails = function(jjum) {
                 escape(typeof value === 'object' ? JSON.stringify(value) : value) + '</dd>').join('') + '</dl></section>'
         : '';
     return '<dl class="jjum-detail-fields">' + details.filter(([, value]) => value != null && value !== '')
-        .map(([label, value]) => '<dt>' + label + '</dt><dd' + (label === 'jjumPower' && power !== null ? ' title="' + power + '"' : '') + '>' + escape(value) + '</dd>').join('') + '</dl>' + typeDetails;
+        .map(([label, value]) => '<dt>' + label + '</dt><dd' + (label === 'jjumPower' && power !== null ? ' title="' + power + '"' : '') + '>' + escape(value) + '</dd>').join('') + '</dl>' + (selfStatus
+            ? '<button type="button" class="conversation-retry" data-action="introduction">저장된 자기소개 확인</button>'
+            : '') + typeDetails;
 };
 
 // Display only the progress of submitted turns in the selected storage, host and conversation.
@@ -1553,6 +1559,7 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
             event.stopPropagation();
             const id = element.closest("[data-jjum-id]")?.dataset.jjumId;
             if (element.dataset.action === "toggle") this.toggleJJum(id);
+            if (element.dataset.action === "introduction") this.openIntroduction();
             if (element.dataset.action === "edit") this.openEditModal(id);
             if (element.dataset.action === "hide") this.confirmDelete(id);
         });
@@ -3162,7 +3169,7 @@ HAEMA_CONSOLE.renderIntroductionButton = function() {
     const name = label.textContent.replace(/^👤\s*:\s*/, '');
     const connected = button.classList.contains('is-connected');
     label.outerHTML = this.renderToolbarContent('👤', connected ? '③ 자기소개 · ' + name : '③ 자기소개', unconfirmed ? null : connected);
-    button.setAttribute('aria-label', '③ 자기소개 · ' + name + (unconfirmed ? ', 확인 필요' : connected ? ', 저장됨' : ', 미설정'));
+    button.setAttribute('aria-label', '③ 자기소개 · ' + (button.title || name) + (unconfirmed ? ', 확인 필요' : connected ? ', 저장됨' : ', 미설정'));
     return template.innerHTML;
 };
 

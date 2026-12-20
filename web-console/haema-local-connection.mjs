@@ -193,13 +193,14 @@ export function createConsoleConnection(options = {}) {
       // A single local URL serves multiple operations. Log only allowlisted, non-content fields.
       const kind = ['host.list', 'host.status', 'host.input.snapshot', 'host.conversation.get',
         'host.conversation.send', 'conversation.process', 'conversation.usage', 'models.list',
-        'settings.status', 'settings.save', 'settings.ai-state', 'memory.list', 'storage.status'].includes(operation)
+        'settings.status', 'settings.save', 'settings.ai-state', 'memory.list', 'storage.status',
+        'introduction.get', 'introduction.save', 'introduction.review'].includes(operation)
         ? operation : 'other';
       const code = value?.error?.code ?? value?.code;
       const reason = ['AI_SETUP_REQUIRED', 'AI_NOT_CONFIGURED', 'SESSION_UNAVAILABLE', 'UNAVAILABLE',
         'LOCAL_WEB_ACCESS_UNAVAILABLE', 'SERVICE_PREPARATION_UNAVAILABLE', 'MODEL_ACCESS_DENIED',
         'MODEL_REQUEST_REJECTED', 'MODEL_UNAVAILABLE', 'MODEL_LIMIT_REACHED', 'HOST_MODEL_FAILED',
-        'HOST_MEMORY_PROCESSING_FAILED', 'MEMORY_RESPONSE_INVALID'].includes(code) ? code : 'UNKNOWN';
+        'HOST_MEMORY_PROCESSING_FAILED', 'MEMORY_RESPONSE_INVALID', 'INTRODUCTION_USER_JJUM_PENDING'].includes(code) ? code : 'UNKNOWN';
       console.warn('[해마.ai]', kind, 'HTTP 503', reason);
     }
     if (operation === 'settings.status') {
