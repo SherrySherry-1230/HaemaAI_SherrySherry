@@ -48,6 +48,7 @@ try {
     assert.equal(page.url(), site + route);
     assert.equal(await page.locator('#apiKeyBtn.is-connected, #introductionBtn.is-connected').count(), 0);
     assert.notEqual(await page.locator('#apiKeyBtn .tool-button-status').textContent(), '✅');
+    assert.equal(await page.locator('#haemaMount').count(), 0);
     assert.deepEqual(errors, []);
     console.log(name, 'console booted');
 
@@ -103,7 +104,7 @@ try {
         }
       }
       count(36);
-      const quiet = !next && !node.querySelector('#topicAlerts');
+      const quiet = !next && node.hidden && !node.textContent.trim() && !node.querySelector('#topicAlerts');
       count(37);
       const off = node.querySelector('#topicAlerts')?.getAttribute('aria-pressed') === 'false';
       busy = true;
