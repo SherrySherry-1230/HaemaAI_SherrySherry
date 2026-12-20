@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-21
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-14
@@ -660,12 +661,15 @@ HAEMA_CONSOLE.sendTestHostMessage = async function() {
     const input = document.getElementById('userInput');
     const host = globalThis.HAEMA_TEST_HOST;
     if (!input || this.isComposing || !this.isConversationReady() ||
-        host.state.loading || host.state.sending || !host.state.ready || !input.value.trim()) return;
+        host.state.loading || host.state.uncertain || !host.state.ready || !input.value.trim()) return;
     host.setDraft(input.value);
     this.showTyping('');
     this.pendingConversationScroll = true;
     this.clearTopicPrompt();
-    await host.send(input.value);
+    const result = host.send(input.value);
+    const editor = document.getElementById('userInput');
+    if (editor && editor.dataset.editor === this.chatEditorKey()) editor.focus({ preventScroll: true });
+    await result;
 };
 
 HAEMA_CONSOLE.aiReplyLabel = function() {
@@ -694,6 +698,10 @@ HAEMA_CONSOLE.renderTestHostControls = function() {
     const action = canCheck ? '대화·API 상태 확인' : '대화 상태 확인';
     let controls = '<button type="button" class="conversation-retry" id="testHostReload"' +
         (checking || host.refreshing || host.submitting ? ' disabled' : '') + '>' + action + '</button>';
+    if (host.queuePaused && host.queue?.length && !host.sending && !host.uncertain) {
+        controls += '<button type="button" class="conversation-retry" id="testHostResume"' +
+            (!host.ready || host.refreshing ? ' disabled' : '') + '>대기 메시지 보내기 (' + host.queue.length + ')</button>';
+    }
     if (host.uncertain) controls += '<button type="button" class="conversation-retry" id="testHostRetry">같은 요청 다시 확인·전송</button>';
     if (this.selectedTestHost === 'schedule' && host.scope && !globalThis.HAEMA_TEST_HOST.calendarRequest()) {
         controls += '<button type="button" class="conversation-retry" id="calendarSettings" aria-expanded="' +
@@ -760,7 +768,8 @@ HAEMA_CONSOLE.hostMemorySummary = function(memory) {
     if (memory.draftCount === 0) parts.push('추출된 후보 0개');
     if (count(memory.rejectedDraftCount) && memory.rejectedDraftCount > 0) parts.push(`저장하지 못한 후보 ${memory.rejectedDraftCount}개`);
     if (count(memory.failedSummaries) && memory.failedSummaries > 0) parts.push(`요약 실패 ${memory.failedSummaries}건`);
-    if (memory.status === 'partial' && !memory.failedSummaries && !memory.rejectedDraftCount) parts.push('일부 처리 미완료');
+    if (count(memory.pending) && memory.pending > 0) parts.push(`저장 보류 ${memory.pending}건`);
+    if (memory.status === 'partial' && !memory.pending && !memory.failedSummaries && !memory.rejectedDraftCount) parts.push('일부 처리 미완료');
     const intro = memory.introduction;
     if (intro) {
         if (count(intro.storedCount)) parts.push(`자기소개에서 반영한 쩜 ${intro.storedCount}개`);
@@ -778,8 +787,11 @@ HAEMA_CONSOLE.renderTestHostHistory = function() {
     const host = globalThis.HAEMA_TEST_HOST.state;
     const byId = new Map((host.records || []).map(turn => [turn.turnId, turn]));
     const lastTerminal = host.records?.findLast(turn => turn.state !== 'pending');
-    const turns = host.pending && !host.records?.some(turn => turn.turnId === host.pending.turnId)
-        ? [...host.turns, { role: 'user', content: host.pending.text }] : host.turns;
+    const delivered = host.pending && !host.records?.some(turn => turn.turnId === host.pending.turnId)
+        ? [...host.turns, { role: 'user', content: host.pending.text, turnId: host.pending.turnId }] : host.turns;
+    const turns = delivered.concat((host.queue || []).map(item => ({
+        role: 'user', content: item.text, turnId: item.turnId, queued: true
+    })));
     const diagnostic = text => text ? '<details class="message-meta host-diagnostic"><summary>처리 진단</summary><code>' +
         this.escapeHtml(text) + '</code></details>' : '';
     return turns.map(turn => {
@@ -794,9 +806,10 @@ HAEMA_CONSOLE.renderTestHostHistory = function() {
                 (memory || '<p class="message-meta">이번 메시지의 쩜 저장 결과 미확인</p>') + diagnostic(turn.diagnostic);
         }
         const user = turn.role === 'user';
+        const waiting = turn.queued ? '<p class="message-meta">' + (host.queuePaused ? '전송 보류' : '전송 대기') + '</p>' : '';
         return '<div class="message-row ' + (user ? 'user' : 'test-host-reply') + '" role="group" aria-label="' +
             (user ? '사용자' : '호스트') + '" data-test-host-role="' + (user ? 'user' : 'assistant') +
-            '"><div class="message-stack"><div class="message-bubble">' + this.escapeHtml(turn.content) + (user ? this.submittedRecall(turn.turnId) : '') + '</div>' + memory + '</div></div>';
+            '"><div class="message-stack"><div class="message-bubble">' + this.escapeHtml(turn.content) + (user ? this.submittedRecall(turn.turnId) : '') + '</div>' + waiting + memory + '</div></div>';
     }).join('') + diagnostic(globalThis.HAEMA_TEST_HOST.pendingDiagnostic?.()) + this.renderScheduleCalendar(host) + (host.status ? '<p class="message-meta" role="status">' + this.escapeHtml(host.status) + '</p>' : '') +
         (host.memoryNotice ? '<p class="message-meta" role="status">' + this.escapeHtml(host.memoryNotice) + '</p>' : '');
 };
@@ -1585,6 +1598,11 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
         if (host.memoryNotice) await this.refreshHostMemoryList(host, true);
         if (same()) await globalThis.HAEMA_INTRODUCTION_MODAL?.refreshSavedName?.(this);
     });
+    document.getElementById('testHostResume')?.addEventListener('click', () => {
+        if (!this.isConversationReady()) return this.handleInputAreaClick();
+        globalThis.HAEMA_TEST_HOST.resumeQueue();
+        document.getElementById('userInput')?.focus({ preventScroll: true });
+    });
     document.getElementById('testHostRetry')?.addEventListener('click', () => this.isConversationReady() ? globalThis.HAEMA_TEST_HOST.retry() : this.handleInputAreaClick());
     document.getElementById('calendarSettings')?.addEventListener('click', () => {
         this.pendingConversationScroll = !globalThis.HAEMA_TEST_HOST.state.calendarSettingsOpen;
@@ -1717,6 +1735,7 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
             if (this.isComposing && this.selectedTestHost) {
                 if (userInput.dataset?.editor && userInput.dataset.editor !== this.chatEditorKey()) return;
                 globalThis.HAEMA_TEST_HOST.observeComposition(e.target.value);
+                this.updateInputAvailability();
                 this.showTyping(e.target.value);
             } else if (!this.isComposing) this.handleInput(e.target.value);
         });
@@ -1872,7 +1891,7 @@ HAEMA_CONSOLE.updateInputAvailability = function() {
     if (!!this.selectedTestHost) {
         const host = globalThis.HAEMA_TEST_HOST.state;
         const send = document.getElementById('sendBtn');
-        if (send) send.disabled = !isReady || host.loading || host.sending || !host.ready || !userInput.value.trim();
+        if (send) send.disabled = !isReady || host.loading || host.uncertain || !host.ready || !userInput.value.trim();
         return;
     }
     const sendBtn = document.getElementById("sendBtn");

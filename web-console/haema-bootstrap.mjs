@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-21
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-14
@@ -48,7 +49,7 @@ globalThis.HAEMA_RECONNECT_LOCAL = () => {
 };
 import { conversationSession } from "./haema-conversation-session.js?v=20261220-test-chat";
 globalThis.HAEMA_CONVERSATION_SESSION = conversationSession;
-const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20261220-test-mounted", "web-console/haema-incremental-client.js?v=1", "web-console/haema-incremental-controller.js?v=20261130-memory-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20261220-test-mounted", "web-console/haema-test-host.js?v=20261220-test-mounted", "web-console/haema-seon.js?v=20261202", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20261221-test-connection", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20261221-test-connection"];
+const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20261220-test-mounted", "web-console/haema-incremental-client.js?v=1", "web-console/haema-incremental-controller.js?v=20261130-memory-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20261220-test-mounted", "web-console/haema-test-host.js?v=20261221-test-chat-queue", "web-console/haema-seon.js?v=20261202", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20261221-test-chat-queue", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20261221-test-connection"];
 for (const source of scripts) {
     await new Promise((resolve, reject) => {
         const script = document.createElement('script');

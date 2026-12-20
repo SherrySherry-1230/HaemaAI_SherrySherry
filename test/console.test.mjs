@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-21
 // @editedBy SherrySherry 2026-12-19
 import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
@@ -192,4 +193,95 @@ test('a stale store check cannot hide a verified connection or reveal a local pa
   assert.doesNotMatch(detail.textContent, /private-folder/);
   assert.deepEqual(update({ recovering: true }), ['checking', '쩜통 다시 연결 중']);
   assert.deepEqual(update({ recovering: false, connection: 'disconnected', firstFailure: { stage: 'resume' } }), ['error', '웹콘솔 연결 실패']);
+});
+
+async function hostFixture(t, store = new Map()) {
+  const source = await readFile(new URL('../web-console/haema-test-host.js', import.meta.url), 'utf8');
+  const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  const calls = [], turns = [], scope = { storageId: 'fixture', ownerId: 'demo' };
+  const ok = value => Response.json({ success: true, ...value });
+  let host, revision = 1;
+  const context = {
+    crypto, Response, AbortSignal, setTimeout, clearTimeout, window: {}, localStorage: storage, sessionStorage: storage,
+    HAEMA_API_KEY_MODAL: {
+      beginReplyCheck() { revision++; },
+      captureAiConnection: () => ({ revision, profile: { provider: 'fixture', model: 'sample' } })
+    },
+    HAEMA_LOCAL_CONNECTION: {
+      status: () => ({ connection: 'connected', aiReady: true }),
+      request(operation, input) {
+        if (operation === 'host.list') return ok({ defaultMode: 'haema-only', hosts: host.hosts,
+          modes: [{id:'haema-only',name:'local',hostReply:false},{id:'host',name:'chat',hostReply:true}] });
+        if (operation === 'host.status') return ok({ ...input, ready: true });
+        if (operation === 'host.conversation.get') return ok({ ...input, turns });
+        assert.equal(operation, 'host.conversation.send');
+        return new Promise(resolve => {
+          calls.push({ input, finish(state = 'complete') {
+            turns.push({turnId: input.turnId, text: input.text, state, reply: {text: 'ok'}});
+            resolve(ok({ ...input, turns }));
+          } });
+        });
+      }
+    }
+  };
+  runInNewContext(source, context);
+  host = context.window.HAEMA_TEST_HOST;
+  t.after(() => host.reset());
+  await new Promise(resolve => host.activate(scope, 'friend', () => {
+    if (host.state.ready && !host.state.loading) resolve();
+  }));
+  return { host, calls, store, changeProfile: () => revision++, send(text) { host.setDraft(text); return host.send(text); } };
+}
+
+test('host turns wait in order while a new draft stays editable', async t => {
+  const { host, calls, send } = await hostFixture(t);
+  const first = send('하나');
+  await send('둘');
+  await send('셋');
+  host.setDraft('다음 글');
+  assert.equal(calls.length, 1);
+  calls[0].finish();
+  await first;
+  assert.equal(calls[1].input.text, '둘');
+  calls[1].finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls[2].input.text, '셋');
+  calls[2].finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(new Set(calls.map(x => x.input.turnId)).size, 3);
+  assert.equal(host.state.queue.length, 0);
+  assert.equal(host.state.draft, '다음 글');
+  assert.equal(host.state.sending, false);
+});
+
+test('a failed reply holds the queue across reload until explicit resume', async t => {
+  const f = await hostFixture(t);
+  const first = f.send('하나');
+  await f.send('둘');
+  f.host.setDraft('수정 중');
+  const id = f.host.state.queue[0].turnId;
+  f.calls[0].finish('failed');
+  await first;
+  assert.equal(f.calls.length, 1);
+  f.host.reset();
+  const restored = await hostFixture(t, f.store);
+  assert.equal(restored.calls.length, 0);
+  assert.equal(restored.host.state.queuePaused, true);
+  const done = restored.host.resumeQueue();
+  assert.equal(restored.calls[0].input.turnId, id);
+  restored.calls[0].finish();
+  await done;
+  assert.equal(restored.host.state.draft, '수정 중');
+});
+
+test('a settings change never automatically forwards queued text to another profile', async t => {
+  const f = await hostFixture(t);
+  const first = f.send('하나');
+  await f.send('둘');
+  f.changeProfile();
+  f.calls[0].finish();
+  await first;
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.host.state.queuePaused, true);
+  assert.equal(f.host.state.queue[0].text, '둘');
 });
