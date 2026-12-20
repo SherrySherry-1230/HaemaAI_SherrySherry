@@ -685,13 +685,23 @@ HAEMA_CONSOLE.renderMountNotice = function() {
 HAEMA_CONSOLE.renderTestHostControls = function() {
     const host = globalThis.HAEMA_TEST_HOST.state;
     const name = globalThis.HAEMA_TEST_HOST.hosts.find(item => item.id === this.selectedTestHost)?.name || '';
-    let controls = '<button type="button" class="conversation-retry" id="testHostReload">대화 상태 확인</button>';
+    const checking = this.modelRead?.host === host && this.modelRead.pending;
+    const canCheck = this.apiModelCatalogue && !!this.confirmedApiProfile?.maskedKey && this.isConversationReady();
+    const action = canCheck ? '대화·API 상태 확인' : '대화 상태 확인';
+    let controls = '<button type="button" class="conversation-retry" id="testHostReload"' +
+        (checking || host.refreshing || host.submitting ? ' disabled' : '') + '>' + action + '</button>';
     if (host.uncertain) controls += '<button type="button" class="conversation-retry" id="testHostRetry">같은 요청 다시 확인·전송</button>';
     if (this.selectedTestHost === 'schedule' && host.scope && !globalThis.HAEMA_TEST_HOST.calendarRequest()) {
         controls += '<button type="button" class="conversation-retry" id="calendarSettings" aria-expanded="' +
             Boolean(host.calendarSettingsOpen) + '">캘린더 설정</button>';
     }
+    const read = this.modelRead;
+    const result = canCheck && read?.host === host && read.profile === this.confirmedApiProfile ?
+        (read.pending ? '모델 목록 확인 중' : ({
+            listed: 'API 모델 목록 확인됨', missing: '목록에 선택한 모델이 없어요', unavailable: '모델 목록 조회 실패'
+        })[read.outcome]) : '';
     return '<div class="test-host-controls"><strong>' + this.escapeHtml(name) + '</strong>' + controls +
+        (result ? '<span class="message-meta" role="status" id="modelCheckStatus">' + result + '</span>' : '') +
         '<span class="message-meta" id="aiReplyStatus">' + this.aiReplyLabel() + '</span></div>';
 };
 
@@ -1553,12 +1563,19 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
     this.bindHostPicker();
     document.getElementById('testHostReload')?.addEventListener('click', async () => {
         const host = globalThis.HAEMA_TEST_HOST.state;
-        if (host.refreshing || host.submitting || this.apiStatusReadInFlight) return;
+        if (host.refreshing || host.submitting || this.apiStatusReadInFlight || (this.modelRead?.pending && this.modelRead.host === host)) return;
         const scope = this.getConversationScope();
         await this.refreshApiStatus();
         const same = () => host === globalThis.HAEMA_TEST_HOST.state && this.selectedTestHost &&
             HAEMA_CONVERSATION_SESSION.sameScope(scope, this.getConversationScope()) && this.isStorageReady();
         if (!same()) return;
+        const read = this.modelRead = { host, profile: this.confirmedApiProfile, pending: true };
+        void HAEMA_API_KEY_MODAL.checkActiveModel().then(outcome => {
+            read.outcome = outcome;
+        }).catch(() => { read.outcome = 'unavailable'; }).finally(() => {
+            read.pending = false;
+            if (this.modelRead === read && same()) this.render();
+        });
         await globalThis.HAEMA_TEST_HOST.refresh();
         if (!same()) return;
         if (host.memoryNotice) await this.refreshHostMemoryList(host, true);
@@ -3583,6 +3600,7 @@ HAEMA_CONSOLE.mount = async function() {
             (previous.runtimeMode !== state.runtimeMode || wasReady !== state.aiReady || previous.apiConfigured !== state.apiConfigured);
         previous = state;
         this.localConnectionState = state;
+        if (lost || restored || !state.aiReady || state.settingsUpdating || state.recovering) this.modelRead = null;
         if (lost || restored || state.remembered && state.connection !== 'connected') {
             this.storageStatusUnconfirmed = this.apiStatusUnconfirmed = true;
             this.apiModelCatalogue = false;

@@ -475,10 +475,29 @@ function invalidateAiConnection() {
     verifiedAiConnection = null;
 }
 
+// Recheck the saved profile through the launcher. No prompt, key material or turn is sent by the page.
+async function checkActiveModel() {
+    const proof = captureAiConnection();
+    if (!proof) return null;
+    const { provider, baseURL, model, scope, maskedKey } = proof.profile;
+    if (!supportsCatalogue(provider) || !maskedKey || !model || !scope?.storageId ||
+        !savedKeyForEndpoint(provider, baseURL)) return null;
+    try {
+        const models = await withDeadline(new AbortController(), signal => readModels({
+            provider, baseUrl: baseURL, catalogue: true, savedKeyStorageId: scope.storageId
+        }, signal));
+        if (!isCurrentAiConnection(proof)) return null;
+        return models.some(item => item?.id === model) ? 'listed' : 'missing';
+    } catch {
+        return isCurrentAiConnection(proof) ? 'unavailable' : null;
+    }
+}
+
 function captureAiConnection() {
     const profile = confirmedProfile();
     const state = globalThis.HAEMA_LOCAL_CONNECTION?.status?.();
-    if (!profile || state?.connection !== "connected" || state.runtimeMode !== "full" || !state.aiReady) return null;
+    if (!profile || state?.connection !== "connected" || state.runtimeMode !== "full" || !state.aiReady ||
+        state.aiPaused || state.settingsUpdating || state.recovering) return null;
     return { profile, revision: settingsRevision };
 }
 
@@ -1472,6 +1491,7 @@ return {
     readSettings,
     confirmedProfile,
     captureAiConnection,
+    checkActiveModel,
     beginReplyCheck() {
         invalidateAiConnection();
         syncOpenForm();
