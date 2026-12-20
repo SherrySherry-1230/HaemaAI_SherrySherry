@@ -22,7 +22,14 @@ export async function checkHostDelivery(page) {
           case 'settings.status':
             mock.settingsReads = (mock.settingsReads || 0) + 1;
             return ok({ mode: 'full', providerConfigured: true, configured: true, provider: 'openai',
-              model: 'fixture', maskedKey: 'hidden_fixture_profile', aiReady: true, introductionAvailable: !!mock.self });
+              model: 'fixture', maskedKey: '****', modelCatalogue: true, aiReady: true, introductionAvailable: !!mock.self });
+          case 'models.list':
+            mock.checks = (mock.checks || 0) + 1;
+            if (JSON.stringify(Object.keys(input).sort()) !== JSON.stringify(['baseUrl', 'catalogue', 'provider', 'savedKeyStorageId']) ||
+              input.provider !== 'openai' || input.catalogue !== true || input.savedKeyStorageId !== scope.storageId ||
+              input.baseUrl !== '') throw Error('Unexpected catalogue request');
+            if (mock.failList) return Response.json({ error: { code: 'hidden_fixture_code' } }, { status: 503 });
+            return ok({ models: [{ id: mock.missing ? 'another' : 'fixture' }] });
           case 'storage.status': return ok({ connected: true, ...scope, jjums: [] });
           case 'memory.list': mock.lists++; return ok({ jjums: mock.self ? [{
             jjumId: 'synthetic-user', jjumName: '사용자', type: '사용자 자아쩜',
@@ -154,10 +161,17 @@ export async function checkHostDelivery(page) {
   assert.match(await page.locator('.haema-status-pill').innerText(), /직전 답변 실패/);
   assert.equal(await mount.count(), 1);
   assert.equal(await page.locator('.conversation-history #haemaMount').count(), 0);
-  await page.locator('#testHostReload').click();
-  await page.waitForFunction(() => !!globalThis.hostFixture.settingsReads && !globalThis.HAEMA_CONSOLE.apiStatusReadInFlight);
-  await ready();
-  assert.equal(await page.evaluate(() => globalThis.hostFixture.sends), 4);
+  assert.equal(await page.evaluate(() => globalThis.hostFixture.checks || 0), 0);
+  for (const [i, label] of ['API 모델 목록 확인됨', '목록에 선택한 모델이 없어요', '모델 목록 조회 실패'].entries()) {
+    await page.evaluate(i => Object.assign(globalThis.hostFixture, { missing: i === 1, failList: i === 2 }), i);
+    await page.locator('#testHostReload').click();
+    await page.waitForFunction(label => document.getElementById('modelCheckStatus')?.textContent === label, label);
+    await ready();
+    assert.equal(await page.evaluate(() => globalThis.hostFixture.checks), i + 1);
+    assert.equal(await page.evaluate(() => globalThis.hostFixture.sends), 4);
+    assert.match(await page.locator('#aiReplyStatus').innerText(), /AI 응답 미확인/);
+    assert.doesNotMatch(await page.locator('.test-host-controls').innerText(), /hidden_fixture/);
+  }
   assert.equal(await page.evaluate(() => globalThis.hostFixture.turns[1].text), '다음 문장');
   assert.ok(await page.evaluate(() => globalThis.hostFixture.lists >= 3));
   assert.ok(warnings.some(line => line.includes('HTTP 503 · MODEL_UNAVAILABLE')));
