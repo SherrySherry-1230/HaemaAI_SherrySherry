@@ -6,6 +6,9 @@ name: Publish console
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/scripts/preserve-test-page.mjs']
 
 permissions:
   contents: read
@@ -17,7 +20,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.before == '2e54d054d2a97e4d48521b17f54e0edab74dd306')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -234,7 +237,7 @@ jobs:
       - name: Read the exact console UI reviewed for this main release
         uses: actions/checkout@v6
         with:
-          ref: b9392b016b82f2fb109bca4b15935135336951de
+          ref: 523281b6dffbf5142b8e952425dfe5561f6fda53
           path: .reviewed-test-ui
           persist-credentials: false
       - name: Verify both manifests and assemble the console pages

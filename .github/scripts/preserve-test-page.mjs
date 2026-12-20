@@ -20,8 +20,8 @@ const builder = await import(pathToFileURL(join(source, 'scripts/build-thunder-p
 const names = await builder.approvedSiteFiles();
 // Verify the published base before applying the reviewed UI and installer catalog.
 // The reviewed UI inputs are data only. Never import a second release's build scripts.
-const reviewedUI = 'b9392b016b82f2fb109bca4b15935135336951de';
-const reviewedManifest = '5e8772579e27629031e49e290dd3a14ea95743771e5ea89d4aa0977ee7763558';
+const reviewedUI = '523281b6dffbf5142b8e952425dfe5561f6fda53';
+const reviewedManifest = 'b3fb1d23a975119305ed68c07ea1d8f39590653fcc8d7161646b985e8a5c080e';
 const reviewedInstallers = {
   "macos": {
     "fileName": "haema-ai-thunder-test-macos-20261220.zip",
