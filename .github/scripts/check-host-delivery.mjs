@@ -63,11 +63,14 @@ export async function checkHostDelivery(page) {
   const input = page.locator('#userInput');
   const checked = () => page.locator('#apiKeyBtn').evaluate(node => node.classList.contains('is-connected'));
   assert.equal(await checked(), false);
+  assert.equal(await page.locator('#topicSearch').count(), 0);
+  assert.equal(await page.evaluate(() => 'conversationHints' in globalThis.HAEMA_CONVERSATION_SESSION), false);
   await input.fill('hidden_fixture_text');
   await input.press('Enter');
   await page.waitForFunction(() => !!globalThis.hostFixture.release);
   assert.equal(await input.inputValue(), '');
   await input.fill('다음 문장');
+  assert.equal(await page.locator('#topicSearch').count(), 0);
   await page.evaluate(() => globalThis.hostFixture.release());
   await ready();
   assert.equal(await input.inputValue(), '다음 문장');
