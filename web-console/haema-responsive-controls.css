@@ -1,3 +1,4 @@
+/* @editedBy SherrySherry 2026-12-20 */
 /* @editedBy SherrySherry 2026-12-19 */
 /* @editedBy SherrySherry 2026-12-03 */
 /* @editedBy SherrySherry 2026-11-30 */
@@ -450,10 +451,8 @@
 .topic-lab legend { font-weight: 600; }
 .topic-lab button { margin: 6px 6px 0 0; padding: 6px 14px; }
 .topic-lab button:disabled { cursor: default; opacity: .52; }
-.topic-lab .lab-stage, .topic-lab input[type=text] { display: block; width: 100%; padding: 12px; border-radius: 12px; background: #fff6db; }
-.topic-lab input[type=text] { font: inherit; background: white; border: 1px solid #ae999e; margin: 6px 0; }
-.topic-lab small { color: #645a5c; }
-.lab-question, .lab-hits { margin: 8px 0 16px; min-height: 1.6em; color: #245a54; }
+.topic-lab .lab-stage { display: block; width: 100%; padding: 12px; border-radius: 12px; background: #fff6db; }
+.lab-question { margin: 8px 0 16px; min-height: 1.6em; color: #245a54; }
 
 /* The same status stays visible above the conversation after the dialog closes. */
 .storage-signal {

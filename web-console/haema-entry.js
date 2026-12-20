@@ -20,13 +20,13 @@
     // Load the console only after the entry decision and its mount point are ready.
     document.addEventListener("DOMContentLoaded", () => {
         if (new URLSearchParams(location.search).get("preview") === "conversation") {
-            void import("./haema-conversation-session.js?v=20261214-test").then(module =>
+            void import("./haema-conversation-session.js?v=20261220-test-chat").then(module =>
                 module.previewConversation(document.getElementById("app"), "test"));
             return;
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20261220-test-reply";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20261220-test-chat";
         document.body.append(entry);
     }, { once: true });
 })();

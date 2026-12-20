@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-14
 // @editedBy YAONG1230 2026-10-18
 // @editedBy YAONG1230 2026-10-22: share conversation identity with incremental delivery
@@ -221,95 +222,6 @@ export function planMemoryActions(rows, scope, proposals, { v5Available = false 
     });
 }
 
-export function conversationHints(text, rows, scope, options = {}) {
-    if (options.enabled !== true) return [];
-    const allowed = conversationRows(rows, scope.ownerId, scope.hostId);
-    const strings = values => Array.isArray(values) ? values.filter(value => typeof value === 'string') : [];
-    const records = allowed.filter(row => typeof row.jjumName === 'string').map(row => ({
-        jjumId: row.jjumId, jjumName: row.jjumName, aliases: strings(row.aliases), jjtags: strings(row.jjtags),
-    }));
-    return findKoreanCandidates(text, records, { phase: options.phase });
-}
-
-const word = /[\p{L}\p{M}\p{N}_]/u;
-const incomplete = /[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\ud7b0-\ud7ff]/u;
-// A bounded suffix grammar; arbitrary Korean word endings are not particles.
-const suffix = /^(?:(?:에게서|한테서|께서|으로부터|로부터|에서부터|에서|에게|한테|께|으로|로|부터|까지|처럼|보다|하고|이랑|랑|이나|나|이|가|은|는|을|를|와|과|의|도|만|에)(?:는|은|도|만|라도)?|에겐|한텐|께선|이라고|라고|이라는|라는|입니다|이에요|예요|이야|야|아)(?![\p{L}\p{M}\p{N}_])/u;
-const normalize = (value) => value.normalize('NFC').toLowerCase();
-const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const previous = (value, at) => [...value.slice(Math.max(0, at - 2), at)].at(-1) ?? '';
-const following = (value) => value ? String.fromCodePoint(value.codePointAt(0)) : '';
-
-function rightBoundary(text, end) {
-  const after = text.slice(end);
-  return !word.test(following(after)) || suffix.test(after);
-}
-
-/**
- * Call with records already restricted to the current owner's and host's access.
- * Search copies use NFC and case folding. Stored names, aliases and text are untouched.
- * Longer explicit names suppress contained shorter matches, without merging IDs.
- */
-export function findKoreanCandidates(text, records, options = {}) {
-  const search = normalize(text);
-  if (!search.trim()) return [];
-  const hits = [];
-  for (const record of records) {
-    const labels = [
-      ...[record.jjumName, ...(record.aliases ?? [])].map(label => ({ label, matchedBy: 'name' })),
-      ...(record.jjtags ?? []).map(label => ({ label, matchedBy: 'tag' })),
-    ];
-    for (const { label, matchedBy } of labels) {
-      const term = normalize(label.trim());
-      if (!term || incomplete.test(term)) continue;
-      // Only Hangul-only labels allow intra-name whitespace changes.
-      const flexible = /^[가-힣\s]+$/u.test(term) && term.replace(/\s/gu, '').length > 1;
-      const pattern = flexible
-        ? [...term.replace(/\s/gu, '')].map(escape).join('\\s*')
-        : term.split(/\s+/u).map(escape).join('\\s+');
-      const expression = new RegExp(pattern, 'gu');
-      for (let match = expression.exec(search); match; match = expression.exec(search)) {
-        const start = match.index;
-        const end = start + match[0].length;
-        if (word.test(previous(search, start)) || !rightBoundary(search, end)) continue;
-        hits.push({ jjumId: record.jjumId, matchedBy, label,
-          kind: match[0] === term ? 'literal' : 'spacing', start, end });
-      }
-      if (options.phase !== 'typing' || matchedBy !== 'name') continue;
-      const fragment = search.match(/(?:^|[^\p{L}\p{M}\p{N}_])([가-힣]{2,})$/u);
-      const prefix = fragment?.[1];
-      if (prefix && term.startsWith(prefix) && prefix.length < term.length) {
-        hits.push({ jjumId: record.jjumId, matchedBy, label, kind: 'prefix',
-          start: search.length - prefix.length, end: search.length });
-      }
-    }
-  }
-  // Equal spans remain ambiguous: identical names may belong to different IDs.
-  let coveringEnd = -1;
-  let coveringStart = -1;
-  const longest = hits.sort((a, b) => a.start - b.start || b.end - a.end).filter(hit => {
-    const contained = coveringEnd > hit.end || (coveringEnd === hit.end && coveringStart < hit.start);
-    if (hit.matchedBy === 'name' && hit.kind !== 'prefix' && hit.end > coveringEnd) {
-      coveringEnd = hit.end;
-      coveringStart = hit.start;
-    }
-    return !contained;
-  });
-  const selected = new Map();
-  for (const hit of longest.sort((a, b) =>
-    Number(a.kind === 'prefix') - Number(b.kind === 'prefix')
-    || Number(a.matchedBy === 'tag') - Number(b.matchedBy === 'tag')
-    || a.start - b.start || b.end - a.end)) {
-    const { jjumId, ...labelMatch } = hit;
-    const existing = selected.get(jjumId);
-    if (!existing) selected.set(jjumId, { ...hit, matches: [labelMatch] });
-    else if (!existing.matches.some(match => match.matchedBy === hit.matchedBy
-      && normalize(match.label.trim()) === normalize(hit.label.trim()))) existing.matches.push(labelMatch);
-  }
-  return [...selected.values()];
-}
-
-
 // Each open conversation owns its timer. No push subscription or background API calls.
 export const topicInterval = 61 * 60 * 1000;
 export const prompts = [
@@ -354,14 +266,13 @@ export async function notifyTopic(stillAllowed, browser = globalThis) {
     else send();
 }
 
-export const conversationSession = Object.freeze({ ...session, conversationRows, conversationStage, conversationHints, prompts, scheduleTopics, notifyTopic });
+export const conversationSession = Object.freeze({ ...session, conversationRows, conversationStage, prompts, scheduleTopics, notifyTopic });
 
 // An explicit, disconnected walkthrough. This path never starts the launcher or an AI request.
 export function previewConversation(root, edition) {
     const scope = { ownerId: 'trial', hostId: 'friend' };
-    const samples = ['핑크', '우리 아빠', '친구 아빠', '지수', '지수'];
     const data = Array.from({ length: 101 }, (_, index) => ({
-        jjumId: 'sample-' + (index + 1), jjumName: samples[index] || '예시' + (index + 1),
+        jjumId: 'sample-' + (index + 1), jjumName: '예시' + (index + 1),
         schemaVersion: 4, ownerId: scope.ownerId, status: 'active', memoryAccess: { scope: 'public' },
     }));
     root.innerHTML = '<section class="topic-lab"><header><b>해마.ai</b> · ' +
@@ -373,25 +284,14 @@ export function previewConversation(root, edition) {
         '</fieldset><div class="lab-stage" role="status"></div>' +
         '<button type="button" class="lab-next">61분 뒤 대화 미리보기</button>' +
         '<p class="lab-question" role="status"></p>' +
-        '<label><input type="checkbox"> 한국어 후보 탐색 실험</label>' +
-        '<input type="text" value="핑크한테 전화했어" aria-label="후보를 찾아볼 문장" maxlength="320">' +
-        '<small>핑크색 · 우리 아빠 · 친구 아빠 · 지수</small><p class="lab-hits" role="status"></p>' +
         '<a href="./">웹콘솔 열기 ↗</a></section>';
     const get = selector => root.querySelector(selector);
-    const input = get('input[type=text]');
-    const enabled = get('input[type=checkbox]');
     const next = get('.lab-next');
     let index = 0;
-    let rows;
-    const search = () => {
-        const hits = conversationHints(input.value, rows, scope, { enabled: enabled.checked, phase: 'typing' });
-        get('.lab-hits').textContent = !enabled.checked ? '탐색이 꺼져 있어요.' :
-            hits.map(item => item.label + ' (' + item.jjumId + ')').join(' · ') || '후보 없음';
-    };
     const buttons = [...root.querySelectorAll('[data-count]')];
     const choose = button => {
         for (const item of buttons) item.setAttribute('aria-pressed', String(button === item));
-        rows = data.slice(0, Number(button.dataset.count));
+        const rows = data.slice(0, Number(button.dataset.count));
         const stage = conversationStage(conversationRows(rows, scope.ownerId, scope.hostId).length);
         const actions = planMemoryActions(rows, scope, [
             { schemaVersion: 4, evidenceConfirmed: true, optional: true },
@@ -402,10 +302,8 @@ export function previewConversation(root, edition) {
             (actions[0] === 'defer' ? ' 부수적인 새 쩜은 보류하고 기존 쩜 갱신과 직접 요청한 기억은 유지해요.' : ' 새 쩜을 평소대로 만들어요.');
         next.disabled = !stage.canSuggest;
         get('.lab-question').textContent = '';
-        search();
     };
     buttons.forEach(button => { button.onclick = () => choose(button); });
     next.onclick = () => { get('.lab-question').textContent = prompts[index++ % prompts.length]; };
-    enabled.onchange = input.oninput = search;
     choose(buttons[0]);
 }
