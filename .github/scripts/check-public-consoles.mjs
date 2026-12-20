@@ -46,6 +46,8 @@ try {
     await page.waitForFunction(() => !!globalThis.HAEMA_CONSOLE?.syncTopicSession &&
       !!globalThis.HAEMA_CONVERSATION_SESSION?.scheduleTopics && !!document.getElementById('storageBtn'));
     assert.equal(page.url(), site + route);
+    assert.equal(await page.locator('#apiKeyBtn.is-connected, #introductionBtn.is-connected').count(), 0);
+    assert.notEqual(await page.locator('#apiKeyBtn .tool-button-status').textContent(), '✅');
     assert.deepEqual(errors, []);
     console.log(name, 'console booted');
 
