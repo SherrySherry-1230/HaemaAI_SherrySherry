@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { approvedSiteFiles, buildThunderPage, TEST_DIRECTORY } from './build-thunder-page.mjs';
 
-export const PRODUCTION_COMMIT = 'c63fa98e94caee4bf4e955244444bcf59acf8655';
+export const PRODUCTION_COMMIT = '002eba3fe6c968db5a8a1a69f246092e18163ada';
 export const PRODUCTION_ALLOWLIST_SHA256 = '15c9037b874d80654471b7f5af70a84355427b0ecb212e9638b839e2fb02db43';
 const sourceRoot = fileURLToPath(new URL('../', import.meta.url));
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');

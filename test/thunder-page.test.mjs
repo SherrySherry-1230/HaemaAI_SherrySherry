@@ -162,6 +162,41 @@ test('both IndexedDB defaults are isolated before connection restoration', async
   assert.deepEqual(opens, [`${STORAGE_PREFIX}haema-local-connection`, `${STORAGE_PREFIX}haema-storage-db`]);
 });
 
+test('a test connection check reads its dedicated entry in the test database only', async t => {
+  const { root } = await fixture(t);
+  await buildThunderPage(root);
+  const target = join(root, TEST_DIRECTORY, 'web-console');
+  const { createRememberedConnectionStore } = await import(pathToFileURL(join(target, 'remembered-connection-store.mjs')).href);
+  const reads = [];
+  const indexedDB = {
+    open(dbName) {
+      const request = { result: {
+        objectStoreNames: { contains: name => name === 'connections' },
+        close() {},
+        transaction(storeName, mode) {
+          const tx = { objectStore: () => ({ get(key) {
+            reads.push([dbName, storeName, mode, key]);
+            const result = {};
+            queueMicrotask(() => { result.onsuccess(); tx.oncomplete(); });
+            return result;
+          } }) };
+          return tx;
+        },
+      } };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  };
+  const marker = '0123456789abcdef01234567';
+  const store = connectionSearch => createRememberedConnectionStore({ indexedDB, connectionSearch, currentOrigin: 'https://example.test' });
+  assert.equal(await store('?connection-check=' + marker).load(), null);
+  assert.throws(() => store('?connection-check=bad'), { code: 'REMEMBERED_CONNECTION_STORE_UNAVAILABLE' });
+  assert.equal(await store('').load(), null);
+  assert.deepEqual(reads, ['check:' + marker, 'current'].map(key => [
+    STORAGE_PREFIX + 'haema-local-connection', 'connections', 'readonly', key,
+  ]));
+});
+
 test('launcher cache producer and storage-event consumer share only the test prefix', async () => {
   const producer = transformStorageLiterals('haema-local-connection.mjs',
     await readFile(join(repositoryRoot, 'web-console/haema-local-connection.mjs'), 'utf8'));
@@ -425,6 +460,7 @@ test('both OS setup guides show the direct download and actual ZIP entry without
     assert.equal(link.textContent, '쩜통 다운로드');
     assert.equal(link.download, downloads[os].fileName);
     assert.equal(element('#storageDownloadReason').textContent, '다운로드 파일 · ' + downloads[os].fileName);
+    assert.match(element('#storageInstallInstructions').textContent, /기존 설치본은 바뀌지 않아요.*ZIP.*새 폴더.*덮어쓰지/);
     element('#storageUpdateGuide').listeners.click();
     link.listeners.click({ preventDefault() { assert.fail('Available download should be accessible'); } });
     assert.match(element('#storageInstallInstructions').textContent, /테스트 ZIP.*새 폴더/);

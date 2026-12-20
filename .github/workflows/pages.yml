@@ -20,7 +20,7 @@ permissions:
   pages: read
 
 env:
-  PRODUCTION_COMMIT: c63fa98e94caee4bf4e955244444bcf59acf8655
+  PRODUCTION_COMMIT: 002eba3fe6c968db5a8a1a69f246092e18163ada
 
 jobs:
   windows-test:
@@ -228,6 +228,7 @@ jobs:
               "web-console/haema-api-key-modal.js",
               "web-console/haema-bootstrap.mjs",
               "web-console/haema-brand.css",
+              "web-console/haema-connection-panel.mjs",
               "web-console/haema-console.js",
               "web-console/haema-conversation-session.js",
               "web-console/haema-dialog.js",

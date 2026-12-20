@@ -558,7 +558,9 @@ window.HAEMA_STORAGE_MODAL = (function () {
                     release.state === "unavailable" ? "설치 파일 목록을 불러오지 못했어요. 잠시 후 쩜통 연결창을 다시 열어 주세요." :
                     "작업 중입니다. " + (windows ? "Windows" : "macOS") + " 설치 파일은 아직 공개되지 않았어요.";
             }
-            if (unpack) {
+            if (download && asset && !downloads?.launcherHandles?.start) {
+                instructions.textContent = "웹콘솔을 새로 열어도 기존 설치본은 바뀌지 않아요. 시험판을 확인하려면 여기에 표시된 ZIP을 새 폴더에 풀어 실행해 주세요. 기존 쩜통이나 설치 폴더에는 덮어쓰지 마세요.";
+            } else if (unpack) {
                 instructions.textContent = updatingInstall && windows
                     ? "기존 폴더에서 🛑모두 정지🛑.cmd(구판은 Stop.cmd)를 실행한 뒤 새 ZIP을 별도 폴더에 풀어 주세요."
                     : "내려받은 ZIP 파일의 압축을 원하는 폴더에 모두 풀어 주세요.";
@@ -1089,7 +1091,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '        </div>',
             '        <figure class="storage-download-location">',
             '          <span class="storage-download-toolbar"><img src="Resources/haema-design/chrome-download-toolbar.png" width="276" height="82" alt="Chrome 주소창 오른쪽에 있는 아래쪽 화살표 버튼"></span>',
-            '          <figcaption>받은 ZIP 파일은 Chrome 오른쪽 위 다운로드 버튼에서 찾을 수 있어요. 버튼이 안 보이면 ⋮ 메뉴에서 ‘다운로드’를 여세요.</figcaption>',
+            '          <figcaption>받은 ZIP 파일은 브라우저의 다운로드 목록에서 찾을 수 있어요. 그림은 Chrome의 예시예요.</figcaption>',
             '        </figure>',
             '        <p id="storageInstallInstructions" aria-live="polite"></p>',
             '        <div class="input-group">',

@@ -4,8 +4,8 @@
 // @editedBy YAONG1230 2026-11-30
 // @editedBy SherrySherry 2026-11-24
 // @editedBy SherrySherry 2026-11-19
-import { consumeConnectionFragment, createLocalConnectionClient, createRememberedKey, LocalConnectionError } from './local-connection-client.mjs?v=20261130-memory-history';
-import { createRememberedConnectionStore } from './remembered-connection-store.mjs?v=20261119-recovery';
+import { consumeConnectionFragment, createLocalConnectionClient, createRememberedKey, LocalConnectionError } from './local-connection-client.mjs?v=20261221-test-connection';
+import { createRememberedConnectionStore } from './remembered-connection-store.mjs?v=20261221-test-connection';
 
 const connectionFailures = new Set(['CONNECTION_REQUIRED', 'CONNECTION_EXPIRED', 'CONNECTION_CLOSED', 'CONNECTION_REJECTED',
   'CONNECTION_UNAVAILABLE', 'CONNECTION_TRANSPORT_UNAVAILABLE', 'INVALID_CONNECTION_RESPONSE']);
@@ -43,7 +43,7 @@ export function createConsoleConnection(options = {}) {
   let settingsWrites = 0, preparedProfile = null, announcedProfile = null, preparedRevision = -1;
   let resumeSettingsEvent = null;
   let preparation = 'unknown', needsSettingsRead = false;
-  let state = Object.freeze({ connection: 'disconnected', events: 'idle', permission: 'unknown', runtimeMode: 'unknown',
+  let state = Object.freeze({ connectionOnly: false, connection: 'disconnected', events: 'idle', permission: 'unknown', runtimeMode: 'unknown',
     apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, rolePreparation: 'unknown', settingsUpdating: false, noticeCode: 'CONNECTION_REQUIRED', firstFailure: null, eventFailure: null,
     remembered: false, rememberNoticeCode: '', recovering: false });
 
@@ -115,7 +115,7 @@ export function createConsoleConnection(options = {}) {
     }
   }
   function getStore() {
-    if (!store) store = options.rememberedStore ?? createRememberedConnectionStore({ ...(options.storeOptions ?? {}), currentOrigin: location?.origin, now });
+    if (!store) store = options.rememberedStore ?? createRememberedConnectionStore({ ...(options.storeOptions ?? {}), currentOrigin: location?.origin, connectionSearch: location?.search, now });
     return store;
   }
   function mutateStore(task) {
@@ -172,7 +172,9 @@ export function createConsoleConnection(options = {}) {
     if (!value || typeof value.configured !== 'boolean' ||
         (value.mode !== undefined && !['setup-only', 'full'].includes(value.mode)) ||
         (value.aiReady !== undefined && typeof value.aiReady !== 'boolean') ||
-        (value.providerConfigured !== undefined && typeof value.providerConfigured !== 'boolean')) {
+        (value.providerConfigured !== undefined && typeof value.providerConfigured !== 'boolean') ||
+        (value.connectionOnly !== undefined && (typeof value.connectionOnly !== 'boolean' ||
+          value.connectionOnly && (value.mode !== 'setup-only' || value.configured || value.aiReady !== false || value.providerConfigured !== false)))) {
       publish({ runtimeMode: 'unknown', apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, noticeCode: 'SETTINGS_UNCONFIRMED' }); return false;
     }
     const setupOnly = value.mode === 'setup-only' || (!value.mode && value.aiReady === false);
@@ -189,7 +191,7 @@ export function createConsoleConnection(options = {}) {
         if (value.rolePreparation === 'pending' || value.rolePreparation === 'failed') preparation = value.rolePreparation;
       }
     }
-    publish({ runtimeMode, apiConfigured, aiReady, aiPaused: value.aiPaused === true, aiPauseSupported: typeof value.aiPaused === 'boolean', noticeCode: value.aiPaused === true ? 'AI_PAUSED' : settingsNotice(runtimeMode, apiConfigured, aiReady) });
+    publish({ connectionOnly: value.connectionOnly === true, runtimeMode, apiConfigured, aiReady, aiPaused: value.aiPaused === true, aiPauseSupported: typeof value.aiPaused === 'boolean', noticeCode: value.aiPaused === true ? 'AI_PAUSED' : settingsNotice(runtimeMode, apiConfigured, aiReady) });
     announcePreparation();
     return true;
   }
@@ -447,6 +449,9 @@ export function createConsoleConnection(options = {}) {
     current();
     const selected = client;
     if (!selected || state.connection !== 'connected') throw notConnected();
+    if (state.connectionOnly && operation !== 'settings.status' && operation !== 'storage.status') {
+      throw new LocalConnectionError('CONNECTION_ONLY', 409, 'operation');
+    }
     const stage = operation === 'settings.status' ? 'settings-status' : 'operation';
     const readRevision = operation === 'settings.status' ? ++settingsRevision : null;
     const changesSettings = operation === 'settings.save' || operation === 'settings.clear' || operation === 'settings.ai-state';
