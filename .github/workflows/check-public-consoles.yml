@@ -1,5 +1,5 @@
 # @editedBy SherrySherry 2026-12-20
-name: Verify web consoles and local memory
+name: Check introduction and local memory reload
 on:
   push:
     branches: ['해마🪸ai_쉐리전용']
@@ -56,7 +56,47 @@ jobs:
           if (!$source.Contains($marker)) { throw 'Unexpected fixture' }
           $source = $source.Replace($marker, "assert.match(ready.type,/^(?:haema|thunder)(?:[.-][a-z]+)*[.-]ready$/i); console.log('stage ready');")
           $source = $source.Replace('assert.ok(token);', "assert.ok(token); console.log('stage paired');")
-          $source = $source.Replace('assert.ok(status.connected);', "assert.ok(status.connected); console.log('stage connected');")
+          $first = @'
+          assert.ok(status.connected);
+          const scope = {ownerId, storageId:status.storageId};
+          assert.ok(scope.storageId);
+          const mode = await runtime.call('settings.status');
+          console.log(mode.aiReady === true ? 'stage ai-ready' : 'stage ai-unconfirmed');
+          if (mode.introductionAvailable !== false) {
+            const current = await runtime.call('introduction.get', scope);
+            assert.equal(current.introduction.revision, 0);
+            const sample = '저는 스키를 좋아합니다.';
+            const result = await runtime.call('introduction.save', {...scope, revision:0, text:sample});
+            assert.equal(result.introduction.text,sample);
+            console.log('stage introduction-saved');
+            assert.equal(result.userSelfJJum?.status, 'synced');
+            assert.ok(result.userSelfJJum?.jjumId);
+            ids.set('self',result.userSelfJJum.jjumId);
+            console.log(result.userSelfJJum.contentSynced === true ? 'stage content-confirmed' : 'stage content-unconfirmed');
+          } else {
+            console.log('stage introduction-unavailable');
+          }
+          '@
+          $second = @'
+          if (ids.has('self')) {
+            const identity = await runtime.call('storage.status');
+            const loaded = await runtime.call('introduction.get', {ownerId, storageId:identity.storageId});
+            assert.equal(loaded.introduction.text, '저는 스키를 좋아합니다.');
+            const id=ids.get('self');
+            assert.equal(loaded.userSelfJJum?.jjumId,id);
+            assert.equal(loaded.userSelfJJum?.status,'synced');
+            const matches=jjums.filter(x=>x.jjumId===id);
+            assert.equal(matches.length,1);
+            console.log('stage same-self-reopened');
+            const j=matches[0];
+            console.log(j.facts?.some(f=>f.text?.includes('스키')) ? 'stage self-fact-present' : 'stage self-fact-unconfirmed');
+            console.log(j.summary?.includes('스키') ? 'stage self-description-present' : 'stage self-description-unconfirmed');
+            ids.delete('self');
+          }
+          for(const [name,id] of ids)
+          '@
+          $source = $source.Replace('assert.ok(status.connected);', $first)
+          $source = $source.Replace('for(const [name,id] of ids)', $second)
           $source = $source.Replace('ids.set(name,created.jjum.jjumId);', "ids.set(name,created.jjum.jjumId); console.log('stage stored');")
           $source = $source.Replace('const folder=join(root', "console.log('stage reloaded'); const folder=join(root")
           $test = Join-Path $env:RUNNER_TEMP 'verify-memory.mjs'
@@ -64,9 +104,9 @@ jobs:
           $result = & (Join-Path $root 'runtime/win-x64/node.exe') $test $root 2>&1
           $code = $LASTEXITCODE
           foreach ($line in $result) {
-            if ("$line" -match '^stage (ready|paired|connected|stored|reloaded)$') { Write-Host $Matches[0] }
+            if ("$line" -match '^stage (ready|paired|stored|reloaded|ai-ready|ai-unconfirmed|introduction-saved|content-confirmed|content-unconfirmed|introduction-unavailable|same-self-reopened|self-(fact|description)-(present|unconfirmed))$') { Write-Host $Matches[0] }
             if ("$line" -match 'verify-memory\.mjs:(\d+):') { Write-Host ('Fixture check at test line ' + $Matches[1]) }
-            if ("$line" -match '(memory\.create|memory\.list|storage\.status) returned [0-9]{3}') { Write-Host $Matches[0] }
+            if ("$line" -match '(memory\.create|memory\.list|storage\.status|introduction\.get|introduction\.save|settings\.status) returned [0-9]{3}') { Write-Host $Matches[0] }
           }
           if ($code -ne 0) { throw 'Official memory creation or reopen failed' }
           Write-Host 'Official edition passed memory creation and reload.'
