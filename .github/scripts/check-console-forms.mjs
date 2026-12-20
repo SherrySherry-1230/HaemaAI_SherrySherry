@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 
 export async function checkConsoleForms(page) {
-  await page.waitForFunction(() => globalThis.HAEMA_CONSOLE?.openApiKeyModal && document.querySelector('#storageBtn'));
+  await page.waitForFunction(() => !!globalThis.HAEMA_CONSOLE?.openApiKeyModal && !!document.getElementById('storageBtn'));
   await page.evaluate(() => {
     const app = globalThis.HAEMA_CONSOLE;
     const scope = { ownerId: 'demo', storageRoot: '/fixture', storageId: 'sample' };

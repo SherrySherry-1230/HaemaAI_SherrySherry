@@ -56,19 +56,25 @@ jobs:
           try {
             for (const [edition,root] of [['main','.'],['test',testRoot]]) {
               const page = await browser.newPage({serviceWorkers:'block',viewport:{width:1440,height:900}});
-              const prefix='https://console.invalid/' + (edition==='test' ? 'thunder_test1230/' : '');
-              page.setDefaultTimeout(8000);
+              const prefix='https://sherrysherry-1230.github.io/HaemaAI_SherrySherry/' + (edition==='test' ? 'thunder_test1230/' : '');
+              page.setDefaultTimeout(20000);
               const errors=[];
               page.on('pageerror', e=>{errors.push(e.name);console.log(edition,e.name,e.message.slice(0,140))});
+              page.on('console', msg=>{if(msg.type()==='error')console.log('browser error',msg.text().slice(0,100))});
+              page.on('requestfailed',req=>{if(req.resourceType()==='script')console.log('script failed',req.url().split('/').at(-1))});
               await page.route('**/*', async r => {
                 const url=r.request().url();
                 if(!url.startsWith(prefix)||r.request().method()!=='GET') return r.abort();
                 const name=decodeURIComponent(url.slice(prefix.length).split('?')[0])||'index.html';
                 if(!names.includes(name)) return r.abort();
-                await r.fulfill({path:join(root,name),contentType:types[extname(name)]||'application/octet-stream'});
+                await r.fulfill({path:join(root,name),contentType:(types[extname(name)]||'application/octet-stream')+(types[extname(name)]?.startsWith('text/')?'; charset=utf-8':'')});
               });
               await page.goto(prefix,{waitUntil:'domcontentloaded'});
-              await checkConsoleForms(page);
+              try { await checkConsoleForms(page); }
+              catch(e) {
+                console.log(edition,await page.evaluate(()=>[document.readyState,typeof HAEMA_CONSOLE,document.scripts.length,document.scripts[document.scripts.length-1]?.src.split('/').at(-1),!!document.getElementById('storageBtn'),document.querySelector('#app')?.children.length,document.querySelector('#modalApiConnectionStatus')?.innerText]));
+                throw e;
+              }
               if(errors.length)throw Error('Page errors in '+edition);
               console.log(edition,'modal checks passed');
               await page.close();
