@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-03
 // @editedBy YAONG1230 2026-12-03
@@ -129,6 +130,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             if (inChat) setText(box.querySelector("button"), view.action);
         }
         if (modal) {
+            modalFocus.get(overlay)?.syncCreate?.();
             const next = overlay.querySelector("#storageNextApi");
             if (next) next.disabled = view.tone !== "ready";
         }
@@ -1131,7 +1133,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '      </div>',
 
             '      <div class="form-group">',
-            '        <button class="btn btn-create" id="storageCreateBtn" type="button">',
+            '        <button class="btn btn-create" id="storageCreateBtn" type="button" disabled>',
             '          생성 + 연결',
             '        </button>',
             '        <button class="btn btn-clear" id="storageClearBtn" type="button" style="display: none;">',
@@ -1239,6 +1241,28 @@ window.HAEMA_STORAGE_MODAL = (function () {
         });
         const options = overlay.querySelector("#storageManageOptions");
         const storedPath = getStoredPath();
+        let selectingFolder = false;
+        let submitting = false;
+        function busy() {
+            const connection = globalThis.HAEMA_LOCAL_CONNECTION?.status?.();
+            return selectingFolder || submitting || !!pendingInit || folderPhase === "checking" ||
+                connection?.connection !== "connected" || connection.connectionOnly === true;
+        }
+        function syncCreate() {
+            const path = pathInput.value.trim();
+            const absolute = /^(?:[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+|\/)/i.test(path);
+            const invalid = !absolute || /[\u0000-\u001f\u007f]/.test(path);
+            createBtn.disabled = busy() || invalid;
+            folderSelectBtn.disabled = busy();
+            if (invalid && path) {
+                folderHint.textContent = "저장할 폴더의 전체 경로를 입력하거나 폴더를 선택해 주세요.";
+                folderHint.dataset.pathError = "true";
+            } else if (folderHint.dataset.pathError) {
+                delete folderHint.dataset.pathError;
+                folderHint.textContent = path ? "‘생성 + 연결’을 눌러 주세요." : "저장할 폴더를 선택해 주세요.";
+            }
+        }
+        state.syncCreate = syncCreate;
         function setInitialPath(value) {
             pathInput.value = value;
             pathInput.disabled = !!value;
@@ -1247,6 +1271,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             clearBtn.style.display = value ? "inline-block" : "none";
         }
         function keepDraft() {
+            syncCreate();
             state.draft = { value: pathInput.value, hint: folderHint.textContent };
         }
         state.showStatus = status => {
@@ -1276,12 +1301,12 @@ window.HAEMA_STORAGE_MODAL = (function () {
             folderHint.textContent = state.draft.hint;
             pathClearBtn.style.display = pathInput.value ? "inline-block" : "none";
         }
+        syncCreate();
         pathInput.addEventListener("input", keepDraft);
 
         // [📁 폴더 선택] 버튼 클릭
-        let selectingFolder = false;
         folderSelectBtn.addEventListener("click", async function() {
-            if (selectingFolder || createBtn.disabled) return;
+            if (busy()) return;
             selectingFolder = true;
             const inputWasDisabled = pathInput.disabled;
             let selected = false;
@@ -1308,7 +1333,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 pathClearBtn.disabled = false;
                 clearBtn.disabled = false;
                 pathInput.disabled = selected ? false : inputWasDisabled;
-                createBtn.disabled = false;
+                syncCreate();
                 createBtn.textContent = "생성 + 연결";
             }
         });
@@ -1346,15 +1371,11 @@ window.HAEMA_STORAGE_MODAL = (function () {
         });
 
         createBtn.addEventListener("click", async function() {
-            const storagePath = pathInput ? pathInput.value.trim() : "";
-
-            if (!storagePath) {
-                await HAEMA_DIALOG.alert("저장소 경로를 입력해주세요.", { tone: 'warning' });
-                return;
-            }
-
-            // 버튼 비활성화
-            createBtn.disabled = true;
+            syncCreate();
+            if (createBtn.disabled) return;
+            const storagePath = pathInput.value.trim();
+            submitting = true;
+            syncCreate();
             createBtn.textContent = "처리 중...";
 
             try {
@@ -1372,8 +1393,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
 
                 await showFailure(error, "저장소 연결을 완료하지 못했어요. 입력한 경로는 그대로 남아 있어요.");
             } finally {
-                // 버튼 활성화
-                createBtn.disabled = false;
+                submitting = false;
+                syncCreate();
                 createBtn.textContent = "생성 + 연결";
             }
         });
