@@ -1,0 +1,91 @@
+// @editedBy SherrySherry 2026-12-20
+// Synthetic data only. The caller blocks all traffic except static site files.
+import assert from 'node:assert/strict';
+
+export async function checkHostDelivery(page) {
+  const warnings = [];
+  page.on('console', line => {
+    if (line.type() === 'warning' && line.text().startsWith('[해마.ai]')) warnings.push(line.text());
+  });
+  await page.waitForFunction(() => globalThis.HAEMA_CONSOLE?.switchChatHost && !!document.querySelector('#userInput'));
+  await page.evaluate(() => {
+    const app = globalThis.HAEMA_CONSOLE;
+    const scope = { ownerId: 'demo', storageRoot: '/fixture', storageId: 'sample' };
+    const state = () => ({ connection: 'connected', runtimeMode: 'full', aiReady: true });
+    const mock = globalThis.hostFixture = { turns: [], sends: 0, lists: 0 };
+    const ok = data => Response.json({ success: true, ...data });
+    globalThis.HAEMA_LOCAL_CONNECTION = {
+      status: state, subscribe: () => () => {}, describeFailure: () => null,
+      async request(operation, input) {
+        switch (operation) {
+          case 'storage.status': return ok({ connected: true, ...scope, jjums: [] });
+          case 'memory.list': mock.lists++; return ok({ jjums: [] });
+          case 'conversation.usage': return ok({ conversationUsage: null });
+          case 'host.list': return ok({ defaultMode: 'haema-only', hosts: globalThis.HAEMA_TEST_HOST.hosts,
+            modes: [{ id: 'haema-only', name: 'standalone', hostReply: false }, { id: 'host', name: 'host', hostReply: true }] });
+          case 'host.status': return ok({ ...input, ready: true, inputSnapshots: false });
+          case 'host.conversation.get': return ok({ ...input, turns: mock.turns });
+          case 'host.conversation.send': {
+            const n = ++mock.sends;
+            const turn = { turnId: input.turnId, text: input.text };
+            if (n === 1) await new Promise(resolve => { mock.release = resolve; });
+            if (n === 2) {
+              mock.turns.push({ ...turn, state: 'complete', reply: {
+                text: '모의 답변', usage: { scope: 'host', inputTokens: 3, outputTokens: 2, totalTokens: 5 } },
+                memory: { status: 'saved', createdCount: 0, updatedCount: 1, storedCount: 1 } });
+              return ok({ ...input, turns: mock.turns });
+            }
+            mock.turns.push({ ...turn, state: 'failed', error: { code: n === 1 ? 'UNAVAILABLE' : 'hidden_fixture_journal' } });
+            return Response.json({ success: false, error: { code: n === 1 ? 'MODEL_UNAVAILABLE' : 'hidden_fixture_raw',
+              message: 'hidden_fixture_body' } }, { status: 503 });
+          }
+          default: throw Error('Unexpected fixture operation');
+        }
+      }
+    };
+    Object.assign(app, { storageIdentity: scope, conversationOwnerId: scope.ownerId, storageConnected: true,
+      storageStatusUnconfirmed: false, localConnectionState: state(), apiConfigured: true, apiStatusUnconfirmed: false,
+      confirmedApiProfile: { scope, provider: 'openai', model: 'fixture', baseURL: '', maskedKey: 'hidden_fixture_profile' } });
+    app.switchChatHost('friend');
+  });
+  const ready = () => page.waitForFunction(() => {
+    const s = globalThis.HAEMA_TEST_HOST.state;
+    return s.ready && !s.loading && !s.refreshing && !s.sending && !s.memoryRefreshing;
+  });
+  await ready();
+  const input = page.locator('#userInput');
+  const checked = () => page.locator('#apiKeyBtn').evaluate(node => node.classList.contains('is-connected'));
+  assert.equal(await checked(), false);
+  await input.fill('hidden_fixture_text');
+  await input.press('Enter');
+  await page.waitForFunction(() => !!globalThis.hostFixture.release);
+  assert.equal(await input.inputValue(), '');
+  await input.fill('다음 문장');
+  await page.evaluate(() => globalThis.hostFixture.release());
+  await ready();
+  assert.equal(await input.inputValue(), '다음 문장');
+  const first = page.locator('.host-diagnostic').first();
+  await first.locator('summary').click();
+  assert.match(await first.innerText(), /host\.conversation\.send · HTTP 503 · MODEL_UNAVAILABLE · 기록 UNAVAILABLE/);
+  assert.match(await page.locator('.conversation-history').innerText(), /쩜 저장 결과 미확인/);
+  assert.equal(await checked(), false);
+  assert.equal(await page.locator('[data-test-host-role="assistant"]').count(), 0);
+  await input.press('Enter');
+  await ready();
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await checked(), true);
+  assert.equal(await page.locator('[data-test-host-role="assistant"]').count(), 1);
+  assert.match(await page.locator('.conversation-history').innerText(), /기존 쩜 갱신 1개/);
+  await input.fill('세 번째 문장');
+  await input.press('Enter');
+  await ready();
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await checked(), false);
+  assert.match(await page.locator('.host-diagnostic').last().textContent(), /HTTP 503 · UNKNOWN · 기록 UNKNOWN/);
+  assert.equal(await page.evaluate(() => globalThis.hostFixture.sends), 3);
+  assert.equal(await page.evaluate(() => globalThis.hostFixture.turns[1].text), '다음 문장');
+  assert.ok(await page.evaluate(() => globalThis.hostFixture.lists >= 3));
+  assert.ok(warnings.some(line => line.includes('HTTP 503 · MODEL_UNAVAILABLE')));
+  assert.ok(!warnings.join(' ').includes('hidden_fixture'));
+  assert.ok(!(await page.locator('.host-diagnostic').allTextContents()).join(' ').includes('hidden_fixture'));
+}

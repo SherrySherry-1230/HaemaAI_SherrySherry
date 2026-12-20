@@ -667,6 +667,14 @@ HAEMA_CONSOLE.sendTestHostMessage = async function() {
     await host.send(input.value);
 };
 
+HAEMA_CONSOLE.aiReplyLabel = function() {
+    if (this.apiStatusUnconfirmed) return 'API 설정 확인 필요';
+    if (!this.apiConfigured) return 'API 미설정';
+    if (!this.isApiKeyReady()) return '설정 저장됨 · AI 준비 필요';
+    if (HAEMA_API_KEY_MODAL.hasVerifiedReply?.()) return 'AI 답변 확인됨';
+    return '설정 저장됨 · AI 응답 미확인';
+};
+
 HAEMA_CONSOLE.renderTestHostControls = function() {
     const host = globalThis.HAEMA_TEST_HOST.state;
     const name = globalThis.HAEMA_TEST_HOST.hosts.find(item => item.id === this.selectedTestHost)?.name || '';
@@ -676,7 +684,8 @@ HAEMA_CONSOLE.renderTestHostControls = function() {
         controls += '<button type="button" class="conversation-retry" id="calendarSettings" aria-expanded="' +
             Boolean(host.calendarSettingsOpen) + '">캘린더 설정</button>';
     }
-    return '<div class="test-host-controls"><strong>' + this.escapeHtml(name) + '</strong>' + controls + '</div>';
+    return '<div class="test-host-controls"><strong>' + this.escapeHtml(name) + '</strong>' + controls +
+        '<span class="message-meta" id="aiReplyStatus">' + this.aiReplyLabel() + '</span></div>';
 };
 
 HAEMA_CONSOLE.renderScheduleCalendar = function(host) {
@@ -749,6 +758,8 @@ HAEMA_CONSOLE.renderTestHostHistory = function() {
     const lastTerminal = host.records?.findLast(turn => turn.state !== 'pending');
     const turns = host.pending && !host.records?.some(turn => turn.turnId === host.pending.turnId)
         ? [...host.turns, { role: 'user', content: host.pending.text }] : host.turns;
+    const diagnostic = text => text ? '<details class="message-meta host-diagnostic"><summary>처리 진단</summary><code>' +
+        this.escapeHtml(text) + '</code></details>' : '';
     return turns.map(turn => {
         const record = turn.role === 'user' ? null : byId.get(turn.turnId);
         let outcome = this.hostMemorySummary(record?.memory);
@@ -756,12 +767,15 @@ HAEMA_CONSOLE.renderTestHostHistory = function() {
             outcome = '이 답변의 쩜 저장 결과를 실행 프로그램에서 받지 못했어요.';
         }
         const memory = outcome ? '<p class="message-meta">' + this.escapeHtml(outcome) + '</p>' : '';
-        if (turn.role === 'status') return '<p class="message-meta" role="status">' + this.escapeHtml(turn.content) + '</p>' + memory;
+        if (turn.role === 'status') {
+            return '<p class="message-meta" role="status">' + this.escapeHtml(turn.content) + '</p>' +
+                (memory || '<p class="message-meta">이번 메시지의 쩜 저장 결과 미확인</p>') + diagnostic(turn.diagnostic);
+        }
         const user = turn.role === 'user';
         return '<div class="message-row ' + (user ? 'user' : 'test-host-reply') + '" role="group" aria-label="' +
             (user ? '사용자' : '호스트') + '" data-test-host-role="' + (user ? 'user' : 'assistant') +
             '"><div class="message-stack"><div class="message-bubble">' + this.escapeHtml(turn.content) + (user ? this.submittedRecall(turn.turnId) : '') + '</div>' + memory + '</div></div>';
-    }).join('') + this.renderScheduleCalendar(host) + (host.status ? '<p class="message-meta" role="status">' + this.escapeHtml(host.status) + '</p>' : '') +
+    }).join('') + diagnostic(globalThis.HAEMA_TEST_HOST.pendingDiagnostic?.()) + this.renderScheduleCalendar(host) + (host.status ? '<p class="message-meta" role="status">' + this.escapeHtml(host.status) + '</p>' : '') +
         (host.memoryNotice ? '<p class="message-meta" role="status">' + this.escapeHtml(host.memoryNotice) + '</p>' : '');
 };
 
@@ -3137,7 +3151,7 @@ HAEMA_CONSOLE.renderToolbarContent = function(icon, label, connected, isApiLabel
     return '<span class="tool-button-content">' + (icon ? '<span class="tool-button-icon" aria-hidden="true">' +
         this.escapeHtml(icon) + '</span><span class="tool-button-separator" aria-hidden="true">:</span>' : '') +
         '<span class="tool-button-label' + (isApiLabel ? ' api-key-label' : '') + '">' + this.escapeHtml(label) + '</span>' +
-        '<span class="tool-button-status" aria-hidden="true">' + (connected === null ? '⏳' : connected ? '✅' : '🫥') + '</span></span>';
+        '<span class="tool-button-status" aria-hidden="true">' + (connected === null ? '⏳' : connected === 'saved' ? '💾' : connected ? '✅' : '🫥') + '</span></span>';
 };
 
 HAEMA_CONSOLE.renderIntroductionButton = function() {
@@ -3313,12 +3327,12 @@ HAEMA_CONSOLE.renderLeftPanel = function() {
     const editor = this.escapeHtml(this.chatEditorKey());
     const placeholder = test ? '선택한 호스트에게 메시지를 입력하세요.' : '챗봇AI와 대화하는 것처럼 입력해주세요.';
     const isInputDisabled = !this.isConversationReady();
-    const apiReady = this.isApiKeyReady();
-    const setupOnly = this.apiConfigured && !apiReady;
+    const verified = this.isApiKeyReady() && !!HAEMA_API_KEY_MODAL.hasVerifiedReply?.();
     const storageTitle = '① 쩜통 연결 · ' + (this.isStorageReady() ? '연결됨' : this.storageStatusUnconfirmed ? '확인 필요' : '미연결');
-    const apiTitle = '② 🔑API 🔑연결 · ' + (this.apiStatusUnconfirmed ? '확인 필요' : this.apiConfigured ? '설정 저장됨' + (this.apiKeyName ? ' · ' + this.apiKeyName : '') : '미설정');
+    const apiTitle = '② 🔑API 🔑연결 · ' + this.aiReplyLabel() +
+        (this.apiConfigured && this.apiKeyName ? ' · ' + this.apiKeyName : '');
     const storageBtn = '<button class="tool-button' + (this.storageConnected ? ' is-connected' : '') + '" id="storageBtn" type="button" title="' + this.escapeHtml(storageTitle) + '" aria-label="' + this.escapeHtml(storageTitle) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover has-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-connected-glow.png);border-image-source:var(--button-art)"></span>' + this.renderToolbarContent('🪣', '① 쩜통 연결', this.storageStatusUnconfirmed ? null : this.isStorageReady()) + '</button>';
-    const apiBtn = '<button class="tool-button api-key-button' + (this.apiConfigured && !this.apiStatusUnconfirmed && !setupOnly ? ' is-connected' : '') + '" id="apiKeyBtn" type="button" title="' + this.escapeHtml(apiTitle) + '" aria-label="' + this.escapeHtml(apiTitle) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover tool-button-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-connected-glow.png);border-image-source:var(--button-art)"></span>' + this.renderToolbarContent('', '② 🔑API 🔑연결', this.apiStatusUnconfirmed || setupOnly ? null : this.apiConfigured, true) + '</button>';
+    const apiBtn = '<button class="tool-button api-key-button' + (verified ? ' is-connected' : '') + '" id="apiKeyBtn" type="button" title="' + this.escapeHtml(apiTitle) + '" aria-label="' + this.escapeHtml(apiTitle) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover tool-button-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-connected-glow.png);border-image-source:var(--button-art)"></span>' + this.renderToolbarContent('', '② 🔑API 🔑연결', this.apiStatusUnconfirmed ? null : verified || (this.apiConfigured ? 'saved' : false), true) + '</button>';
     const introductionBtn = this.renderIntroductionButton();
     return '<section class="panel panel-left" aria-label="대화"><div class="conversation-toolbar">' + storageBtn + apiBtn + introductionBtn + '</div>' +
         '<div class="chat-panel-art" aria-hidden="true"><span class="panel-art-slices"></span></div>' +
