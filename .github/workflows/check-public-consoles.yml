@@ -56,6 +56,7 @@ jobs:
           try {
             for (const [edition,root] of [['main','.'],['test',testRoot]]) {
               const page = await browser.newPage({serviceWorkers:'block',viewport:{width:1440,height:900}});
+              const allowed = edition === 'main' ? [...names, 'web-console/haema-connection-panel.mjs'] : names;
               const prefix='https://sherrysherry-1230.github.io/HaemaAI_SherrySherry/' + (edition==='test' ? 'thunder_test1230/' : '');
               page.setDefaultTimeout(20000);
               const errors=[];
@@ -66,7 +67,7 @@ jobs:
                 const url=r.request().url();
                 if(!url.startsWith(prefix)||r.request().method()!=='GET') return r.abort();
                 const name=decodeURIComponent(url.slice(prefix.length).split('?')[0])||'index.html';
-                if(!names.includes(name)) return r.abort();
+                if(!allowed.includes(name)) return r.abort();
                 await r.fulfill({path:join(root,name),contentType:(types[extname(name)]||'application/octet-stream')+(types[extname(name)]?.startsWith('text/')?'; charset=utf-8':'')});
               });
               await page.goto(prefix,{waitUntil:'domcontentloaded'});
