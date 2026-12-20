@@ -26,7 +26,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20261220-test-models";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20261220-test-reply";
         document.body.append(entry);
     }, { once: true });
 })();

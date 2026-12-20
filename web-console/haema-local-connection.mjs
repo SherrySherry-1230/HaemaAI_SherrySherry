@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-03
 // @editedBy SherrySherry 2026-11-30
 // @editedBy YAONG1230 2026-11-30
@@ -188,6 +189,19 @@ export function createConsoleConnection(options = {}) {
       try { value = await response.clone().json(); } catch { /* Use validated fields only. */ }
     }
     if (signal?.aborted || generation !== activeGeneration || (readRevision !== null && readRevision !== settingsRevision)) return;
+    if (response.status === 503) {
+      // A single local URL serves multiple operations. Log only allowlisted, non-content fields.
+      const kind = ['host.list', 'host.status', 'host.input.snapshot', 'host.conversation.get',
+        'host.conversation.send', 'conversation.process', 'conversation.usage', 'models.list',
+        'settings.status', 'settings.save', 'settings.ai-state', 'memory.list', 'storage.status'].includes(operation)
+        ? operation : 'other';
+      const code = value?.error?.code ?? value?.code;
+      const reason = ['AI_SETUP_REQUIRED', 'AI_NOT_CONFIGURED', 'SESSION_UNAVAILABLE', 'UNAVAILABLE',
+        'LOCAL_WEB_ACCESS_UNAVAILABLE', 'SERVICE_PREPARATION_UNAVAILABLE', 'MODEL_ACCESS_DENIED',
+        'MODEL_REQUEST_REJECTED', 'MODEL_UNAVAILABLE', 'MODEL_LIMIT_REACHED', 'HOST_MODEL_FAILED',
+        'HOST_MEMORY_PROCESSING_FAILED', 'MEMORY_RESPONSE_INVALID'].includes(code) ? code : 'UNKNOWN';
+      console.warn('[해마.ai]', kind, 'HTTP 503', reason);
+    }
     if (operation === 'settings.status') {
       if (!applySettings(response.ok ? value : null)) throw new LocalConnectionError('SETTINGS_UNCONFIRMED', response.status, 'settings-status');
     } else if (operation === 'calendar.connect' && response.ok && value?.success === true && isCurrentRuntimeUrl(value.authorizationUrl)) {

@@ -329,7 +329,7 @@ async function renderSavedKeysList() {
         const maskedKey = state === "active" ? "이 쩜통에 키가 저장돼 있어요" : state === "matching" ? "현재 서버 설정과 일치" :
             item.requiresKey ? "사용 시 키 입력" : maskApiKey(item.apiKey) || (isLocalProvider(item.provider) ? "키 없이 연결" : "");
         const isSelected = state === "active" || (!item.requiresKey && item.keyId === getCurrentKeyId());
-        const useLabel = state === "active" ? "사용 중" : state === "matching" ? "현재 설정 유지" : "사용";
+        const useLabel = state === "active" ? "선택됨" : state === "matching" ? "현재 설정 유지" : "사용";
         return `
             <div class="saved-key-item ${isSelected ? "selected" : ""}" data-key-id="${escapeAttr(item.keyId)}">
                 <div class="saved-key-main">
@@ -1472,6 +1472,11 @@ return {
     readSettings,
     confirmedProfile,
     captureAiConnection,
+    beginReplyCheck() {
+        invalidateAiConnection();
+        syncOpenForm();
+    },
+    hasVerifiedReply: () => isCurrentAiConnection(verifiedAiConnection),
     confirmAiConnection,
     invalidateAiConnection,
     savedProfileState,
