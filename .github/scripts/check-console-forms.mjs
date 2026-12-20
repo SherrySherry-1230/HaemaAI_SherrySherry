@@ -8,7 +8,7 @@ export async function checkConsoleForms(page) {
     const app = globalThis.HAEMA_CONSOLE;
     const scope = { ownerId: 'demo', storageRoot: '/fixture', storageId: 'sample' };
     const mock = globalThis.formFixture = {
-      mode: 'full', result: 'wait', calls: 0, writes: 0, aborts: 0, catalogue: true, scope
+      mode: 'full', result: 'wait', calls: 0, unexpected: [], aborts: 0, catalogue: true, scope
     };
     const state = () => ({ connection: 'connected', runtimeMode: mock.mode, aiReady: false });
     Object.assign(app, { storageIdentity: scope, conversationOwnerId: scope.ownerId, storageConnected: true,
@@ -33,7 +33,9 @@ export async function checkConsoleForms(page) {
             const models = mock.result === 'empty' ? [] : [{ id: 'one' }, { id: 'two' }, { id: 'one' }];
             return json({ success: true, models });
           }
-          default: mock.writes++; throw new Error('Unexpected operation in a read-only fixture');
+          case 'conversation.usage': return json({ success: true, conversationUsage: null });
+          case 'memory.list': return json({ success: true, jjums: [] });
+          default: mock.unexpected.push(operation); throw new Error('Unexpected operation in a read-only fixture');
         }
       }
     };
@@ -134,5 +136,5 @@ export async function checkConsoleForms(page) {
   assert.ok(await create.isDisabled());
   await page.locator('#storagePathInput').fill('/fixture');
   assert.ok(await create.isEnabled());
-  assert.equal(await page.evaluate(() => globalThis.formFixture.writes), 0);
+  assert.deepEqual(await page.evaluate(() => globalThis.formFixture.unexpected), []);
 }
