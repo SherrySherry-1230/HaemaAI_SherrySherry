@@ -3,6 +3,7 @@
 // @editedBy SherrySherry 2026-12-14
 // Public-only smoke test. No connected device, secrets or real notifications.
 import assert from 'node:assert/strict';
+import { checkHostDelivery } from './check-host-delivery.mjs';
 import { checkConsoleForms } from './check-console-forms.mjs';
 import { chromium } from '@playwright/test';
 
@@ -123,17 +124,19 @@ try {
     console.log(name, 'session simulation passed');
     await page.close();
 
-    const forms = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
-    forms.on('pageerror', error => errors.push(error.name));
-    await forms.route('**/*', route => {
-      const request = route.request();
-      return request.method() === 'GET' && request.url().startsWith(site) ? route.continue() : route.abort();
-    });
-    await forms.goto(site + route, { waitUntil: 'domcontentloaded' });
-    await checkConsoleForms(forms);
-    assert.deepEqual(errors, []);
-    console.log(name, 'modal checks passed');
-    await forms.close();
+    for (const check of [checkConsoleForms, checkHostDelivery]) {
+      const forms = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
+      forms.on('pageerror', error => errors.push(error.name));
+      await forms.route('**/*', route => {
+        const request = route.request();
+        return request.method() === 'GET' && request.url().startsWith(site) ? route.continue() : route.abort();
+      });
+      await forms.goto(site + route, { waitUntil: 'domcontentloaded' });
+      await check(forms);
+      assert.deepEqual(errors, []);
+      console.log(name, check.name, 'passed');
+      await forms.close();
+    }
   }
 } finally {
   await browser.close();
