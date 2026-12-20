@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-14
 // @editedBy SherrySherry 2026-12-03
@@ -19,14 +20,15 @@ const builder = await import(pathToFileURL(join(source, 'scripts/build-thunder-p
 const names = await builder.approvedSiteFiles();
 // main owns the deployment. Keep the published builder, network rules and installers pinned.
 // The reviewed UI inputs are data only. Never import a second release's build scripts.
-const reviewedUI = 'c173cd071c6442fde97579eebd3be79d1c06a89b';
-const reviewedManifest = '3e00ecf07d5a02cfcacc1807c7abdd8f9fa29ac1db9f50484f1d3a53467910f2';
+const reviewedUI = '7159b570d384f5580efc2f695b0d20e608da4f54';
+const reviewedManifest = 'd45ece435828997a2ad72b0f192b03f2bbedd1e5fdcd79cacc31db1d718b822a';
 const uiFiles = new Set([
   'index.html',
   'web-console/haema-entry.js',
   'web-console/haema-conversation-session.js',
   'web-console/haema-console.js',
   'web-console/haema-bootstrap.mjs',
+  'web-console/haema-api-key-modal.js',
   'web-console/haema-responsive-controls.css',
   'web-console/haema-storage-modal.js',
 ]);

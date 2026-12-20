@@ -1,94 +1,53 @@
-# @editedBy SherrySherry 2026-12-20
-name: Verify console forms
+# @editedBy SherrySherry 2026-12-16
+# @editedBy SherrySherry 2026-12-14
+name: Verify public consoles
 on:
+  workflow_dispatch:
   push:
-    branches: ['해마🪸ai_쉐리전용']
+    branches: [main]
+    paths: ['.github/scripts/check-public-consoles.mjs']
 permissions:
   contents: read
 jobs:
-  forms:
+  check:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
         with:
-          persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          ref: 8d9418e87adf0dfd6cf8bec2dd537458d33a9315
-          path: .base
-          persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          ref: 7159b570d384f5580efc2f695b0d20e608da4f54
-          path: .candidate
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 24
       - run: npm ci --ignore-scripts --no-fund --no-audit
-      - name: Build the test snapshot and check both versions in Chrome
+      - run: node .github/scripts/check-public-consoles.mjs
+  windows-installer:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify the official download and reopen it in a new folder
+        shell: pwsh
         run: |
-          node --input-type=module <<'NODE'
-          import { readFile, mkdir, copyFile, writeFile } from 'node:fs/promises';
-          import { dirname, join, extname } from 'node:path';
-          import { createHash } from 'node:crypto';
-          import { chromium } from '@playwright/test';
-          import { approvedSiteFiles, buildThunderPage, TEST_DIRECTORY } from './.base/scripts/build-thunder-page.mjs';
-          import { checkConsoleForms } from './.github/scripts/check-console-forms.mjs';
-          const names = await approvedSiteFiles();
-          const input = new Set(["index.html","web-console/haema-entry.js","web-console/haema-bootstrap.mjs","web-console/haema-api-key-modal.js","web-console/haema-console.js","web-console/haema-storage-modal.js","web-console/haema-conversation-session.js","web-console/haema-responsive-controls.css"]);
-          for (const name of names) {
-            const path = join('.site',name);
-            await mkdir(dirname(path), {recursive:true});
-            if (name === '.nojekyll') await writeFile(path,'');
-            else await copyFile(join(input.has(name) ? '.candidate' : '.base', name), path);
-          }
-          await buildThunderPage('.site');
-          const testRoot = join('.site',TEST_DIRECTORY);
-          const digest = createHash('sha256');
-          for (const name of names.filter(x=>x!=='.nojekyll').sort()) {
-            digest.update(name+'\0'+createHash('sha256').update(await readFile(join(testRoot,name))).digest('hex')+'\n');
-          }
-          console.log('Test UI manifest',names.length-1,digest.digest('hex'));
-          const browser = await chromium.launch({channel:'chrome'});
-          const types={'.css':'text/css','.mjs':'text/javascript','.js':'text/javascript','.html':'text/html','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2'};
+          $ErrorActionPreference = 'Stop'
+          $json = node --input-type=module -e "import { loadDownloads } from './web-console/storage-downloads.mjs'; const file = (await loadDownloads()).downloads.windows; if (!file) process.exit(1); console.log(JSON.stringify(file));"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows release unavailable' }
+          $file = $json | ConvertFrom-Json
+          $archive = Join-Path $env:RUNNER_TEMP 'console.zip'
+          Invoke-WebRequest -Uri $file.url -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $file.sha256) { throw 'Download mismatch' }
+          $folder = Join-Path $env:RUNNER_TEMP '해마.ai 설치 확인'
+          Expand-Archive -LiteralPath $archive -DestinationPath $folder
+          $entries = @(Get-ChildItem -LiteralPath $folder -Recurse -File -Filter '*.cmd')
+          if ($entries.Count -ne 1 -or $entries[0].Name -cne $file.registrationFile) { throw 'Launcher mismatch' }
+          Push-Location $entries[0].DirectoryName
           try {
-            for (const [edition,root] of [['main','.'],['test',testRoot]]) {
-              const page = await browser.newPage({serviceWorkers:'block',viewport:{width:1440,height:900}});
-              const allowed = edition === 'main' ? [...names, 'web-console/haema-connection-panel.mjs'] : names;
-              const prefix='https://sherrysherry-1230.github.io/HaemaAI_SherrySherry/' + (edition==='test' ? 'thunder_test1230/' : '');
-              page.setDefaultTimeout(20000);
-              const errors=[];
-              page.on('pageerror', e=>{errors.push(e.name);console.log(edition,e.name,e.message.slice(0,140))});
-              page.on('console', msg=>{if(msg.type()==='error')console.log('browser error',msg.text().slice(0,100))});
-              page.on('requestfailed',req=>{if(req.resourceType()==='script')console.log('script failed',req.url().split('/').at(-1))});
-              await page.route('**/*', async r => {
-                const url=r.request().url();
-                if(!url.startsWith(prefix)||r.request().method()!=='GET') return r.abort();
-                const name=decodeURIComponent(url.slice(prefix.length).split('?')[0])||'index.html';
-                if(!allowed.includes(name)) return r.abort();
-                await r.fulfill({path:join(root,name),contentType:(types[extname(name)]||'application/octet-stream')+(types[extname(name)]?.startsWith('text/')?'; charset=utf-8':'')});
-              });
-              await page.goto(prefix,{waitUntil:'domcontentloaded'});
-              try { await checkConsoleForms(page); }
-              catch(e) {
-                console.log(edition,await page.evaluate(()=>[document.readyState,typeof HAEMA_CONSOLE,document.scripts.length,document.scripts[document.scripts.length-1]?.src.split('/').at(-1),!!document.getElementById('storageBtn'),document.querySelector('#app')?.children.length,document.querySelector('#modalApiConnectionStatus')?.innerText]));
-                throw e;
-              }
-              if(errors.length)throw Error('Page errors in '+edition);
-              console.log(edition,'modal checks passed');
-              await page.close();
+            foreach ($pass in 1..2) {
+              $output = & '.\runtime\win-x64\node.exe' '.\common\connect.mjs' --verify
+              if ($LASTEXITCODE -ne 0 -or ($output | ConvertFrom-Json).verified -ne $true) { throw 'Verification failed' }
             }
-          } finally {await browser.close()}
-          NODE
-      - name: Main tests
-        if: always()
-        run: npm test
-      - name: Main type check
-        if: always()
-        run: npm run typecheck
-      - name: Test branch console tests
-        if: always()
-        working-directory: .candidate
-        run: node --test test/console.test.mjs test/thunder-page.test.mjs
+          } finally { Pop-Location }

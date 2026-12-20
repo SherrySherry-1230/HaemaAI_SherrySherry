@@ -1,3 +1,4 @@
+# @editedBy SherrySherry 2026-12-20
 # @editedBy SherrySherry 2026-12-19
 # @editedBy SherrySherry 2026-12-14
 # @editedBy SherrySherry 2026-12-03
@@ -5,6 +6,9 @@ name: Publish console
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/scripts/preserve-test-page.mjs']
 
 permissions:
   contents: read
@@ -16,7 +20,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.before == 'c0f4cb2ef91d7e3bdca42c333ceca137ef7630b4')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -233,7 +237,7 @@ jobs:
       - name: Read the exact console UI reviewed for this main release
         uses: actions/checkout@v6
         with:
-          ref: c173cd071c6442fde97579eebd3be79d1c06a89b
+          ref: 7159b570d384f5580efc2f695b0d20e608da4f54
           path: .reviewed-test-ui
           persist-credentials: false
       - name: Verify both manifests and assemble the console pages
