@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-14
 // @editedBy SherrySherry 2026-11-30
@@ -287,6 +288,12 @@ HAEMA_CONSOLE.render = function() {
         if (overlay) { overlay.classList.add("active"); overlay.style.display = "flex"; }
         if (this.modalMode === "apiKey" && typeof HAEMA_API_KEY_MODAL !== "undefined") {
             HAEMA_API_KEY_MODAL.bindEvents();
+        }
+        if (this.modalMode === 'create' || this.modalMode === 'edit') {
+            const body = document.getElementById("modalBody");
+            body.addEventListener("input", () => this.syncMemoryForm());
+            body.addEventListener("change", () => this.syncMemoryForm());
+            this.syncMemoryForm();
         }
         this.bindFormModalKeyboard(overlay);
         if (this.modalMode === 'introduction' && typeof HAEMA_INTRODUCTION_MODAL !== 'undefined') {
@@ -2827,6 +2834,7 @@ HAEMA_CONSOLE.openCreateModal = function() {
         }
     };
 
+    this.memoryFormScope = this.getConversationScope();
     this.modalMode = "create";
     this.modalData = {
         jjumName: "",
@@ -2859,6 +2867,7 @@ HAEMA_CONSOLE.openEditModal = function(jjumId) {
     const jjum = this.allJJums.find(j => j.jjumId === jjumId);
     if (!jjum || jjum.schemaVersion === 5) return;
     this.modalReturnFocus = this.getFocusReference(document.activeElement);
+    this.memoryFormScope = this.getConversationScope();
     this.modalMode = "edit";
     this.modalData = JSON.parse(JSON.stringify(jjum));
     this.render();
@@ -2870,6 +2879,7 @@ HAEMA_CONSOLE.openEditModal = function(jjumId) {
 };
 
 HAEMA_CONSOLE.closeModal = function() {
+    if (this.modalMode === "apiKey" && typeof HAEMA_API_KEY_MODAL !== "undefined") HAEMA_API_KEY_MODAL.cancelLookup?.();
     const overlay = document.getElementById("modalOverlay");
     if (overlay) {
         overlay.classList.remove("active");
@@ -2882,47 +2892,21 @@ HAEMA_CONSOLE.closeModal = function() {
     returnFocus?.focus({ preventScroll: true });
 };
 
-HAEMA_CONSOLE.saveModal = async function() {
-    if (this.modalMode === 'introduction') {
-        await HAEMA_INTRODUCTION_MODAL.save(this);
-        return;
-    }
-    if (this.modalMode === "apiKey") {
-        await HAEMA_API_KEY_MODAL.saveApiKeyModal();
-        return;
-    }
-    if (!this.isStorageReady()) {
-        await HAEMA_DIALOG.alert("먼저 저장소를 연결해주세요.", { title: '기억을 보관할 곳이 필요해요' });
-        return;
+HAEMA_CONSOLE.checkMemoryForm = function(now = Date.now()) {
+    const scope = this.memoryFormScope;
+    if (this.memorySaving) return { error: "쩜을 저장하고 있어요." };
+    if (!scope || !this.isStorageReady() || !HAEMA_CONVERSATION_SESSION.sameScope(scope, this.getConversationScope())) {
+        return { error: "쩜통 연결을 확인한 뒤 같은 쩜통에서 다시 열어 주세요." };
     }
     const existing = this.modalMode === "edit" ? this.modalData : null;
-    const editingV5 = () => existing && (existing.schemaVersion === 5 ||
-        this.allJJums.some(item => item.jjumId === existing.jjumId && item.schemaVersion === 5));
-    if (editingV5()) return;
-    const rawValue = id => document.getElementById(id)?.value || "";
-    const value = id => rawValue(id).trim();
-    const jjumName = value("modalJJumName");
-    if (!jjumName) {
-        await HAEMA_DIALOG.alert("쩜 이름을 입력해주세요.", { title: '쩜 이름을 알려주세요' });
-        document.getElementById('modalJJumName')?.focus();
-        return;
+    if (existing && (existing.schemaVersion === 5 ||
+        this.allJJums.some(item => item.jjumId === existing.jjumId && item.schemaVersion === 5))) {
+        return { error: "이 쩜은 이 창에서 수정할 수 없어요." };
     }
-    const now = Date.now();
-    // Preserve untouched structured data, including delimiters and per-fact metadata.
-    // Compare the values as the browser displays them in input/textarea controls.
-    const singleLineDisplay = values => (values || []).join(", ").replace(/[\r\n]/g, "");
-    const originalFactsDisplay = (existing?.facts || []).map(fact => fact.text).join("\n").replace(/\r\n?/g, "\n").replace(/^\n/, "");
-    const originalTags = existing?.jjtags || existing?.tags || [];
-    const aliases = existing && rawValue("modalAliases") === singleLineDisplay(existing.aliases)
-        ? existing.aliases || [] : value("modalAliases").split(",").map(s => s.trim()).filter(Boolean);
-    const jjtags = existing && rawValue("modalTags") === singleLineDisplay(originalTags)
-        ? originalTags : value("modalTags").split(",").map(s => s.trim()).filter(Boolean);
-    const facts = existing && rawValue("modalFacts") === originalFactsDisplay
-        ? existing.facts || [] : value("modalFacts").split("\n").filter(Boolean).map(text =>
-            existing?.facts?.find(fact => fact.text === text) || { text, addedAt: now, source: "user_edit" });
+    if (!document.getElementById("modalJJumName")?.value.trim()) return { error: "쩜 이름을 입력해 주세요." };
     const originalSeons = (existing?.seons || []).map((seon, index) => ({ seon, line: this.formatSeonForEdit(seon, index), name: this.seonTargetForEdit(seon, index), used: false }));
     const seons = [];
-    const seonLines = value("modalSeons").split("\n");
+    const seonLines = (document.getElementById("modalSeons")?.value || "").trim().split("\n");
     for (let index = 0; index < seonLines.length; index++) {
         const line = seonLines[index].trim();
         if (!line) continue;
@@ -2947,12 +2931,60 @@ HAEMA_CONSOLE.saveModal = async function() {
             error = namedTargets.length > 1 ? "같은 이름의 쩜이 여러 개입니다. 구분할 수 있는 별칭을 입력해주세요." : "연결할 쩜을 찾을 수 없습니다. 대상이름 또는 별칭을 확인해주세요.";
         }
         if (error) {
-            await HAEMA_DIALOG.alert("쩜선 " + (index + 1) + "번째 줄: " + error, { title: '쩜선을 확인해주세요' });
-            document.getElementById("modalSeons")?.focus();
-            return;
+            return { error: "쩜선 " + (index + 1) + "번째 줄 · " + error };
         }
         seons.push({ targetId, label: label || "연결", weight, lastActivated: now });
     }
+    return { seons, error: "" };
+};
+
+HAEMA_CONSOLE.syncMemoryForm = function() {
+    if (this.modalMode !== "create" && this.modalMode !== "edit") return;
+    const save = document.getElementById("modalSave");
+    const hint = document.getElementById("memorySaveHint");
+    const { error } = this.checkMemoryForm();
+    if (save) save.disabled = !!error;
+    if (hint && hint.textContent !== error) hint.textContent = error;
+    document.querySelectorAll("#modalBody input, #modalBody textarea, #modalBody select")
+        .forEach(field => { field.disabled = !!this.memorySaving; });
+};
+
+HAEMA_CONSOLE.saveModal = async function() {
+    if (this.modalMode === 'introduction') {
+        await HAEMA_INTRODUCTION_MODAL.save(this);
+        return;
+    }
+    if (this.modalMode === "apiKey") {
+        await HAEMA_API_KEY_MODAL.saveApiKeyModal();
+        return;
+    }
+    if (this.modalMode !== "create" && this.modalMode !== "edit") return;
+    const now = Date.now();
+    const { error, seons } = this.checkMemoryForm(now);
+    if (error) { this.syncMemoryForm(); return; }
+    const draft = this.modalData;
+    const scope = this.memoryFormScope;
+    const current = () => draft === this.modalData && this.isStorageReady() &&
+        HAEMA_CONVERSATION_SESSION.sameScope(scope, this.getConversationScope());
+    const existing = this.modalMode === "edit" ? draft : null;
+    const editingV5 = () => existing && (existing.schemaVersion === 5 ||
+        this.allJJums.some(item => item.jjumId === existing.jjumId && item.schemaVersion === 5));
+    if (editingV5()) return;
+    const rawValue = id => document.getElementById(id)?.value || "";
+    const value = id => rawValue(id).trim();
+    const jjumName = value("modalJJumName");
+    // Preserve untouched structured data, including delimiters and per-fact metadata.
+    // Compare the values as the browser displays them in input/textarea controls.
+    const singleLineDisplay = values => (values || []).join(", ").replace(/[\r\n]/g, "");
+    const originalFactsDisplay = (existing?.facts || []).map(fact => fact.text).join("\n").replace(/\r\n?/g, "\n").replace(/^\n/, "");
+    const originalTags = existing?.jjtags || existing?.tags || [];
+    const aliases = existing && rawValue("modalAliases") === singleLineDisplay(existing.aliases)
+        ? existing.aliases || [] : value("modalAliases").split(",").map(s => s.trim()).filter(Boolean);
+    const jjtags = existing && rawValue("modalTags") === singleLineDisplay(originalTags)
+        ? originalTags : value("modalTags").split(",").map(s => s.trim()).filter(Boolean);
+    const facts = existing && rawValue("modalFacts") === originalFactsDisplay
+        ? existing.facts || [] : value("modalFacts").split("\n").filter(Boolean).map(text =>
+            existing?.facts?.find(fact => fact.text === text) || { text, addedAt: now, source: "user_edit" });
     const payload = {
         jjumName,
         aliases,
@@ -2960,12 +2992,12 @@ HAEMA_CONSOLE.saveModal = async function() {
         jjtags,
         summary: value("modalSummary"), facts, seons,
     };
-    const saveBtn = document.getElementById("modalSave");
-    if (saveBtn) saveBtn.disabled = true;
+    this.memorySaving = true;
+    this.syncMemoryForm();
     let saved = false;
     try {
-        const scope = this.getConversationScope();
         await this.verifyConversationScope(scope);
+        if (!current()) return;
         if (editingV5()) { this.closeModal(); return; }
         const response = await HAEMA_LOCAL_CONNECTION.request(existing ? 'memory.update' : 'memory.create', {
             ownerId: scope.ownerId, ...(existing ? { jjumId: existing.jjumId } : {}), value: payload
@@ -2973,15 +3005,17 @@ HAEMA_CONSOLE.saveModal = async function() {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "쩜 저장에 실패했습니다.");
         saved = true;
-        this.closeModal();
-        await this.loadLocalServerData();
+        if (current()) this.closeModal();
+        if (HAEMA_CONVERSATION_SESSION.sameScope(scope, this.getConversationScope())) await this.loadLocalServerData();
     } catch (error) {
         if (saved) {
             await HAEMA_DIALOG.alert('쩜은 저장했지만 기억 목록을 새로고침하지 못했어요. 저장소 연결을 확인하고 목록을 다시 불러와 주세요.', { title: '쩜은 저장했어요', tone: 'warning' });
         } else {
             await HAEMA_DIALOG.alert(error.message || "쩜 저장에 실패했습니다.", { title: '쩜을 저장하지 못했어요', tone: 'error' });
-            if (saveBtn) saveBtn.disabled = false;
         }
+    } finally {
+        this.memorySaving = false;
+        this.syncMemoryForm();
     }
 };
 
@@ -3337,10 +3371,11 @@ HAEMA_CONSOLE.renderModal = function() {
         '<div class="modal-title" id="modalTitle">' + titlePrefix + modeText + '</div>' +
         '<button class="modal-close" id="modalClose" type="button" aria-label="닫기">✕</button>' +
         '</div>' +
-        '<div class="modal-body" id="modalBody">' + modalContent + '</div>' +
+        '<div class="modal-body" id="modalBody">' + modalContent +
+        (this.modalMode === 'create' || this.modalMode === 'edit' ? '<div class="form-hint" id="memorySaveHint" role="status"></div>' : '') + '</div>' +
         '<div class="modal-footer">' +
         '<button class="btn btn-secondary" id="modalCancel">' + (this.modalMode === 'introduction' ? '닫기' : '취소') + '</button>' +
-        '<button class="btn btn-primary" id="modalSave">' + saveText + '</button>' +
+        '<button class="btn btn-primary" id="modalSave" disabled>' + saveText + '</button>' +
         '</div>' +
         '</div>' +
         '</div>';
