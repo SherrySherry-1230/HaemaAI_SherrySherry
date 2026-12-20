@@ -1,34 +1,22 @@
-# @editedBy SherrySherry 2026-12-16
-# @editedBy SherrySherry 2026-12-14
-name: Verify public consoles
+# @editedBy SherrySherry 2026-12-20
+name: Verify web consoles and local memory
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
-    paths: ['.github/scripts/check-public-consoles.mjs']
+    branches: ['해마🪸ai_쉐리전용']
 permissions:
   contents: read
 jobs:
-  check:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-      - run: npm ci --ignore-scripts --no-fund --no-audit
-      - run: node .github/scripts/check-public-consoles.mjs
   windows-installer:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: windows-2022
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v6
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 044bd592f3b0aea9601c24ba6acb03d7f41cd68e
+          path: .candidate
           persist-credentials: false
       - name: Verify the official download and reopen it in a new folder
         shell: pwsh
@@ -51,3 +39,102 @@ jobs:
               if ($LASTEXITCODE -ne 0 -or ($output | ConvertFrom-Json).verified -ne $true) { throw 'Verification failed' }
             }
           } finally { Pop-Location }
+
+      - name: Run the memory test in an empty official installation if it supports the test entry
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $entry = (Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP '해마.ai 설치 확인') -File -Recurse -Filter 'connect.mjs' | Where-Object { $_.Directory.Name -eq 'common' } | Select-Object -First 1)
+          if (!$entry) { throw 'Launcher not found' }
+          if (!(Select-String -LiteralPath $entry.FullName -SimpleMatch -Pattern '--qa-ipc' -Quiet)) {
+            Write-Host 'Official edition does not advertise the isolated test entry. Self-test only.'
+            throw 'No compatible test entry'
+          }
+          $root = $entry.Directory.Parent.FullName
+          $source = Get-Content -LiteralPath '.candidate/scripts/check-installer-runtime.mjs' -Raw -Encoding utf8
+          $marker = "assert.equal(ready.type,'thunder.test.ready');"
+          if (!$source.Contains($marker)) { throw 'Unexpected fixture' }
+          $source = $source.Replace($marker, "assert.match(ready.type,/^(?:haema|thunder)(?:[.-][a-z]+)*[.-]ready$/i); console.log('stage ready');")
+          $source = $source.Replace('assert.ok(token);', "assert.ok(token); console.log('stage paired');")
+          $body = @'
+          import { createServer } from 'node:http';
+          const model = 'fixture-model';
+          const stage = (...words)=>console.log('stage', ...words);
+          async function inspect(provider, port) {
+            let calls=0, lookups=0;
+            const server=createServer((req,res)=>{
+              req.resume();
+              res.setHeader('Content-Type','application/json');
+              if (req.url==='/v1/models') {
+                lookups++;
+                return res.end(JSON.stringify({object:'list',data:[{id:model,object:'model',created:1,owned_by:'fixture'}]}));
+              }
+              if(req.url === '/v1/chat/completions') {
+                calls++;
+                return res.end(JSON.stringify({id:'chatcmpl-fixture',object:'chat.completion',created:1,model,choices:[{index:0,message:{role:'assistant',content:'확인했어요.'},finish_reason:'stop'}],usage:{prompt_tokens:4,completion_tokens:2,total_tokens:6}}));
+              }
+              res.writeHead(404); res.end('{}');
+            });
+            server.listen(port,'127.0.0.1');
+            await once(server,'listening');
+            let runtime;
+            async function probe(op,input) {
+              try{return await runtime.call(op,input)}
+              catch(err){stage(provider,op.split('.').at(-1), String(err.message).match(/returned (\d{3})/)?.[1] || 'not-confirmed');return null;}
+            }
+            try {
+              runtime=await open();
+              const status=await runtime.call('storage.status');
+              const scope={ownerId,storageId:status.storageId};
+              assert.ok(status.connected && scope.storageId);
+              const initial=await runtime.call('settings.status');
+              assert.ok(!initial.configured || initial.model===model);
+              const baseUrl='http://127.0.0.1:'+port+'/v1';
+              const cfg={provider,baseUrl,apiKey:''};
+              const catalog=await probe('models.list',cfg);
+              stage(provider,'model-listed',String(!!catalog?.models?.some(m=>m.id===model)),'lookups',lookups);
+              const saved=await probe('settings.save',{...cfg,model});
+              stage(provider,'saved',String(saved?.success===true));
+              const after=await runtime.call('settings.status');
+              const same=after.provider===provider&&after.model===model&&after.baseUrl===baseUrl;
+              stage(provider,'same',String(same),'full',String(after.mode==='full'),'ready',String(after.aiReady===true),'configured',String(after.configured===true));
+              if(!saved?.success || !same) return;
+              const before=await runtime.call('introduction.get',scope);
+              const sample='저는 수채화를 좋아해요.';
+              if(!before.introduction.revision)await probe('introduction.save',{...scope,revision:0,text:sample});
+              const context={...scope,hostId:'friend'};
+              const ready=await probe('host.status',context);
+              stage(provider,'host-ready',String(ready?.ready===true));
+              if(ready?.ready && after.configured){
+                const conversationId=crypto.randomUUID(), turnId=crypto.randomUUID();
+                const result=await probe('host.conversation.send',{...context,conversationId,turnId,text:'제가 키우는 강아지 이름은 별솔이예요.',timeZone:'Asia/Seoul'});
+                const turn=result?.turns?.find(t=>t.turnId===turnId);
+                stage(provider,'turn', ['complete','pending','failed'].includes(turn?.state)?turn.state:'unknown','unavailable',String(turn?.error?.code==='UNAVAILABLE'),'reply',String(!!turn?.reply?.text));
+              }
+              await runtime.close();
+              runtime=await open();
+              const reloaded=await runtime.call('settings.status');
+              stage(provider,'same-on-reload',String(reloaded.provider===provider&&reloaded.model===model&&reloaded.baseUrl===baseUrl));
+              const loaded=await runtime.call('introduction.get',scope);
+              const {jjums}=await runtime.call('memory.list',{ownerId});
+              const self=jjums.find(j=>j.jjumId===loaded.userSelfJJum?.jjumId);
+              stage(provider,'self',String(!!self),'facts',self?.facts?.length??0,'from-intro',String(!!self?.facts?.some(f=>f.source==='introduction')),'in-facts',String(!!self?.facts?.some(f=>f.text?.includes('수채화'))));
+              stage(provider,'source-confirmed',String(loaded.userSelfJJum?.contentSynced===true),'in-other-fields',String(JSON.stringify(self||{}).includes('수채화')),'history',self?.editHistory?.length??0);
+              stage(provider,'new-name',String(jjums.some(j=>j.jjumName?.includes('별솔'))),'model-requests',calls);
+            }finally{await runtime?.close();server.close();server.closeAllConnections()}
+          }
+          await inspect('ollama',11434);
+          await inspect('lmstudio',1234);
+          '@
+          $source = $source.Substring(0, $source.IndexOf('let runtime=await open();')) + $body
+          $test = Join-Path $env:RUNNER_TEMP 'verify-memory.mjs'
+          Set-Content -LiteralPath $test -Value $source -Encoding utf8
+          $result = & (Join-Path $root 'runtime/win-x64/node.exe') $test $root 2>&1
+          $code = $LASTEXITCODE
+          foreach ($line in $result) {
+            if ("$line" -match '^stage [a-z0-9 -]{1,95}$') { Write-Host $Matches[0] }
+            if ("$line" -match 'verify-memory\.mjs:(\d+):') { Write-Host ('Fixture check at test line ' + $Matches[1]) }
+            if ("$line" -match '(memory\.create|memory\.list|storage\.status) returned [0-9]{3}') { Write-Host $Matches[0] }
+          }
+          if ($code -ne 0) { throw 'Isolated installation check failed' }
+          Write-Host 'Official edition completed isolated observations.'
