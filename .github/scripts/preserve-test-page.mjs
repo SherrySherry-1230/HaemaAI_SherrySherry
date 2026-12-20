@@ -20,8 +20,8 @@ const builder = await import(pathToFileURL(join(source, 'scripts/build-thunder-p
 const names = await builder.approvedSiteFiles();
 // Verify the published base before applying the reviewed UI and installer catalog.
 // The reviewed UI inputs are data only. Never import a second release's build scripts.
-const reviewedUI = '523281b6dffbf5142b8e952425dfe5561f6fda53';
-const reviewedManifest = 'b3fb1d23a975119305ed68c07ea1d8f39590653fcc8d7161646b985e8a5c080e';
+const reviewedUI = '8d3e3caf9580f4935172028f5c204b9f8b0d7db2';
+const reviewedManifest = '5849e8d167111c68915681ec1ba2221abfcaea6fcec68183aa2cfca215e10a49';
 const reviewedInstallers = {
   "macos": {
     "fileName": "haema-ai-thunder-test-macos-20261220.zip",
@@ -39,6 +39,8 @@ const uiFiles = new Set([
   'web-console/haema-console.js',
   'web-console/haema-test-host.js',
   'web-console/haema-local-connection.mjs',
+  'web-console/local-connection-client.mjs',
+  'web-console/remembered-connection-store.mjs',
   'web-console/haema-introduction-modal.js',
   'web-console/haema-bootstrap.mjs',
   'web-console/haema-api-key-modal.js',
@@ -65,6 +67,14 @@ async function assemble(withUI, expected) {
     // The published Pages archive excludes hidden files.
     await rm(join(isolated, '.nojekyll'));
     const publishedNames = names.filter(name => name !== '.nojekyll');
+    if (withUI) {
+      // The published builder predates this module. Keep its storage checks and review this single additional file.
+      const module = 'haema-connection-panel.mjs';
+      const path = 'web-console/' + module;
+      const panel = git('show', reviewedUI + ':' + path).toString('utf8');
+      await writeFile(join(isolated, path), builder.transformStorageLiterals(module, panel), { flag: 'wx' });
+      publishedNames.push(path);
+    }
     const hashes = new Map();
     async function inspect(relative) {
       for (const entry of await readdir(join(isolated, relative), { withFileTypes: true })) {
