@@ -28,7 +28,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20261221-solo-friend";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20261221-host-picker";
         document.body.append(entry);
     }, { once: true });
 })();

@@ -392,22 +392,28 @@ HAEMA_CONSOLE.getHostPickerChoices = function() {
     return [{ id: '', name: '해마.ai만 사용' }, ...globalThis.HAEMA_TEST_HOST.hosts];
 };
 
+HAEMA_CONSOLE.canPickHost = function(id) {
+    return id === '' || id === 'friend';
+};
+
 HAEMA_CONSOLE.renderHostSelector = function() {
     const choices = this.getHostPickerChoices();
     const selected = choices.find(choice => choice.id === this.selectedTestHost) || choices[0];
-    if (!choices.some(choice => choice.id === this.hostPickerActiveId)) this.hostPickerActiveId = selected.id;
+    if (!this.canPickHost(this.hostPickerActiveId)) {
+        this.hostPickerActiveId = this.canPickHost(selected.id) ? selected.id : '';
+    }
     const activeIndex = choices.findIndex(choice => choice.id === this.hostPickerActiveId);
     return '<div class="host-picker" id="hostPicker" data-open="' + this.hostPickerOpen + '">' +
         '<select class="host-picker-native" id="testHostSelect" aria-label="호스트 선택" tabindex="-1" hidden>' +
         choices.map(choice => '<option value="' + this.escapeHtml(choice.id) + '"' +
-            (selected.id === choice.id ? ' selected' : '') + '>' + this.escapeHtml(choice.name) + '</option>').join('') + '</select>' +
+            (this.canPickHost(choice.id) ? '' : ' disabled') + (selected.id === choice.id ? ' selected' : '') + '>' + this.escapeHtml(choice.name) + '</option>').join('') + '</select>' +
         '<button class="host-picker-trigger" id="hostPickerTrigger" type="button" aria-haspopup="listbox" aria-controls="hostPickerOptions" aria-expanded="' +
         this.hostPickerOpen + '" aria-label="호스트 선택: ' + this.escapeHtml(selected.name) + '"><span class="host-picker-trigger-label">' + this.escapeHtml(selected.name) + '</span></button>' +
         '<div class="host-picker-popup" id="hostPickerPopup"' + (this.hostPickerOpen ? '' : ' hidden') + '>' +
         '<div class="host-picker-popup-heading"><button class="host-picker-close" id="hostPickerClose" type="button" aria-label="호스트 선택 닫기"><span class="host-picker-close-arrow" aria-hidden="true"></span></button></div>' +
         '<div class="host-picker-options" id="hostPickerOptions" role="listbox" tabindex="-1" aria-label="호스트 선택" aria-activedescendant="hostPickerOption-' + activeIndex + '" data-scroll-key="host-picker-options">' +
         choices.map((choice, index) => '<div class="host-picker-option' + (choice.id === this.hostPickerActiveId ? ' is-active' : '') +
-            '" id="hostPickerOption-' + index + '" role="option" aria-selected="' + (choice.id === selected.id) +
+            '" id="hostPickerOption-' + index + '" role="option" aria-disabled="' + !this.canPickHost(choice.id) + '" aria-selected="' + (choice.id === selected.id) +
             '" data-host-id="' + this.escapeHtml(choice.id) + '"><span>' + this.escapeHtml(choice.name) + '</span></div>').join('') +
         '</div></div></div>';
 };
@@ -463,13 +469,13 @@ HAEMA_CONSOLE.updateHostPickerView = function(scrollActive = false) {
 
 HAEMA_CONSOLE.setHostPickerOpen = function(open, focus = true) {
     this.hostPickerOpen = !!open;
-    if (this.hostPickerOpen) this.hostPickerActiveId = this.selectedTestHost;
+    if (this.hostPickerOpen) this.hostPickerActiveId = this.canPickHost(this.selectedTestHost) ? this.selectedTestHost : '';
     this.updateHostPickerView(this.hostPickerOpen);
     if (focus) document.getElementById(this.hostPickerOpen ? 'hostPickerOptions' : 'hostPickerTrigger')?.focus({ preventScroll: true });
 };
 
 HAEMA_CONSOLE.chooseHostPickerOption = function(value) {
-    if (!this.getHostPickerChoices().some(choice => choice.id === value)) return;
+    if (!this.canPickHost(value)) return;
     const select = document.getElementById('testHostSelect');
     if (!select) return;
     const unchanged = value === this.selectedTestHost;
@@ -481,7 +487,7 @@ HAEMA_CONSOLE.chooseHostPickerOption = function(value) {
 
 HAEMA_CONSOLE.handleHostPickerKeydown = function(event) {
     if (event.isComposing || event.keyCode === 229) return;
-    const choices = this.getHostPickerChoices();
+    const choices = this.getHostPickerChoices().filter(choice => this.canPickHost(choice.id));
     if (event.key === 'Escape' && this.hostPickerOpen) {
         event.preventDefault(); event.stopPropagation(); this.setHostPickerOpen(false); return;
     }
@@ -527,7 +533,7 @@ HAEMA_CONSOLE.bindHostPicker = function() {
         list?.addEventListener('pointermove', event => {
             if (event.pointerType === 'touch') return;
             const option = event.target.closest('[data-host-id]');
-            if (option && list.contains(option) && this.hostPickerActiveId !== option.dataset.hostId) {
+            if (option && list.contains(option) && this.canPickHost(option.dataset.hostId) && this.hostPickerActiveId !== option.dataset.hostId) {
                 this.hostPickerActiveId = option.dataset.hostId;
                 this.updateHostPickerView();
             }
@@ -1597,6 +1603,10 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
     const inputArea = document.querySelector(".input-area");
     const storageBtn = document.getElementById("storageBtn");
     document.getElementById('testHostSelect')?.addEventListener('change', event => {
+        if (!this.canPickHost(event.target.value)) {
+            event.target.value = this.selectedTestHost;
+            return;
+        }
         if (this.isComposing) this.hostAfterComposition = event.target.value;
         else this.switchChatHost(event.target.value);
     });
