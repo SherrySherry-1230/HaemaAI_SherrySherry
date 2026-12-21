@@ -698,9 +698,10 @@ HAEMA_CONSOLE.renderTestHostControls = function() {
     const action = canCheck ? '대화·API 상태 확인' : '대화 상태 확인';
     let controls = '<button type="button" class="conversation-retry" id="testHostReload"' +
         (checking || host.refreshing || host.submitting ? ' disabled' : '') + '>' + action + '</button>';
-    if (host.queuePaused && host.queue?.length && !host.sending && !host.uncertain) {
+    if ((host.queuePaused || host.collectTurns) && host.queue?.length && !host.sending && !host.uncertain) {
+        const action = host.collectTurns ? (host.queuePaused ? '대기 메시지 이어 보내기' : '지금 답변 받기') : '대기 메시지 보내기';
         controls += '<button type="button" class="conversation-retry" id="testHostResume"' +
-            (!host.ready || host.refreshing ? ' disabled' : '') + '>대기 메시지 보내기 (' + host.queue.length + ')</button>';
+            (!host.ready || host.refreshing ? ' disabled' : '') + '>' + action + ' (' + host.queue.length + ')</button>';
     }
     if (host.uncertain) controls += '<button type="button" class="conversation-retry" id="testHostRetry">같은 요청 다시 확인·전송</button>';
     if (this.selectedTestHost === 'schedule' && host.scope && !globalThis.HAEMA_TEST_HOST.calendarRequest()) {
@@ -753,6 +754,7 @@ HAEMA_CONSOLE.renderScheduleCalendar = function(host) {
 
 HAEMA_CONSOLE.hostMemorySummary = function(memory) {
     if (!memory) return '';
+    if (memory.status === 'failed') return '이번 메시지의 쩜을 저장하지 못했어요.';
     const count = value => Number.isSafeInteger(value) && value >= 0;
     const parts = [];
     if (count(memory.createdCount) && count(memory.updatedCount) &&
@@ -789,7 +791,11 @@ HAEMA_CONSOLE.renderTestHostHistory = function() {
     const lastTerminal = host.records?.findLast(turn => turn.state !== 'pending');
     const delivered = host.pending && !host.records?.some(turn => turn.turnId === host.pending.turnId)
         ? [...host.turns, { role: 'user', content: host.pending.text, turnId: host.pending.turnId }] : host.turns;
-    const turns = delivered.concat((host.queue || []).map(item => ({
+    const turns = delivered.flatMap(turn => {
+        if (turn.role !== 'user' || !host.collectTurns) return [turn];
+        const parts = globalThis.HAEMA_TEST_HOST.fragments(turn.turnId, turn.content);
+        return parts.map((content, index) => ({ ...turn, content, continued: index < parts.length - 1 }));
+    }).concat((host.queue || []).map(item => ({
         role: 'user', content: item.text, turnId: item.turnId, queued: true
     })));
     const diagnostic = text => text ? '<details class="message-meta host-diagnostic"><summary>처리 진단</summary><code>' +
@@ -806,10 +812,11 @@ HAEMA_CONSOLE.renderTestHostHistory = function() {
                 (memory || '<p class="message-meta">이번 메시지의 쩜 저장 결과 미확인</p>') + diagnostic(turn.diagnostic);
         }
         const user = turn.role === 'user';
-        const waiting = turn.queued ? '<p class="message-meta">' + (host.queuePaused ? '전송 보류' : '전송 대기') + '</p>' : '';
+        const waiting = turn.queued ? '<p class="message-meta">' + (host.queuePaused ? '전송 보류' :
+            host.collectTurns && !host.sending ? '이어 쓰기 대기' : '전송 대기') + '</p>' : '';
         return '<div class="message-row ' + (user ? 'user' : 'test-host-reply') + '" role="group" aria-label="' +
             (user ? '사용자' : '호스트') + '" data-test-host-role="' + (user ? 'user' : 'assistant') +
-            '"><div class="message-stack"><div class="message-bubble">' + this.escapeHtml(turn.content) + (user ? this.submittedRecall(turn.turnId) : '') + '</div>' + waiting + memory + '</div></div>';
+            '"><div class="message-stack"><div class="message-bubble">' + this.escapeHtml(turn.content) + (user && !turn.continued ? this.submittedRecall(turn.turnId) : '') + '</div>' + waiting + memory + '</div></div>';
     }).join('') + diagnostic(globalThis.HAEMA_TEST_HOST.pendingDiagnostic?.()) + this.renderScheduleCalendar(host) + (host.status ? '<p class="message-meta" role="status">' + this.escapeHtml(host.status) + '</p>' : '') +
         (host.memoryNotice ? '<p class="message-meta" role="status">' + this.escapeHtml(host.memoryNotice) + '</p>' : '');
 };
@@ -822,13 +829,15 @@ HAEMA_CONSOLE.renderTransmissionStatus = function() {
     if (this.selectedTestHost) {
         const host = globalThis.HAEMA_TEST_HOST.state;
         const failed = host.records?.at(-1)?.state === 'failed';
-        const busy = host.loading || host.refreshing || host.sending;
+        const collecting = host.collectTurns && host.queue.length && !host.queuePaused;
+        const busy = host.loading || host.refreshing || host.sending || collecting;
         const checking = host.loading || host.refreshing;
         const blocked = !this.isConversationReady() || !host.ready;
         status = host.uncertain ? 'error' : busy ? 'working' :
             blocked || failed || !!host.status ? 'error' : 'resting';
         label = host.uncertain ? '전송 확인 필요' : checking ? '상태 확인 중' : host.sending ? '응답 확인 중' :
             blocked ? (this.isConversationReady() ? '호스트 준비 필요' : this.runtimeReadinessLabel()) :
+            collecting ? '이어 쓰기 대기' :
             failed ? '직전 답변 실패' : status === 'error' ? '연결 확인 필요' : '호스트 연결';
         detail = host.status || (failed && !blocked && !busy && !host.uncertain
             ? '직전 메시지는 접수됐지만 AI 답변을 받지 못했어요. 대화 상태 확인으로 기록을 확인할 수 있어요.' : label);
@@ -951,37 +960,61 @@ HAEMA_CONSOLE.currentInputRecall = function() {
         values: matches && scores.status === 'ready' ? scores.values : [] };
 };
 
-HAEMA_CONSOLE.renderSoloHostExample = function() {
-    if (this.selectedTestHost || !this.isStorageReady()) return '';
-    const local = this.incrementalState;
-    const session = local?.session;
+HAEMA_CONSOLE.soloNames = function(ids) {
+    if (!Array.isArray(ids) || !ids.length) return [];
     const scope = this.getConversationScope();
-    const sameConversation = scope?.storageId && local?.scope?.storageId === scope.storageId &&
-        local.scope.ownerId === scope.ownerId && session?.storageId === scope.storageId &&
-        session.ownerId === scope.ownerId && session.conversationId === local.conversationId;
-    let body = '<p>가상 예시 · 사용자는 차를 좋아해요.</p>';
-    if (sameConversation) {
-        const submissions = session.submissions || [];
-        const latest = [local.draft, session.draft, local.entries?.at(-1)?.input, submissions.at(-1)]
-            .filter(Boolean).sort((a, b) => b.sequence - a.sequence || b.revision - a.revision)[0];
-        if (latest) {
-            const accepted = submissions.find(item => item.inputId === latest.inputId && item.revision === latest.revision);
-            const preview = accepted?.processing?.result?.hostPreview;
-            if (accepted?.processing.status === 'completed') {
-                if (preview?.mode === 'example' && preview.inputId === latest.inputId && Array.isArray(preview.candidates) &&
-                    preview.candidates.every(item => typeof item?.jjumId === 'string' && item.jjumId &&
-                        typeof item.jjumName === 'string' && typeof item.summary === 'string')) {
-                    body = preview.candidates.length ? '<ul>' + preview.candidates.map(item => '<li><strong>' +
-                        this.escapeHtml(item.jjumName) + '</strong>' + (item.summary ? ' · ' + this.escapeHtml(item.summary) : '') +
-                        '</li>').join('') + '</ul>' : '<p>이번 입력에서 전달할 쩜이 없어요.</p>';
-                } else body = '<p>이번 입력의 전달 예시를 확인할 수 없어요.</p>';
-            } else if (accepted?.processing.status === 'pending') body = '<p>이번 입력에서 전달할 쩜을 확인하고 있어요.</p>';
-            else if (accepted) body = '<p>이번 입력의 전달 예시를 확인할 수 없어요.</p>';
-            else body = '<p>이번 입력을 보내면 전달할 쩜을 확인할 수 있어요.</p>';
-        }
-    }
-    return '<section class="solo-host-example" aria-label="호스트에게 전달할 내용 예시"><strong>호스트에게 전달할 내용 예시</strong>' +
-        body + '<small>해마.ai만 사용 중이에요. 호스트에게 실제로 전송하지 않아요.</small></section>';
+    if (!scope || this.memoryListStatus !== 'ready') return [];
+    const rows = HAEMA_CONVERSATION_SESSION.conversationRows(this.allJJums, scope.ownerId, '');
+    const names = new Map(rows.map(row => [row.jjumId, row.jjumName || row.name]));
+    return [...new Set(ids)].map(id => names.get(id)).filter(name => typeof name === 'string' && name.trim());
+};
+
+HAEMA_CONSOLE.soloSummary = function(result) {
+    const parts = [];
+    const names = this.soloNames(result.recallIds);
+    if (names.length) parts.push('관련 쩜 후보 · ' + names.join(' · '));
+    const saved = this.soloNames(result.savedIds);
+    if (result.storageOutcome) parts.push(result.storageOutcome + (saved.length ? ' · ' + saved.join(' · ') : ''));
+    return parts;
+};
+
+HAEMA_CONSOLE.renderSoloGuide = function() {
+    const state = this.incrementalState;
+    const line = text => '<p class="haema-preview-summary">' + this.escapeHtml(text) + '</p>';
+    if (!state || !HAEMA_CONVERSATION_SESSION.sameScope(state.scope, this.getConversationScope())) return '';
+    if (state.error) return line('입력 처리 상태를 확인해 주세요.');
+    const { target, matches, status } = this.currentInputRecall();
+    const rows = state.session?.submissions || [];
+    const pending = rows.find(row => row.processing.status === 'pending') ||
+        state.entries.find(row => row.delivery !== 'accepted')?.input;
+    const current = pending || target;
+    if (!current) return line('메시지를 보내면 쩜을 만들어요.');
+    const entry = state.entries.find(row => row.input.inputId === current.inputId);
+    const live = matches && status === 'ready' && target?.inputId === current.inputId;
+    const names = this.soloNames(live ? state.session.retrievedIds : entry?.recallIds);
+    const candidates = names.length ? line('관련 쩜 후보 · ' + names.join(' · ')) : '';
+    if (entry?.delivery === 'uncertain') return line('메시지 접수 확인 필요');
+    if (pending) return line('쩜 생성 중…') + candidates;
+    const submitted = rows.find(row => row.inputId === current.inputId);
+    if (submitted?.processing.status === 'failed') return line('쩜 처리 실패 · 왼쪽에서 다시 시도할 수 있어요.');
+    return candidates || line('메시지를 보내면 쩜을 만들어요.');
+};
+
+HAEMA_CONSOLE.soloResult = function(message, entry) {
+    const { result } = entry.processing;
+    const preview = result?.hostPreview;
+    const verified = preview?.mode === 'example' && preview.inputId === message.inputId;
+    const receipts = Array.isArray(result?.receipts) ? result.receipts : [];
+    const savedIds = receipts.filter(item => item?.status === 'applied' && typeof item.jjumId === 'string').map(item => item.jjumId);
+    const storage = result?.extraction || result;
+    const outcome = storage && (Number.isSafeInteger(storage.storedCount) || Number.isSafeInteger(storage.createdCount))
+        ? this.hostMemorySummary(storage).replace(/^전체 · /, '') :
+        savedIds.length ? '저장된 쩜 ' + savedIds.length + '개' : '쩜 처리 완료 · 저장 수 미확인';
+    const recallIds = verified && Array.isArray(preview.candidates)
+        ? preview.candidates.map(row => row?.jjumId).filter(id => typeof id === 'string') : entry.recallIds || [];
+    return { type: 'result', solo: true, scope: message.scope, conversationId: message.conversationId,
+        utteranceId: message.inputId, at: message.at, candidates: [], recallIds, savedIds, storageOutcome: outcome,
+        guide: verified ? preview.guide || null : null };
 };
 
 HAEMA_CONSOLE.hostDraftScoreText = function(host) {
@@ -1011,28 +1044,18 @@ HAEMA_CONSOLE.renderHostPreview = function() {
     let body = '<p class="haema-preview-summary">대화를 보내면 호스트에게 전달할 기억을 확인할 수 있어요.</p>';
     if (host) {
         const latest = host.records?.at(-1);
-        const text = host.status || this.hostMemorySummary(latest?.memory) || (latest?.memory?.status === 'partial' ? '대화의 기억 처리 중 일부를 확인해야 해요.' :
+        const text = host.status || (host.collectTurns && host.queue?.length && !host.queuePaused ?
+            '연달아 보낸 메시지를 한 번에 읽어요.' : '') || this.hostMemorySummary(latest?.memory) || (latest?.memory?.status === 'partial' ? '대화의 기억 처리 중 일부를 확인해야 해요.' :
             latest?.state === 'complete' ? '호스트 답변을 받았어요. 아래에서 저장된 기억을 확인할 수 있어요.' :
             '선택한 호스트와 대화하면 기억 처리 상태를 확인할 수 있어요.');
         body = '<p class="haema-preview-summary">' + this.escapeHtml(text) + '</p>' +
             '<div class="haema-preview-topics" data-host-draft-scores>' + this.escapeHtml(this.hostDraftScoreText(host)) + '</div>';
     } else if (state === 'loading') {
         body = '<p class="haema-preview-summary">이번 대화의 기억을 확인하고 있어요.</p>';
+    } else if (result?.solo) {
+        body = this.soloSummary(result).map(text => '<p class="haema-preview-summary">' + this.escapeHtml(text) + '</p>').join('');
     } else if (state === 'incremental') {
-        const local = this.incrementalState;
-        const session = local?.session;
-        const { target, matches, status: recall, values } = this.currentInputRecall();
-        const recallLabel = { uncomputed: '미계산', pending: '탐색 중', ready: '해당 쩜 없음', error: '탐색 확인 필요' }[recall] || '결과 대기';
-        const names = new Map(this.allJJums.map(jjum => [jjum.jjumId, jjum.jjumName || jjum.name]));
-        const displayScores = values.map(({ jjumId, score }) =>
-            this.escapeHtml(names.get(jjumId) || '목록 밖의 쩜') + ' <strong>' + this.escapeHtml(String(score)) + '</strong>');
-        body = '<p class="haema-preview-summary">입력 중 잠정 탐색 점수 · ' + (displayScores.join(' · ') || recallLabel) + '</p>';
-        const candidates = matches ? (session?.candidates || []).filter(candidate => candidate.inputId === target.inputId && candidate.revision === target.revision && candidate.generation === session.analysisGeneration) : [];
-        if (candidates.length) body += '<p class="haema-preview-topics">입력 중 임시 후보 ' + candidates.length + '개 · 저장된 쩜과 구분해 보관 중</p>';
-        const remoteInput = session?.draft || session?.submissions?.at(-1);
-        const contextCurrent = target && remoteInput?.inputId === target.inputId && remoteInput.revision === target.revision;
-        const readiness = contextCurrent && { wait: '이야기 이어 듣기', ready: '답변 가능 권고', uncertain: '판단 대기' }[session?.responseReadiness?.status];
-        if (readiness) body += '<p class="haema-preview-topics">' + readiness + ' · 잠정 권고</p>';
+        body = this.renderSoloGuide();
     } else if (state === 'result-error') {
         body = '<p class="haema-preview-summary">대화는 보냈지만 결과를 표시하지 못했어요. 기억 목록을 다시 확인해 주세요.</p>';
     } else if (state === 'error') {
@@ -1060,7 +1083,6 @@ HAEMA_CONSOLE.renderHostPreview = function() {
             body += '<p class="haema-preview-topics">주제 · ' + topics.slice(0, 2).map(topic => this.escapeHtml(topic)).join(' · ') + (topics.length > 2 ? ' 외 ' + (topics.length - 2) + '개' : '') + '</p>';
         }
     }
-    if (!host && !selected) body += this.renderSoloHostExample();
     for (const key of this.recallShapeHistory.keys()) {
         if (!activeRecallKeys.has(key)) this.recallShapeHistory.delete(key);
     }
@@ -1075,14 +1097,15 @@ HAEMA_CONSOLE.renderHostPreview = function() {
     let guideHtml = '';
     if (hasGuide) {
         guideHtml = '<section class="haema-preview-guide"><h2 class="haema-preview-guide-title">호스트 응답 가이드</h2><div class="response-guide-content">' + this.renderResponseGuide(guide) + '</div></section>';
-    } else {
-        const notice = host ? '기억 사용은 선택한 호스트의 권한을 따릅니다.' : state === 'incremental' ? '연속 입력의 응답 가이드는 아직 전달되지 않았어요.' :
+    } else if (host || (!result?.solo && state !== 'incremental')) {
+        const notice = host ? '기억 사용은 선택한 호스트의 권한을 따릅니다.' :
             result ? '이번 결과에는 응답 가이드가 없어요.' : state === 'loading' ? '응답 가이드를 기다리고 있어요.' : '표시할 응답 가이드가 아직 없어요.';
         guideHtml = '<p class="haema-preview-guide-empty">' + notice + '</p>';
     }
     return '<div class="haema-preview-group' + (result ? ' is-selected' : '') + (selected ? ' is-history-selected' : '') + '" data-result-tone="' + this.getResultTone(result) + '"><div class="haema-preview' + (meter ? ' has-token-meter' : '') + '" data-preview-state="' + state + '" data-live-preview-state="' + this.previewState + '"><span class="haema-preview-background" aria-hidden="true"></span>' +
         '<span class="haema-preview-avatar" aria-hidden="true"><img src="Resources/haema-design/haema-preview-character.png" width="244" height="441" alt=""></span>' +
-        '<div class="haema-preview-content"><div class="haema-preview-heading"><strong class="haema-preview-title" id="haemaPreviewHeading" tabindex="-1">호스트에게 전달할 기억</strong></div>' +
+        '<div class="haema-preview-content"><div class="haema-preview-heading"><strong class="haema-preview-title" id="haemaPreviewHeading" tabindex="-1">' +
+        (host ? '호스트에게 전달할 기억' : '해마.ai 가이드') + '</strong></div>' +
         '<div class="haema-preview-guide-content" id="previewGuideContent" role="region" aria-label="선택한 쩜과 호스트 응답 가이드" tabindex="0" data-scroll-key="preview-guide:' + this.escapeHtml(resultKey) + '">' + selectionHtml + '<div class="haema-preview-body">' + body + guideHtml + '</div></div>' +
         '<div class="haema-preview-controls">' + liveUsage + '</div></div></div></div>';
 };
@@ -2247,6 +2270,7 @@ HAEMA_CONSOLE.receiveIncrementalState = function(controller, state) {
         new Map(submissions.map(input => [input.inputId, input.processing.status])));
     const inputs = new Map(submissions.map(submission => [submission.inputId, { input: submission, delivery: 'accepted', processing: submission.processing }]));
     state.entries.forEach(entry => inputs.set(entry.input.inputId, entry));
+    let latest = null;
     [...inputs.values()].sort((a, b) => a.input.sequence - b.input.sequence).forEach(entry => {
         let message = this.conversationHistory.find(item => item.incremental && item.inputId === entry.input.inputId &&
             item.conversationId === state.conversationId && HAEMA_CONVERSATION_SESSION.sameScope(item.scope, state.scope));
@@ -2256,24 +2280,35 @@ HAEMA_CONSOLE.receiveIncrementalState = function(controller, state) {
         }
         Object.assign(message, { text: entry.input.text, at: entry.input.at ?? entry.input.receivedAt ?? Date.now(),
             sequence: entry.input.sequence, delivery: entry.delivery, processing: entry.processing?.status || null,
-            storageOutcome: entry.processing?.status === 'completed' ? this.hostMemorySummary(entry.processing.result?.extraction) : '',
             retryDelivery: entry.delivery === 'uncertain' || entry.retry?.delivery === 'uncertain',
             retryProcessing: submissions.at(-1)?.inputId === entry.input.inputId && entry.processing?.status === 'failed' &&
                 !state.entries.some(item => item.delivery !== 'accepted') && (!entry.retry || entry.retry.delivery === 'accepted'),
             error: entry.error?.message || (entry.processing?.result?.code === 'AI_NOT_CONFIGURED'
                 ? 'AI 연결을 확인한 뒤 기억 처리를 다시 시도해 주세요.' : ''),
             acknowledged: entry.delivery === 'accepted', failed: false });
+        latest = null;
+        if (message.processing === 'completed') {
+            const index = this.conversationHistory.indexOf(message) + 1;
+            const previous = this.conversationHistory[index];
+            if (previous?.solo && previous.utteranceId === message.inputId) latest = previous;
+            else {
+                latest = this.soloResult(message, entry);
+                this.conversationHistory.splice(index, 0, latest);
+                this.pendingConversationScroll = true;
+            }
+        }
     });
-    this.latestResult = null;
+    this.latestResult = latest;
     this.recallResults = [];
-    this.answerGuide = null;
-    this.previewState = 'incremental';
+    this.answerGuide = latest?.guide || null;
+    this.previewState = latest && !state.draft?.text.trim() && !state.error ? 'success' : 'incremental';
     const queued = state.entries.filter(entry => entry.delivery !== 'accepted').length;
     const pending = submissions.some(entry => entry.processing.status === 'pending');
-    this.status = state.error ? 'error' : queued || pending ? 'working' : 'resting';
     const latestStatus = submissions.at(-1)?.processing.status;
-    this.statusText = state.error ? '연결 확인 필요' : queued ? '전송 대기 ' + queued + '건' : pending ? '접수 완료 · 기억 처리 중' :
-        latestStatus === 'failed' ? '기억 처리 실패' : submissions.length ? '기억 처리 확인' : '해마 쉬는 중...';
+    const uncertain = state.entries.some(entry => entry.delivery === 'uncertain' || entry.retry?.delivery === 'uncertain');
+    this.status = state.error || uncertain || latestStatus === 'failed' ? 'error' : queued || pending ? 'working' : 'resting';
+    this.statusText = state.error ? '입력 처리 확인 필요' : uncertain ? '접수 확인 필요' : pending || queued ? '쩜 생성 중' :
+        latestStatus === 'failed' ? '쩜 처리 실패' : latest ? '쩜 처리 완료' : '해마 쉬는 중...';
     this.scheduleIncrementalUsage(controller);
     this.render();
 };
@@ -2355,14 +2390,19 @@ HAEMA_CONSOLE.handleSend = function() {
         this.clearTopicPrompt();
         this.trackTokenTurn('begin', this.getConversationScope(), this.incrementalUsageRequest(outcome.input));
         input.value = '';
+        try { sessionStorage.removeItem(this.memoryDraftKey()); } catch {}
         this.draftVersion += 1;
         this.lastInputValue = '';
+        this.showTyping('');
+        this.selectedHistoryResult = null;
+        this.selectedResultAnchor = null;
         this.pendingConversationScroll = true;
         this.recallResults = [];
         this.answerGuide = null;
         this.latestResult = null;
         this.previewState = 'incremental';
         this.receiveIncrementalState(controller, controller.getState());
+        document.getElementById('userInput')?.focus({ preventScroll: true });
     } catch (error) {
         this.status = 'error';
         this.statusText = error.message || '전송을 준비하지 못했어요.';
@@ -3174,9 +3214,12 @@ HAEMA_CONSOLE.renderConversationResult = function(item) {
     const usageBadge = item.conversationId && item.utteranceId && typeof HAEMA_TOKEN_METER !== 'undefined'
         ? HAEMA_TOKEN_METER.badge(this.getTokenUsageStore()?.turn(item.scope, item.conversationId, item.utteranceId)) : '';
     return '<button class="haema-history-card haema-result-option' + (selected ? ' is-selected' : '') + '" id="history-' + key + '" type="button" data-result-key="' + key + '" data-result-tone="' + this.getResultTone(item) + '" data-result-at="' + this.escapeHtml(String(item.at ?? '')) + '" aria-pressed="' + selected + '">' +
-        '<span class="haema-history-header"><span class="haema-history-title">해마 회상 결과</span><time class="haema-history-time"' + (time.iso ? ' datetime="' + this.escapeHtml(time.iso) + '"' : '') + '>' + this.escapeHtml(time.text) + '</time></span>' +
-        '<span class="haema-history-count">회상된 쩜 ' + (item.candidates || []).length + '개</span>' +
-        (item.storageOutcome ? '<span class="message-meta">' + this.escapeHtml(item.storageOutcome) + '</span>' : '') + usageBadge + '<span class="haema-result-action">' + (selected ? '선택한 결과' : '오른쪽에서 보기 →') + '</span></button>';
+        '<span class="haema-history-header"><span class="haema-history-title">' + (item.solo ? '해마.ai 가이드' : '해마 회상 결과') +
+        '</span><time class="haema-history-time"' + (time.iso ? ' datetime="' + this.escapeHtml(time.iso) + '"' : '') + '>' + this.escapeHtml(time.text) + '</time></span>' +
+        (item.solo ? this.soloSummary(item).map(text => '<span class="haema-history-count">' + this.escapeHtml(text) + '</span>').join('') :
+            '<span class="haema-history-count">회상된 쩜 ' + (item.candidates || []).length + '개</span>' +
+            (item.storageOutcome ? '<span class="message-meta">' + this.escapeHtml(item.storageOutcome) + '</span>' : '') + usageBadge) +
+        '<span class="haema-result-action">' + (selected ? '선택한 결과' : '오른쪽에서 보기 →') + '</span></button>';
 };
 
 HAEMA_CONSOLE.renderHaemaHistory = function() {
@@ -3189,7 +3232,7 @@ HAEMA_CONSOLE.renderHaemaHistory = function() {
             const timestamp = '<time class="message-time"' + (time.iso ? ' datetime="' + this.escapeHtml(time.iso) + '"' : '') + '>' + this.escapeHtml(timeText) + '</time>';
             if (item.incremental) {
                 const labels = { queued: '전송 대기', sending: '접수 확인 중', uncertain: '접수 확인 필요' };
-                const processingLabels = { pending: '접수됨 · 기억 처리 중', completed: '기억 처리 완료 · 회상 전달 대기',
+                const processingLabels = { pending: '쩜 생성 중…', completed: '쩜 처리 완료',
                     failed: '접수됨 · 기억 처리 실패', superseded: '접수됨 · 다음 입력으로 처리 전환' };
                 const notice = item.delivery === 'accepted' ? processingLabels[item.processing] || '접수됨' : labels[item.delivery] || '전송 대기';
                 const retry = item.retryDelivery ? '<button class="conversation-retry" type="button" data-incremental-retry-delivery="' + this.escapeHtml(item.inputId) + '">같은 입력 다시 확인</button>' : '';

@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-21
 // @editedBy YAONG1230 2026-10-22
 // Local queue for the published incremental API. It never runs a host reply.
 (function (global) {
@@ -223,6 +224,36 @@
             try { return { ok: await readSession(token) }; }
             finally { busy = false; if (active && token === epoch) void pump(); }
         }
+        // Submitting resets live recall. Keep only the matching identifiers with this turn.
+        async function captureRecall(input, token) {
+            const matchesDraft = () => session.draft && sameInput(session.draft, input) && session.draft.revision === input.revision;
+            if (!matchesDraft()) {
+                const result = await invoke('snapshot', [input], token, true);
+                if (!result) return false;
+                if (!result.ok) {
+                    if (result.status === 409 || result.code === 'INCREMENTAL_SCOPE_MISMATCH' || result.code === 'INCREMENTAL_INVALID_RESPONSE') {
+                        remoteFailure(result);
+                        return false;
+                    }
+                    // An unavailable optional lookup must not discard the submission.
+                    return true;
+                }
+                if (!applySession(result.session) || !matchesDraft()) return false;
+            }
+            for (let attempt = 0; attempt < 3 && session.recallScores.status === 'pending'; attempt++) {
+                if (attempt) await new Promise(resolve => later(resolve, 40 * attempt));
+                if (!await readSession(token) || !matchesDraft()) return false;
+            }
+            if (!active || token !== epoch || blocked()) return false;
+            const scores = session.recallScores;
+            if (scores.status !== 'ready' || scores.inputId !== input.inputId ||
+                scores.revision !== input.revision || scores.generation !== session.analysisGeneration) return true;
+            const next = copy(data);
+            const entry = next.entries.find(row => row.input.inputId === input.inputId);
+            if (entry?.delivery !== 'queued') return false;
+            entry.recallIds = [...new Set([...session.retrievedIds, ...scores.values.map(row => row.jjumId)])];
+            return persist(next);
+        }
         async function pump() {
             if (!active || busy || blocked() || !session) return;
             busy = true;
@@ -234,7 +265,11 @@
                     let method, input, retryId;
                     if (first) {
                         if (first.delivery !== 'queued') break;
+                        // The device cancels unfinished processing on a newer submission.
+                        // A draft for the next sequence may still be observed while it works.
+                        if (session.submissions.some(row => row.processing.status === 'pending')) break;
                         method = 'submit'; input = copy(first.input);
+                        if (!await captureRecall(input, token) || !active || token !== epoch || blocked()) break;
                     } else if (retryEntry) {
                         method = 'retry'; input = copy(retryEntry.input); retryId = retryEntry.retry.id;
                     } else if (snapshotReady && data.draft) {
@@ -338,12 +373,17 @@
             const next = copy(data);
             next.draft = draftFor(text);
             if (!persist(next)) return unavailable();
-            if (sampleTimer === null) sampleTimer = later(() => { sampleTimer = null; snapshotReady = true; void pump(); }, sampleMs);
+            if (sampleTimer === null) sampleTimer = later(() => {
+                sampleTimer = null;
+                snapshotReady = !!data.draft && data.draft.text.length <= 8192;
+                if (snapshotReady) void pump();
+            }, sampleMs);
             return { ok: true, changed: true, input: copy(data.draft) };
         }
         function enqueue(text, at) {
             if (!active || !session || blocked()) return unavailable();
             if (typeof text !== 'string' || !text.trim() || (at !== undefined && !Number.isFinite(at))) return failure('INVALID_INCREMENTAL_INPUT', '보낼 내용을 입력해 주세요.');
+            if (text.length > 8192) return failure('INVALID_INCREMENTAL_INPUT', '한 번에 8,192자까지 보낼 수 있어요. 작성한 내용은 그대로 두었어요.');
             const input = draftFor(text, at);
             const next = copy(data);
             next.entries.push({ input, delivery: 'queued', processing: null, retry: null, error: null });

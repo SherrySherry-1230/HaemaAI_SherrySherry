@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-21
 // @editedBy YAONG1230 2026-10-22
 // Acceptance is not processing completion.
 // The caller owns scope verification, ordering, persistence, polling and explicit retries.
@@ -36,10 +37,14 @@
     }
     function validReadiness(value, session, records) {
         if (value === undefined) return true;
+        // A draft can carry a provisional wait marker before the full assessment.
+        if (object(value) && value.status === 'wait' && value.provisional === true &&
+            value.executeHost === false && Object.keys(value).length === 3) return true;
         return object(value) && ['wait', 'ready', 'uncertain'].includes(value.status) && value.source === 'content_heuristic' &&
             value.provisional === true && value.executeHost === false && object(value.basis) &&
-            value.basis.sessionId === session.sessionId && value.basis.processGeneration === session.processGeneration &&
-            value.basis.analysisGeneration === session.analysisGeneration && ids(value.basis.inputIds) &&
+            value.basis.sessionId === session.sessionId && integer(value.basis.processGeneration) &&
+            value.basis.processGeneration <= session.processGeneration && integer(value.basis.analysisGeneration) &&
+            value.basis.analysisGeneration <= session.analysisGeneration && ids(value.basis.inputIds) &&
             value.basis.inputIds.every(inputId => records.has(inputId)) &&
             (value.basis.meaningUnitId === undefined || id(value.basis.meaningUnitId)) && strings(value.reasons);
     }
@@ -126,7 +131,7 @@
                 sequence: inputOrSessionId.sequence, revision: inputOrSessionId.revision, text: inputOrSessionId.text,
                 ...(inputOrSessionId.at === undefined ? {} : { at: inputOrSessionId.at }) } : null;
             const sessionId = input?.sessionId ?? inputOrSessionId;
-            const requestInput = { ownerId: expected.ownerId, conversationId, ...(input || {}),
+            const requestInput = { ownerId: expected.ownerId, storageId: expected.storageId, conversationId, ...(input || {}),
                 ...(['read', 'close'].includes(action) ? { sessionId } : {}),
                 ...(action === 'retry' ? { retryId } : {}) };
             let response;
@@ -155,6 +160,10 @@
                 if (!validSession(payload.session, expected, action === 'open' ? undefined : sessionId, action === 'close') ||
                     (isInput && !validAcceptance(payload, action, input, status))) return invalid(status);
                 const session = clone(payload.session);
+                // The previous assessment can still be present while a new one is pending.
+                const basis = session.responseReadiness?.basis;
+                if (basis && (basis.processGeneration !== session.processGeneration ||
+                    basis.analysisGeneration !== session.analysisGeneration)) delete session.responseReadiness;
                 // Do not pass additional HTTP envelope fields to the UI or token ledger.
                 return { ok: true, session, ...(isInput ? { accepted: payload.accepted, replayed: payload.replayed, stale: payload.stale } : {}) };
             } catch { return invalid(status); }

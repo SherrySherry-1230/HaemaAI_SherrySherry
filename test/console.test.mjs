@@ -239,7 +239,7 @@ test('a stale store check cannot hide a verified connection or reveal a local pa
   assert.deepEqual(update({ recovering: false, connection: 'disconnected', firstFailure: { stage: 'resume' } }), ['error', '웹콘솔 연결 실패']);
 });
 
-async function hostFixture(t, store = new Map()) {
+async function hostFixture(t, store = new Map(), friendTurns = false) {
   const source = await readFile(new URL('../web-console/haema-test-host.js', import.meta.url), 'utf8');
   const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
   const calls = [], turns = [], scope = { storageId: 'fixture', ownerId: 'demo' };
@@ -256,7 +256,7 @@ async function hostFixture(t, store = new Map()) {
       request(operation, input) {
         if (operation === 'host.list') return ok({ defaultMode: 'haema-only', hosts: host.hosts,
           modes: [{id:'haema-only',name:'local',hostReply:false},{id:'host',name:'chat',hostReply:true}] });
-        if (operation === 'host.status') return ok({ ...input, ready: true });
+        if (operation === 'host.status') return ok({ ...input, ready: true, friendTurns });
         if (operation === 'host.conversation.get') return ok({ ...input, turns });
         assert.equal(operation, 'host.conversation.send');
         return new Promise(resolve => {
@@ -328,4 +328,71 @@ test('a settings change never automatically forwards queued text to another prof
   assert.equal(f.calls.length, 1);
   assert.equal(f.host.state.queuePaused, true);
   assert.equal(f.host.state.queue[0].text, '둘');
+});
+
+test('a friend reads a burst once and leaves an unsent draft out', async t => {
+  const f = await hostFixture(t, new Map(), true);
+  const lines = ['오늘', '비가 와서', '집에 있었어.\n따뜻해.'];
+  for (const line of lines) await f.send(line);
+  f.host.setDraft('아직 쓰는 중');
+  assert.equal(f.calls.length, 0);
+  const sending = f.host.resumeQueue();
+  assert.equal(f.calls.length, 1);
+  const { turnId, text } = f.calls[0].input;
+  assert.equal(text, lines.join('\n'));
+  assert.deepEqual([...f.host.fragments(turnId, text)], lines);
+  f.calls[0].finish();
+  await sending;
+  assert.equal(f.host.state.draft, '아직 쓰는 중');
+  assert.equal(f.host.state.queue.length, 0);
+});
+
+test('a failed friend turn is not replayed when resuming three later fragments', async t => {
+  const f = await hostFixture(t, new Map(), true);
+  await f.send('처음');
+  const first = f.host.resumeQueue();
+  for (const text of ['하나', '둘', '셋']) await f.send(text);
+  f.host.setDraft('초안');
+  f.calls[0].finish('failed');
+  await first;
+  assert.equal(f.host.state.queuePaused, true);
+  assert.equal(f.calls.length, 1);
+  f.host.reset();
+  const next = await hostFixture(t, f.store, true);
+  assert.equal(next.host.state.queuePaused, true);
+  assert.equal(next.calls.length, 0);
+  const resumed = next.host.resumeQueue();
+  assert.equal(next.calls[0].input.text, '하나\n둘\n셋');
+  next.calls[0].finish();
+  await resumed;
+  assert.equal(next.host.state.draft, '초안');
+});
+
+test('a standalone draft accepts a short wait marker and isolates stale assessments', async () => {
+  const context = { window: {} };
+  runInNewContext(await readFile(new URL('../web-console/haema-incremental-client.js', import.meta.url), 'utf8'), context);
+  const scope = {ownerId:'owner', storageId:'store', storageRoot:'sample'};
+  const session = { ...scope, conversationId:'example', sessionId:'local', disposed:false, submittedCount:0,
+    nextSequence:1, analysisGeneration:1, processGeneration:0, turns:[], submissions:[], draft:null,
+    candidates:[], retrievedIds:[], carryoverFragments:[], hostHandoff:'policy_pending',
+    recallScores:{status:'uncomputed',generation:1,inputId:null,revision:null,values:null},
+    responseReadiness:{status:'wait',provisional:true,executeHost:false} };
+  const client = context.window.HAEMA_INCREMENTAL_CLIENT.create({
+    request: async () => Response.json({success:true,session})
+  });
+  const read = () => client.read(scope, 'example', 'local');
+  assert.equal((await read()).ok, true);
+  session.responseReadiness.executeHost = true;
+  assert.equal((await read()).ok, false);
+  session.responseReadiness = {status:'ready',provisional:true,executeHost:false};
+  assert.equal((await read()).ok, false);
+  Object.assign(session.responseReadiness, {source:'content_heuristic',reasons:[],
+    basis:{sessionId:'local',processGeneration:0,analysisGeneration:0,inputIds:[]}});
+  const late = await read();
+  assert.equal(late.ok, true);
+  assert.equal(late.session.responseReadiness, undefined);
+  session.responseReadiness.basis.analysisGeneration = 2;
+  assert.equal((await read()).ok, false);
+  session.storageId = 'different';
+  assert.equal((await read()).code, 'INCREMENTAL_SCOPE_MISMATCH');
 });

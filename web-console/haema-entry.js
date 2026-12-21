@@ -28,7 +28,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20261221-chat-queue";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20261221-solo-friend";
         document.body.append(entry);
     }, { once: true });
 })();

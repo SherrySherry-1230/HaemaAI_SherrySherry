@@ -15,6 +15,7 @@ window.HAEMA_TEST_HOST = (() => {
         { id: 'creative', name: '창작해,마' }, { id: 'pet', name: '키워달라해마해,마' }
     ];
     const sessions = new Map();
+    const apiModal = () => typeof HAEMA_API_KEY_MODAL === 'undefined' ? null : HAEMA_API_KEY_MODAL;
     const sentWithProfile = new WeakMap();
     const unconnectedDrafts = new Map();
     const unconnectedNotice = '연결 전 초안을 이 탭에 보관하고 있어요. 저장소를 연결해도 자동으로 옮기거나 보내지 않아요.';
@@ -40,6 +41,10 @@ window.HAEMA_TEST_HOST = (() => {
             : '대화 서비스에 연결하지 못했어요. 이 컴퓨터의 해마.ai 실행 프로그램에서 대화 모드를 확인한 뒤 다시 시도해 주세요.',
         INTRODUCTION_USER_JJUM_PENDING: '자기소개가 사용자 쩜에 반영되기를 기다리고 있어요. ③ 자기소개에서 저장 상태를 확인해 주세요.',
         HOST_MEMORY_PROCESSING_FAILED: '이 메시지의 기억 처리를 완료하지 못했어요. 대화 기록은 쩜통에 남아 있어요.',
+        HOST_MEMORY_CANCELLED: '쩜 처리 시간이 초과됐어요. 메시지는 쩜통에 남아 있어요.',
+        HOST_MEMORY_UNAVAILABLE: '쩜 처리 서비스의 응답을 받지 못했어요. 메시지는 보관했어요.',
+        HOST_MEMORY_REJECTED: '쩜 처리 요청을 완료하지 못했어요. 메시지는 보관했어요.',
+        HOST_STORAGE_FAILED: '기기의 쩜 저장을 완료하지 못했어요. 쩜통 연결과 저장 공간을 확인해 주세요.',
         MEMORY_RESPONSE_INVALID: '기억 추출 결과의 형식이 맞지 않아 답변을 만들지 못했어요. 메시지는 쩜통에 남아 있어요.',
         MODEL_ACCESS_DENIED: '모델 요청 권한을 확인하지 못했어요. API 키의 모델 사용 권한과 실행 프로그램의 서비스 연결을 확인해 주세요.',
         MODEL_REQUEST_REJECTED: '모델이 대화 요청을 거절했어요. API 설정에서 대화에 사용할 수 있는 모델을 선택해 주세요.',
@@ -88,7 +93,8 @@ window.HAEMA_TEST_HOST = (() => {
     }
     function persist(session) {
         if (session.unconnected && session.savedDraftUnreadable) throw new Error('saved draft unavailable');
-        sessionStorage.setItem(session.key, JSON.stringify({ draft: session.draft, draftRevision: session.draftRevision, pending: session.pending || null, queue: session.queue || [] }));
+        sessionStorage.setItem(session.key, JSON.stringify({ draft: session.draft, draftRevision: session.draftRevision,
+            pending: session.pending || null, queue: session.queue || [], groups: session.groups ? [...session.groups] : [] }));
     }
     async function request(operation, input = {}, allowAccepted = false) {
         let status = null;
@@ -151,6 +157,8 @@ window.HAEMA_TEST_HOST = (() => {
             (hostId === 'schedule' ? !valid(item.timeZone) : item.timeZone !== undefined) || item.turnId === saved.pending?.turnId) ||
             new Set(queue.map(item => item.turnId)).size !== queue.length) throw new Error('invalid saved queue');
         const session = { ...empty(), key, queue, queuePaused: queue.length > 0, scope: { storageId: scope.storageId, ownerId: scope.ownerId, hostId, conversationId },
+            groups: new Map(Array.isArray(saved.groups) ? saved.groups.filter(pair => Array.isArray(pair) &&
+                valid(pair[0]) && Array.isArray(pair[1]) && pair[1].every(n => Number.isSafeInteger(n) && n > 0)) : []),
             storageScope: { ...scope }, draft: saved.draft, draftRevision: Number.isSafeInteger(saved.draftRevision) ? saved.draftRevision : 0,
             pending: saved.pending || null, records: [], pollCount: 0, persistenceFailed: false };
         if (globalThis.HAEMA_TOKEN_USAGE) session.usage = globalThis.HAEMA_TOKEN_USAGE.create({ key: key + ':usage' });
@@ -176,6 +184,7 @@ window.HAEMA_TEST_HOST = (() => {
     }
     function readMemoryOutcome(memory) {
         if (!object(memory)) return null;
+        if (memory.status === 'failed' && memory.success === false && memory.storedCount === 0) return { status: 'failed', storedCount: 0 };
         const result = {};
         const v5 = readV5Outcome(memory.v5);
         if (v5) result.v5 = v5;
@@ -201,6 +210,9 @@ window.HAEMA_TEST_HOST = (() => {
         const journalCode = knownCode(turn.error?.code);
         const generic = code => !code || code === 'UNKNOWN' || code === 'UNAVAILABLE';
         const code = generic(journalCode) ? sendCode : journalCode;
+        if (generic(code) && session.scope.hostId === 'friend' && !session.friendTurns) {
+            return '메시지는 쩜통에 남아 있어요. 이 실행기에서는 답변이 멈춘 단계를 확인할 수 없어요. 새 실행기로 연결해 주세요.';
+        }
         return '메시지 접수 완료 · AI 답변 없음. ' + (generic(code)
             ? '메시지는 쩜통에 남아 있어요. 대화 상태 확인을 누르면 다시 보내지 않고 연결과 기록을 확인해요.' : message(code));
     }
@@ -308,6 +320,8 @@ window.HAEMA_TEST_HOST = (() => {
                 throw Object.assign(new Error('invalid readiness'), { code: 'HOST_RESPONSE_INVALID' });
             }
             session.inputSnapshots = result.inputSnapshots === true;
+            session.friendTurns = hostId === 'friend' && result.friendTurns === true;
+            session.collectTurns = hostId === 'friend' && (session.friendTurns || session.inputSnapshots);
             session.hostReady = true;
             session.readinessNotice = '';
             return true;
@@ -437,6 +451,10 @@ window.HAEMA_TEST_HOST = (() => {
         globalThis.HAEMA_CONSOLE?.updateHostDraftScores?.(session);
         const editedAt = Date.now();
         Object.assign(observer, { text, state, at: editedAt, composing: state === 'composing', revision: observer.revision + 1 });
+        if (session.collectTurns && session.queue.length && !session.queuePaused) {
+            session.lastEdit = editedAt;
+            scheduleFriend(session);
+        }
         const editRevision = observer.revision;
         clearTimeout(observer.idleTimer);
         // Keep the sampling deadline while the user is still editing.
@@ -538,10 +556,63 @@ window.HAEMA_TEST_HOST = (() => {
         }
     }
     function pauseQueue(session) {
-        if (session?.queue?.length) session.queuePaused = true;
+        if (!session) return;
+        clearTimeout(session.friendTimer);
+        if (session.queue?.length) session.queuePaused = true;
+    }
+    // Keep the Enter boundaries for display. Only submitted text goes into a reply.
+    function fragments(turnId, text) {
+        const lengths = active?.groups?.get(turnId);
+        if (!lengths?.length) return [text];
+        let start = 0;
+        const parts = lengths.map(n => {
+            const part = text.slice(start, start + n);
+            start += n + 1;
+            return part;
+        });
+        return parts.join('\n') === text ? parts : [text];
+    }
+    function scheduleFriend(session) {
+        clearTimeout(session.friendTimer);
+        if (session !== active || session.queuePaused || !session.queue.length) return false;
+        const tail = session.queue.at(-1);
+        const more = /(?:그래서|그리고|그런데|근데|하지만|는데|다가|려고|면서|하면|니까|아서|어서|\.\.\.|…)\s*$/u.test(tail.text);
+        const editing = !!session.observer?.text.trim();
+        const until = Math.max((tail.sentAt || 0) + (more ? 4000 : 1200),
+            (session.lastEdit || 0) + (editing ? 4000 : 180));
+        const remaining = until - Date.now();
+        if (remaining <= 0) return false;
+        session.friendTimer = setTimeout(() => drain(session), Math.min(remaining, 4000));
+        return true;
+    }
+    function takeTurn(session) {
+        const items = [session.queue.shift()];
+        let text = items[0].text;
+        if (session.collectTurns) {
+            while (session.queue.length) {
+                const next = session.queue[0];
+                if (text.length + next.text.length + 1 > 8192 || next.sentAt - items.at(-1).sentAt > 10000) break;
+                text += '\n' + next.text;
+                items.push(session.queue.shift());
+            }
+        }
+        const pending = { ...items[0], text, draftRevision: items.at(-1).draftRevision };
+        if (items.length > 1) session.groups.set(pending.turnId, items.map(item => item.text.length));
+        session.pending = pending;
+        try { persist(session); }
+        catch {
+            session.groups.delete(pending.turnId);
+            session.queue.unshift(...items);
+            session.pending = null;
+            pauseQueue(session);
+            session.status = '대기 메시지를 보관하지 못해 전송을 멈췄어요.';
+            changed(session);
+            return false;
+        }
+        return true;
     }
     function submittingProof(session) {
-        const modal = globalThis.HAEMA_API_KEY_MODAL;
+        const modal = apiModal();
         modal?.beginReplyCheck?.();
         const proof = modal?.captureAiConnection?.();
         if (proof) sentWithProfile.set(session.pending, proof);
@@ -551,26 +622,20 @@ window.HAEMA_TEST_HOST = (() => {
         if (session !== active || !session.queue?.length || session.pending || session.sending ||
             session.refreshing || session.submitting || session.loading || session.uncertain ||
             !session.ready || (session.queuePaused && !resume)) return false;
-        const modal = globalThis.HAEMA_API_KEY_MODAL;
+        const modal = apiModal();
         const current = modal?.captureAiConnection?.();
         const previous = session.queueProof;
         const sameProfile = current && previous && previous.revision === current.revision &&
             ['model', 'provider', 'baseURL', 'maskedKey'].every(key => previous.profile?.[key] === current.profile?.[key]);
-        if (!canSend(session) || (modal?.captureAiConnection && (!current || (!resume && !sameProfile)))) {
+        const confirmedChange = resume && session.queuePaused;
+        if (!canSend(session) || (modal?.captureAiConnection && (!current || (!confirmedChange && !sameProfile)))) {
             pauseQueue(session);
             changed(session);
             return false;
         }
-        // Move one item into the existing retry journal before starting the request.
-        session.pending = session.queue.shift();
-        try { persist(session); }
-        catch {
-            session.queue.unshift(session.pending); session.pending = null;
-            pauseQueue(session);
-            session.status = '대기 메시지를 보관하지 못해 전송을 멈췄어요.';
-            changed(session);
-            return false;
-        }
+        if (session.collectTurns && !resume && scheduleFriend(session)) return false;
+        clearTimeout(session.friendTimer);
+        if (!takeTurn(session)) return false;
         session.queuePaused = false;
         session.pollCount = 0;
         submittingProof(session);
@@ -591,9 +656,10 @@ window.HAEMA_TEST_HOST = (() => {
             catch { session.status = '사용 중인 시간대를 확인하지 못했어요. 시간대를 확인한 뒤 다시 보내 주세요.'; changed(session); return Promise.resolve(false); }
         }
         const entry = { turnId: crypto.randomUUID(), text, ...(zone === undefined ? {} : { timeZone: zone }), draftRevision: session.draftRevision };
-        const queued = session.sending || session.submitting || session.refreshing || session.pending || session.queue.length > 0;
+        if (session.collectTurns) entry.sentAt = Date.now();
+        const queued = session.collectTurns || session.sending || session.submitting || session.refreshing || session.pending || session.queue.length > 0;
         if (queued) {
-            if (!session.queue.length) session.queueProof = globalThis.HAEMA_API_KEY_MODAL?.captureAiConnection?.();
+            if (!session.queue.length) session.queueProof = apiModal()?.captureAiConnection?.();
             session.queue.push(entry);
         } else {
             session.pending = entry;
@@ -720,7 +786,7 @@ window.HAEMA_TEST_HOST = (() => {
         catch (error) { session.calendarNotice = message(error.code); }
         finally { session.calendarBusy = false; changed(session); }
     }
-    return { hosts, get state() { return active || idle; }, loadHosts, activate, reset, send, retry, resumeQueue: () => active && drain(active, true), refresh, setDraft, observeComposition: text => observe(text, 'composing'), memoryResultText,
+    return { hosts, get state() { return active || idle; }, loadHosts, activate, reset, send, retry, fragments, resumeQueue: () => active && drain(active, true), refresh, setDraft, observeComposition: text => observe(text, 'composing'), memoryResultText,
         pendingDiagnostic: () => active?.uncertain && active.pending ? deliveryInfo(active, active.pending.turnId) : '',
         calendarRequest, toggleCalendarSettings, restoreCalendarRequest, calendarStatus, connectCalendar, disconnectCalendar };
 })();
