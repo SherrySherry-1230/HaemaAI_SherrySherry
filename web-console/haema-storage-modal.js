@@ -1,3 +1,4 @@
+// @editedBy YAONG1230 2026-12-23
 // @editedBy SherrySherry 2026-12-03
 // @editedBy YAONG1230 2026-12-03
 // @editedBy SherrySherry 2026-11-30
@@ -535,14 +536,15 @@ window.HAEMA_STORAGE_MODAL = (function () {
     }
 
     const connectLabel = "🪣쩜통🪣_연결🖇️";
+    const aiStartAction = { id: "header-launcher-ai-start", handle: "aiStart", label: "🤖AI🤖시작하기▶️", name: "AI 대화 시작" };
     const launcherActions = [
         { id: "storageStartHaema", handle: "start", label: connectLabel, name: "준비 모드 연결" },
         { id: "header-launcher-power", handle: "power", label: connectLabel },
-        { id: "header-launcher-ai-start", handle: "aiStart", label: "🤖AI🤖시작하기▶️", name: "AI 대화 시작" },
+        aiStartAction,
         { id: "header-launcher-stop", handle: "stop", label: "🛑모두 정지🛑", name: "현재 쩜통의 해마.ai 종료" },
     ];
     const registrationHint = "현재 쩜통의 준비 모드를 열어요. 실행기 확인 창에서 쩜통 위치를 확인해 주세요.";
-    const updateHint = "현재 실행기에서는 쩜통 위치를 확인할 수 없어요. 쩜통 설치 안내에 따라 실행기를 업데이트해 주세요.";
+    const updateHint = "쩜통은 연결됐어요. 이 탭에서는 실행기를 제어할 수 없어요. 실행기에서 직접 시작하거나 정지해 주세요.";
     const storageHint = "① 쩜통 연결과 ② 🔑API 🔑연결을 마치면 실행할 수 있어요.";
     const apiHint = "② 🔑API 🔑연결에서 이 쩜통의 설정을 확인하면 실행할 수 있어요.";
     const checkingHint = "실행기와 쩜통 위치를 확인하고 있어요. 연결을 확인한 뒤 다시 눌러 주세요.";
@@ -1406,6 +1408,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
         renderHeaderLauncher,
         bindHeaderLauncher,
         refreshLauncherControls,
+        canStartAiFromWeb() { return !launcherControl(aiStartAction, launcherTarget()).disabled; },
         setConsole: setConsole,
         open: openModal,
         resumeOnboarding,

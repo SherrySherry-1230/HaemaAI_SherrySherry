@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { createContext, runInContext } from 'node:vm';
 
 import {
   detectDownloadPlatform,
@@ -13,6 +14,51 @@ import {
 const release = { tag_name: 'console-installers', draft: false, prerelease: false, assets: [] };
 const unavailable = { state: 'unavailable', downloads: {} };
 const unpublished = { state: 'unpublished', downloads: {} };
+
+test('setup and paused prompts follow whether the toolbar can start AI', async () => {
+  const scripts = await Promise.all(['haema-console.js', 'haema-storage-modal.js'].map(
+    name => readFile(new URL('../web-console/' + name, import.meta.url), 'utf8')
+  ));
+  const state = { connection: 'connected', runtimeMode: 'setup-only', apiConfigured: true };
+  const messages = [];
+  const browser = createContext({
+    document: { querySelector: () => null },
+    HAEMA_STORAGE_DOWNLOADS: { launcherHandles, detectPlatform: () => 'windows' },
+    HAEMA_LOCAL_CONNECTION: { status: () => state },
+    HAEMA_API_KEY_MODAL: { confirmedProfile: () => ({}) },
+    HAEMA_DIALOG: { alert: message => messages.push(message) },
+  });
+  browser.window = browser;
+  for (const script of scripts) runInContext(script, browser);
+
+  const app = browser.HAEMA_CONSOLE;
+  const modal = browser.HAEMA_STORAGE_MODAL;
+  app.isStorageReady = () => true;
+  app.isApiKeyReady = () => false;
+  app.localConnectionState = state;
+  app.storageIdentity = { storageId: 'file:' + '1'.repeat(64) };
+  modal.setConsole(app);
+
+  assert.equal(modal.canStartAiFromWeb(), false);
+  assert.match(modal.renderHeaderLauncher(), /id="header-launcher-ai-start"[^>]* disabled>/);
+  await app.handleInputAreaClick();
+  assert.match(messages.at(-1), /실행기에서 대화 모드를 열어 주세요/);
+
+  app.storageIdentity.launcherId = 'file:' + '2'.repeat(64);
+  assert.equal(modal.canStartAiFromWeb(), true);
+  await app.handleInputAreaClick();
+  assert.match(messages.at(-1), /상단의 .*버튼을 누르고/);
+
+  state.runtimeMode = 'full';
+  state.aiPaused = true;
+  await app.handleInputAreaClick();
+  assert.match(messages.at(-1), /시작하기.*를 누르면/);
+
+  delete app.storageIdentity.launcherId;
+  assert.equal(modal.canStartAiFromWeb(), false);
+  await app.handleInputAreaClick();
+  assert.match(messages.at(-1), /실행기에서 AI 대화를 다시 시작해 주세요/);
+});
 
 test('an unreachable or malformed release never produces a download link', async () => {
   const responses = [
