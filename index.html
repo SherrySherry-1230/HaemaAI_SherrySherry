@@ -20,7 +20,7 @@
     <meta name="theme-color" content="#F7F3EA">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' http://127.0.0.1:* https://api.github.com; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'">
-    <script src="web-console/haema-entry.js?v=20261224-saved-key"></script>
+    <script src="web-console/haema-entry.js?v=20261224-recovery"></script>
     <title>해마.ai | 기억 관리 웹 콘솔</title>
     <meta name="description" content="해마.ai 웹 콘솔. AI의 기억을 저장하고 연결하며 필요한 순간 회상하는 기억 관리 도구입니다.">
     <link rel="icon" href="Resources/favicon.ico?v=20261005" sizes="16x16 32x32 48x48 64x64">
@@ -155,6 +155,9 @@
         .message-bubble { max-width: min(88%, 620px); padding: 15px 18px; border: 1px solid rgba(102,86,81,.1); border-radius: 22px 22px 7px 22px; background: #fff8e2; box-shadow: 0 3px 8px rgba(57,50,40,.06); line-height: 1.65; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
         .message-row.haema .message-bubble { border-radius: 7px 22px 22px 22px; background: #fffaf0; }
         .message-meta { margin-bottom: 5px; display: block; color: #858080; font-size: 11px; line-height: 1.2; }
+        .haema-guide-placeholder { color: #69626a; font-size: 11px; line-height: 1.4; }
+        .conversation-history > .haema-guide-placeholder { align-self: flex-start; }
+        .haema-preview-guide-content:first-child { grid-row: 1 / span 2; align-content: center; }
         .message-error { border-color: rgba(193,91,91,.18); background: #fff1ec !important; color: #774d48; }
         .conversation-retry { display: block; min-height: 36px; margin-top: 10px; padding: 6px 14px; border: 1px solid #c4aba8; border-radius: 18px; background: var(--haema-white); color: var(--ink); font: 600 12px/1.5 Pretendard, sans-serif; cursor: pointer; }
         .conversation-retry:hover:not(:disabled) { background: #f6e4df; }

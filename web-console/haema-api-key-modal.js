@@ -12,7 +12,7 @@
 // @editedBy SherrySherry 2026-11-17
 // User-selected API profiles and model settings.
 const HAEMA_API_KEY_MODAL = (() => {
-const keyPlaceholder = "********";
+const keyPlaceholder = "••••••";
 const safeMessages = new WeakMap();
 const missingConnections = new WeakSet();
 function connectionFailure(error) {
@@ -326,8 +326,9 @@ async function renderSavedKeysList() {
         const displayProvider = item.provider || "제공자 없음";
         const displayModel = item.model || "모델 없음";
         const state = savedProfileState(item);
-        const hasKey = storedProfile(item) || (state === "active" && confirmedProfile()?.maskedKey) || item.apiKey;
-        const maskedKey = state === "matching" ? "현재 서버 설정과 일치" : hasKey ? keyPlaceholder + " · 저장된 키" :
+        const stored = storedProfile(item);
+        const receipt = stored?.maskedKey || (state === "active" && confirmedProfile()?.maskedKey) || browserKeyHint(item);
+        const maskedKey = state === "matching" ? "현재 서버 설정과 일치" : stored || receipt ? keyHint(receipt) + " · 저장된 키" :
             item.requiresKey ? "키 입력 필요" : isLocalProvider(item.provider) ? "키 없이 연결" : "";
         const isSelected = state === "active" || (!item.requiresKey && item.keyId === activeId());
         const useLabel = state === "active" ? "선택됨" : state === "matching" ? "현재 설정 유지" : "사용";
@@ -355,16 +356,37 @@ async function renderSavedKeysList() {
 // =========================================================
 // 8. API 키 마스킹
 // =========================================================
-// Match the launcher's receipt internally. The UI always uses a fixed placeholder.
 function maskApiKey(key) {
     if (!key) return "";
-    if (key.length <= 8) return "*".repeat(key.length);
-    return key.slice(0, 4) + "****" + key.slice(-4);
+    const prefix = key.match(/^(?:sk-proj-|sk-svcacct-|sk-ant-|sk-or-v1-|sk-|AIza|xai-|gsk_|hf_)/)?.[0] || "";
+    if (key.length <= prefix.length + 8 || !/[A-Za-z0-9._~+=\/-]{4}$/.test(key)) return "••••••";
+    return prefix + "••••••..." + key.slice(-4);
 }
 
+function browserKeyHint(item) {
+    if (typeof item.apiKey !== "string" || (item.scope && !sameStorageScope(item.scope, currentStorageScope()))) return "";
+    return maskApiKey(item.apiKey);
+}
+
+// Keep the original receipt for read-back checks. Only render a recognized prefix and a safe suffix.
 function displayMaskedKey(value) {
     if (value === "") return "";
-    return typeof value === "string" && /^(?:\*{1,8}|[^\s]{4}\*{4}[^\s]{4})$/.test(value) ? value : undefined;
+    if (typeof value !== "string") return undefined;
+    if (/^(?:\*{1,8}|[^\s]{4}\*{4}[^\s]{4})$/.test(value)) return value;
+    return /^(?:••••••|(?:sk-proj-|sk-svcacct-|sk-ant-|sk-or-v1-|sk-|AIza|xai-|gsk_|hf_)?••••••\.\.\.[A-Za-z0-9._~+=\/-]{4})$/.test(value) ? value : undefined;
+}
+
+function keyHint(receipt) {
+    const value = displayMaskedKey(receipt);
+    if (!value || /^\*+$/.test(value)) return keyPlaceholder;
+    if (!value.includes("****")) return value;
+    const prefix = value.match(/^(?:sk-|AIza|xai-|gsk_|hf_)/)?.[0] || "";
+    return /[A-Za-z0-9._~+=\/-]{4}$/.test(value) ? prefix + keyPlaceholder + "..." + value.slice(-4) : keyPlaceholder;
+}
+
+function matchesKeyReceipt(key, receipt) {
+    const legacy = key.length <= 8 ? "*".repeat(key.length) : key.slice(0, 4) + "****" + key.slice(-4);
+    return receipt === maskApiKey(key) || receipt === legacy;
 }
 
 // =========================================================
@@ -402,7 +424,9 @@ function readProfileStore(config, scope) {
     if (!scope || !Array.isArray(config.savedProfiles)) return null;
     const rows = config.savedProfiles.filter(row => typeof row?.keyId === "string" && row.keyId &&
         typeof row.provider === "string" && typeof row.model === "string" && safeBaseUrl(row.baseUrl) !== null)
-        .map(({ keyId, provider, model, baseUrl }) => ({ keyId, provider, model, baseURL: baseUrl || "" }));
+        .map(({ keyId, provider, model, baseUrl, maskedKey }) => ({
+            keyId, provider, model, baseURL: baseUrl || "", maskedKey: displayMaskedKey(maskedKey)
+        }));
     return { scope, rows, activeId: config.activeProfileId || "" };
 }
 
@@ -557,7 +581,7 @@ async function readBackSettings(item, scope) {
     checkProfileActionScope(scope);
     if (!saved || saved !== confirmedProfile() || !sameConnection(item, saved) ||
         (item.keyId && saved.profileId && item.keyId !== saved.profileId) ||
-        (item.apiKey && saved.maskedKey !== maskApiKey(item.apiKey))) {
+        (item.apiKey && !matchesKeyReceipt(item.apiKey, saved.maskedKey))) {
         throw safeError("저장 요청은 받았지만 현재 쩜통에서 같은 설정을 다시 확인하지 못했어요. 입력한 설정을 유지했어요.");
     }
 }
@@ -1053,6 +1077,7 @@ function showProfileForm(target) {
             name,
             scope: target.scope,
             legacy,
+            ...(legacy && { maskedKey: browserKeyHint(target) }),
             provider: target.provider || "",
             baseURL: baseURL || "",
             model: target.model || ""
@@ -1157,7 +1182,7 @@ async function existingBrowserKey(provider, baseUrl, scope) {
         if (!sameStorageScope(scope, profile?.scope) || !key?.apiKey || !keyReference(provider, baseUrl) ||
             (key.scope !== undefined || row.metadataOnly) && !sameStorageScope(key.scope, scope) ||
             key.provider !== provider || (key.baseURL || getDefaultBaseUrl(provider)) !== (baseUrl || getDefaultBaseUrl(provider)) ||
-            maskApiKey(key.apiKey) !== profile.maskedKey) return "";
+            !matchesKeyReceipt(key.apiKey, profile.maskedKey)) return "";
         return key.apiKey;
     } catch { return ""; }
 }
@@ -1173,8 +1198,12 @@ function refreshKeyHint() {
     const endpoint = document.getElementById("modalApiBaseUrl")?.value.trim();
     let message = local ? "인증을 설정한 로컬 서버에서만 키를 입력하세요." : "키는 연결된 내 컴퓨터의 실행 프로그램에 저장해요.";
     const input = document.getElementById("modalApiKey");
-    const stored = !!keyReference(provider, endpoint) || hasLegacyKey(provider, endpoint);
-    if (input) input.placeholder = stored ? keyPlaceholder : "API 키 입력";
+    const reference = keyReference(provider, endpoint);
+    const stored = !!reference || hasLegacyKey(provider, endpoint);
+    const receipt = !reference ? consoleRef?.modalData?.maskedKey :
+        reference.profileId && reference.profileId !== profile?.profileId
+            ? storedProfile(consoleRef?.modalData)?.maskedKey : profile?.maskedKey;
+    if (input) input.placeholder = stored ? keyHint(receipt) : "API 키 입력";
     if (stored) message = input?.value.trim()
         ? "입력을 지우면 저장된 키를 다시 사용해요."
         : "저장된 키를 사용해요. 바꾸려면 새 키를 입력하세요.";
@@ -1300,7 +1329,7 @@ async function bindEvents() {
     }
 
     function canDiscover(snapshot) {
-        return !!snapshot.provider && !/^\*+$/.test(snapshot.apiKey) &&
+        return !!snapshot.provider && !/^\*+$/.test(snapshot.apiKey) && !displayMaskedKey(snapshot.apiKey) &&
             (isLocalProvider(snapshot.provider) || !!snapshot.apiKey || snapshot.savedKey);
     }
 
@@ -1484,7 +1513,7 @@ async function bindEvents() {
             ? "현재 쩜통의 저장된 설정을 확인하지 못했어요." : "이 쩜통에 저장된 API 설정이 없어요.";
         if (profile) {
             const mask = profile.maskedKey;
-            const keyLabel = mask ? "키 " + keyPlaceholder : mask === "" ? "키 없음" : "키 표시 정보 없음";
+            const keyLabel = mask ? "키 " + keyHint(mask) : mask === "" ? "키 없음" : "키 표시 정보 없음";
             const verified = isCurrentAiConnection(verifiedAiConnection);
             summary = ["설정 저장됨", profile.provider, profile.model, keyLabel,
                 verified ? "AI 연결 확인됨" : "AI 응답 확인 전"].join(" · ");

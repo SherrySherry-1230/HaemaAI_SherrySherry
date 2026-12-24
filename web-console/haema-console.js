@@ -967,44 +967,27 @@ HAEMA_CONSOLE.currentInputRecall = function() {
         values: matches && scores.status === 'ready' ? scores.values : [] };
 };
 
-HAEMA_CONSOLE.soloNames = function(ids) {
-    if (!Array.isArray(ids) || !ids.length) return [];
-    const scope = this.getConversationScope();
-    if (!scope || this.memoryListStatus !== 'ready') return [];
-    const rows = HAEMA_CONVERSATION_SESSION.conversationRows(this.allJJums, scope.ownerId, '');
-    const names = new Map(rows.map(row => [row.jjumId, row.jjumName || row.name]));
-    return [...new Set(ids)].map(id => names.get(id)).filter(name => typeof name === 'string' && name.trim());
-};
-
-HAEMA_CONSOLE.soloSummary = function(result) {
-    const parts = [];
-    const names = this.soloNames(result.recallIds);
-    if (names.length) parts.push('관련 쩜 후보 · ' + names.join(' · '));
-    const saved = this.soloNames(result.savedIds);
-    if (result.storageOutcome) parts.push(result.storageOutcome + (saved.length ? ' · ' + saved.join(' · ') : ''));
-    return parts;
-};
-
 HAEMA_CONSOLE.renderSoloGuide = function() {
-    const state = this.incrementalState;
-    const line = text => '<p class="haema-preview-summary">' + this.escapeHtml(text) + '</p>';
-    if (!state || !HAEMA_CONVERSATION_SESSION.sameScope(state.scope, this.getConversationScope())) return '';
-    if (state.error) return line('입력 처리 상태를 확인해 주세요.');
-    const { target, matches, status } = this.currentInputRecall();
-    const rows = state.session?.submissions || [];
-    const pending = rows.find(row => row.processing.status === 'pending') ||
-        state.entries.find(row => row.delivery !== 'accepted')?.input;
-    const current = pending || target;
-    if (!current) return line('메시지를 보내면 쩜을 만들어요.');
-    const entry = state.entries.find(row => row.input.inputId === current.inputId);
-    const live = matches && status === 'ready' && target?.inputId === current.inputId;
-    const names = this.soloNames(live ? state.session.retrievedIds : entry?.recallIds);
-    const candidates = names.length ? line('관련 쩜 후보 · ' + names.join(' · ')) : '';
-    if (entry?.delivery === 'uncertain') return line('메시지 접수 확인 필요');
-    if (pending) return line('쩜 생성 중…') + candidates;
-    const submitted = rows.find(row => row.inputId === current.inputId);
-    if (submitted?.processing.status === 'failed') return line('쩜 처리 실패 · 왼쪽에서 다시 시도할 수 있어요.');
-    return candidates || line('메시지를 보내면 쩜을 만들어요.');
+    return '<span class="haema-guide-placeholder">자리표시자 (가이드 전달용)</span>';
+};
+
+HAEMA_CONSOLE.soloFailure = function(processing) {
+    if (processing?.status !== 'failed') return '';
+    if (processing.result?.code === 'AI_NOT_CONFIGURED') return 'AI 연결을 확인한 뒤 기억 처리를 다시 시도해 주세요.';
+    const reasons = {
+        PREVIOUS_ATTEMPT: '이전 AI 요청의 처리 여부가 불확실해 중복 요청을 막았어요.',
+        STORAGE: '쩜통에 저장하는 중 문제가 생겼어요.',
+        EVIDENCE: '쩜의 근거나 연결 관계를 확인할 수 없어요.',
+        INVALID_RESULT: 'AI가 보낸 쩜 데이터의 형식을 확인할 수 없어요.',
+        CONNECTION: '내 컴퓨터와의 연결을 다시 확인해 주세요.',
+        MODEL_KEY: 'AI 서비스 인증을 확인해 주세요.',
+        LIMIT: 'AI 서비스의 사용 한도나 요청 횟수를 확인해 주세요.',
+        TIMEOUT: '응답 대기 시간이 끝났어요.',
+        SERVICE: '서버에서 요청을 처리하지 못했어요.',
+        REJECTED: '서버가 요청을 거절했어요.',
+        UNCONFIRMED: '실패 원인을 확인하지 못했어요.'
+    };
+    return Object.hasOwn(reasons, processing.reason) ? '접수됨 · 기억 처리 실패 · ' + reasons[processing.reason] : '';
 };
 
 HAEMA_CONSOLE.soloResult = function(message, entry) {
@@ -1012,11 +995,16 @@ HAEMA_CONSOLE.soloResult = function(message, entry) {
     const preview = result?.hostPreview;
     const verified = preview?.mode === 'example' && preview.inputId === message.inputId;
     const receipts = Array.isArray(result?.receipts) ? result.receipts : [];
-    const savedIds = receipts.filter(item => item?.status === 'applied' && typeof item.jjumId === 'string').map(item => item.jjumId);
+    const savedIds = receipts.filter(item => ['applied', 'already-applied'].includes(item?.status) &&
+        typeof item.jjumId === 'string').map(item => item.jjumId);
     const storage = result?.extraction || result;
-    const outcome = storage && (Number.isSafeInteger(storage.storedCount) || Number.isSafeInteger(storage.createdCount))
+    let outcome = storage && (Number.isSafeInteger(storage.storedCount) || Number.isSafeInteger(storage.createdCount))
         ? this.hostMemorySummary(storage).replace(/^전체 · /, '') :
-        savedIds.length ? '저장된 쩜 ' + savedIds.length + '개' : '쩜 처리 완료 · 저장 수 미확인';
+        savedIds.length ? '저장된 쩜 ' + savedIds.length + '개' :
+        Array.isArray(result?.receipts) && receipts.length === 0 ? '이번 입력에서 저장한 쩜 없음' : '저장 수 미확인';
+    if (Number.isSafeInteger(result?.heldNames) && result.heldNames > 0) {
+        outcome += ' · 이름 확인이 필요한 쩜 ' + result.heldNames + '개 보류';
+    }
     const recallIds = verified && Array.isArray(preview.candidates)
         ? preview.candidates.map(row => row?.jjumId).filter(id => typeof id === 'string') : entry.recallIds || [];
     return { type: 'result', solo: true, scope: message.scope, conversationId: message.conversationId,
@@ -1040,7 +1028,8 @@ HAEMA_CONSOLE.updateHostDraftScores = function(host) {
 
 HAEMA_CONSOLE.renderHostPreview = function() {
     const host = this.selectedTestHost ? globalThis.HAEMA_TEST_HOST.state : null;
-    const result = host ? null : this.getPreviewResult();
+    const preview = host ? null : this.getPreviewResult();
+    const result = preview?.solo ? null : preview;
     const selected = this.selectedHistoryResult === result && !!result;
     const state = host ? 'host' : result ? 'success' : this.previewState;
     const resultKey = result ? [result.conversationId || '', result.utteranceId || '', result.at ?? ''].join(':') : '';
@@ -1048,7 +1037,7 @@ HAEMA_CONSOLE.renderHostPreview = function() {
         this.previewGuideState = { result, key: resultKey, scrollTop: 0 };
     }
     const activeRecallKeys = new Set();
-    let body = '<p class="haema-preview-summary">대화를 보내면 호스트에게 전달할 기억을 확인할 수 있어요.</p>';
+    let body = '';
     if (host) {
         const latest = host.records?.at(-1);
         const text = host.status || (host.collectTurns && host.queue?.length && !host.queuePaused ?
@@ -1057,16 +1046,6 @@ HAEMA_CONSOLE.renderHostPreview = function() {
             '선택한 호스트와 대화하면 기억 처리 상태를 확인할 수 있어요.');
         body = '<p class="haema-preview-summary">' + this.escapeHtml(text) + '</p>' +
             '<div class="haema-preview-topics" data-host-draft-scores>' + this.escapeHtml(this.hostDraftScoreText(host)) + '</div>';
-    } else if (state === 'loading') {
-        body = '<p class="haema-preview-summary">이번 대화의 기억을 확인하고 있어요.</p>';
-    } else if (result?.solo) {
-        body = this.soloSummary(result).map(text => '<p class="haema-preview-summary">' + this.escapeHtml(text) + '</p>').join('');
-    } else if (state === 'incremental') {
-        body = this.renderSoloGuide();
-    } else if (state === 'result-error') {
-        body = '<p class="haema-preview-summary">대화는 보냈지만 결과를 표시하지 못했어요. 기억 목록을 다시 확인해 주세요.</p>';
-    } else if (state === 'error') {
-        body = '<p class="haema-preview-summary">이번 요청을 완료하지 못했어요. 연결 상태를 확인하고 다시 보내주세요.</p>';
     } else if (result) {
         const candidates = result.candidates || [];
         const topics = (result.topics || []).map(topic => this.getTopicName(topic)).filter(Boolean);
@@ -1104,16 +1083,18 @@ HAEMA_CONSOLE.renderHostPreview = function() {
     let guideHtml = '';
     if (hasGuide) {
         guideHtml = '<section class="haema-preview-guide"><h2 class="haema-preview-guide-title">호스트 응답 가이드</h2><div class="response-guide-content">' + this.renderResponseGuide(guide) + '</div></section>';
-    } else if (host || (!result?.solo && state !== 'incremental')) {
-        const notice = host ? '기억 사용은 선택한 호스트의 권한을 따릅니다.' :
-            result ? '이번 결과에는 응답 가이드가 없어요.' : state === 'loading' ? '응답 가이드를 기다리고 있어요.' : '표시할 응답 가이드가 아직 없어요.';
+    } else if (host || result) {
+        const notice = host ? '기억 사용은 선택한 호스트의 권한을 따릅니다.' : '이번 결과에는 응답 가이드가 없어요.';
         guideHtml = '<p class="haema-preview-guide-empty">' + notice + '</p>';
     }
+    const content = host || result ?
+        '<div class="haema-preview-heading"><strong class="haema-preview-title" id="haemaPreviewHeading" tabindex="-1">' +
+        (host ? '호스트에게 전달할 기억' : '해마.ai 가이드') + '</strong></div>' +
+        '<div class="haema-preview-guide-content" id="previewGuideContent" role="region" aria-label="선택한 쩜과 호스트 응답 가이드" tabindex="0" data-scroll-key="preview-guide:' + this.escapeHtml(resultKey) + '">' + selectionHtml + '<div class="haema-preview-body">' + body + guideHtml + '</div></div>' :
+        '<div class="haema-preview-guide-content" id="previewGuideContent">' + this.renderSoloGuide() + '</div>';
     return '<div class="haema-preview-group' + (result ? ' is-selected' : '') + (selected ? ' is-history-selected' : '') + '" data-result-tone="' + this.getResultTone(result) + '"><div class="haema-preview' + (meter ? ' has-token-meter' : '') + '" data-preview-state="' + state + '" data-live-preview-state="' + this.previewState + '"><span class="haema-preview-background" aria-hidden="true"></span>' +
         '<span class="haema-preview-avatar" aria-hidden="true"><img src="Resources/haema-design/haema-preview-character.png" width="244" height="441" alt=""></span>' +
-        '<div class="haema-preview-content"><div class="haema-preview-heading"><strong class="haema-preview-title" id="haemaPreviewHeading" tabindex="-1">' +
-        (host ? '호스트에게 전달할 기억' : '해마.ai 가이드') + '</strong></div>' +
-        '<div class="haema-preview-guide-content" id="previewGuideContent" role="region" aria-label="선택한 쩜과 호스트 응답 가이드" tabindex="0" data-scroll-key="preview-guide:' + this.escapeHtml(resultKey) + '">' + selectionHtml + '<div class="haema-preview-body">' + body + guideHtml + '</div></div>' +
+        '<div class="haema-preview-content">' + content +
         '<div class="haema-preview-controls">' + liveUsage + '</div></div></div></div>';
 };
 
@@ -2294,9 +2275,9 @@ HAEMA_CONSOLE.receiveIncrementalState = function(controller, state) {
             sequence: entry.input.sequence, delivery: entry.delivery, processing: entry.processing?.status || null,
             retryDelivery: entry.delivery === 'uncertain' || entry.retry?.delivery === 'uncertain',
             retryProcessing: submissions.at(-1)?.inputId === entry.input.inputId && entry.processing?.status === 'failed' &&
+                entry.processing.reason !== 'PREVIOUS_ATTEMPT' &&
                 !state.entries.some(item => item.delivery !== 'accepted') && (!entry.retry || entry.retry.delivery === 'accepted'),
-            error: entry.error?.message || (entry.processing?.result?.code === 'AI_NOT_CONFIGURED'
-                ? 'AI 연결을 확인한 뒤 기억 처리를 다시 시도해 주세요.' : ''),
+            error: entry.error?.message || this.soloFailure(entry.processing), storageOutcome: '',
             acknowledged: entry.delivery === 'accepted', failed: false });
         latest = null;
         if (message.processing === 'completed') {
@@ -2308,6 +2289,7 @@ HAEMA_CONSOLE.receiveIncrementalState = function(controller, state) {
                 this.conversationHistory.splice(index, 0, latest);
                 this.pendingConversationScroll = true;
             }
+            message.storageOutcome = latest.storageOutcome;
         }
     });
     this.latestResult = latest;
@@ -3220,17 +3202,17 @@ HAEMA_CONSOLE.renderResponseGuide = function(guide) {
 };
 
 HAEMA_CONSOLE.renderConversationResult = function(item) {
+    if (item.solo) return this.renderSoloGuide();
     const key = this.getResultSelectionKey(item);
     const selected = this.getPreviewResult() === item;
     const time = this.getResultTime(item);
     const usageBadge = item.conversationId && item.utteranceId && typeof HAEMA_TOKEN_METER !== 'undefined'
         ? HAEMA_TOKEN_METER.badge(this.getTokenUsageStore()?.turn(item.scope, item.conversationId, item.utteranceId)) : '';
     return '<button class="haema-history-card haema-result-option' + (selected ? ' is-selected' : '') + '" id="history-' + key + '" type="button" data-result-key="' + key + '" data-result-tone="' + this.getResultTone(item) + '" data-result-at="' + this.escapeHtml(String(item.at ?? '')) + '" aria-pressed="' + selected + '">' +
-        '<span class="haema-history-header"><span class="haema-history-title">' + (item.solo ? '해마.ai 가이드' : '해마 회상 결과') +
+        '<span class="haema-history-header"><span class="haema-history-title">해마 회상 결과' +
         '</span><time class="haema-history-time"' + (time.iso ? ' datetime="' + this.escapeHtml(time.iso) + '"' : '') + '>' + this.escapeHtml(time.text) + '</time></span>' +
-        (item.solo ? this.soloSummary(item).map(text => '<span class="haema-history-count">' + this.escapeHtml(text) + '</span>').join('') :
-            '<span class="haema-history-count">회상된 쩜 ' + (item.candidates || []).length + '개</span>' +
-            (item.storageOutcome ? '<span class="message-meta">' + this.escapeHtml(item.storageOutcome) + '</span>' : '') + usageBadge) +
+        '<span class="haema-history-count">회상된 쩜 ' + (item.candidates || []).length + '개</span>' +
+        (item.storageOutcome ? '<span class="message-meta">' + this.escapeHtml(item.storageOutcome) + '</span>' : '') + usageBadge +
         '<span class="haema-result-action">' + (selected ? '선택한 결과' : '오른쪽에서 보기 →') + '</span></button>';
 };
 

@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-03
 // @editedBy SherrySherry 2026-11-18
 const CODE = /^[A-Za-z0-9_-]{43}$/;
@@ -306,13 +307,44 @@ export function createLocalConnectionClient(input, options = {}) {
       if (!object(result) || Object.keys(result).sort().join(',') !== 'expiresAt,token'
           || typeof result.token !== 'string' || !CODE.test(result.token)
           || !Number.isSafeInteger(result.expiresAt) || result.expiresAt <= now()) throw fail('INVALID_CONNECTION_RESPONSE');
-      session = { token: result.token, expiresAt: result.expiresAt };
+      session = { token: result.token, expiresAt: result.expiresAt,
+        renewable: !descriptor.serverIdentity && tracked.response.headers.get('x-haema-active-renewal') === '1' };
       scheduleExpiry();
       return Object.freeze({ expiresAt: session.expiresAt });
     } catch (error) {
       if (tracked?.controller.signal.aborted) throw atStage(tracked.controller.signal.reason ?? fail('CONNECTION_ABORTED'), 'pairing', tracked?.response.status);
       throw atStage(error, 'pairing', tracked?.response.status);
     } finally { pairing = false; tracked?.cleanup(); }
+  }
+
+  async function renew({ signal } = {}) {
+    const selected = active(), started = epoch;
+    if (!selected.renewable || selected.expiresAt - now() > 5 * 60_000) throw fail('CONNECTION_REQUIRED');
+    if (pairing || remembering || resuming || forgetting) throw fail('CONNECTION_BUSY');
+    resuming = true;
+    let tracked;
+    try {
+      tracked = await send(descriptor.pairingPath + '/renew', { method: 'POST', signal, token: selected.token, stage: 'resume' });
+      current(started, tracked, 'resume');
+      if (tracked.response.status !== 200) throw fail(tracked.response.status === 401 ? 'CONNECTION_EXPIRED' : 'CONNECTION_REJECTED', tracked.response.status);
+      if (tracked.response.headers.get('content-type')?.split(';', 1)[0].trim() !== 'application/json') throw fail('INVALID_CONNECTION_RESPONSE');
+      const result = await limitedJson(tracked.response);
+      current(started, tracked, 'resume');
+      if (selected !== session || selected.expiresAt <= now()) throw fail('CONNECTION_EXPIRED');
+      if (!exact(result, ['token', 'expiresAt']) || typeof result.token !== 'string' || !CODE.test(result.token)
+          || result.token === selected.token || !Number.isSafeInteger(result.expiresAt)
+          || result.expiresAt <= selected.expiresAt || result.expiresAt > now() + 30 * 60_000) throw fail('INVALID_CONNECTION_RESPONSE');
+      Object.assign(selected, result);
+      scheduleExpiry();
+      return Object.freeze({ expiresAt: selected.expiresAt });
+    } catch (error) {
+      if (session === selected) clear('CONNECTION_EXPIRED');
+      throw atStage(error, 'resume', tracked?.response.status);
+    } finally {
+      resuming = false;
+      tracked?.cleanup();
+      await tracked?.response.body?.cancel().catch(() => {});
+    }
   }
 
   function rememberedSupport() {
@@ -465,7 +497,7 @@ export function createLocalConnectionClient(input, options = {}) {
         || (body !== undefined && typeof body !== 'string') || (['GET', 'DELETE'].includes(method) && (body !== undefined || json !== undefined))
         || (accept !== undefined && accept !== 'application/json' && accept !== 'text/event-stream')) throw fail('INVALID_CONNECTION_REQUEST');
     pathAndQuery(path, true);
-    if ([descriptor.pairingPath, descriptor.revocationPath, ...REMEMBER_PATHS.map(key => descriptor[key])].includes(path.split('?', 1)[0])) throw fail('INVALID_CONNECTION_REQUEST');
+    if ([descriptor.pairingPath, descriptor.pairingPath + '/renew', descriptor.revocationPath, ...REMEMBER_PATHS.map(key => descriptor[key])].includes(path.split('?', 1)[0])) throw fail('INVALID_CONNECTION_REQUEST');
     const selected = active();
     const started = epoch;
     let data = body;
@@ -473,7 +505,8 @@ export function createLocalConnectionClient(input, options = {}) {
       try { data = JSON.stringify(json); } catch { throw fail('INVALID_CONNECTION_REQUEST'); }
       if (typeof data !== 'string') throw fail('INVALID_CONNECTION_REQUEST');
     }
-    const tracked = await send(path, { method, body: data, token: selected.token, signal, accept, stage });
+    const sentToken = selected.token;
+    const tracked = await send(path, { method, body: data, token: sentToken, signal, accept, stage });
     if (closed || epoch !== started || tracked.controller.signal.aborted || selected.expiresAt <= now()) {
       await tracked.response.body?.cancel(); tracked.cleanup(); throw fail('CONNECTION_EXPIRED', tracked.response.status, stage);
     }
@@ -487,7 +520,7 @@ export function createLocalConnectionClient(input, options = {}) {
             return Response.json(result, { status: 401 });
           }
         }
-        if (session === selected) clear('CONNECTION_REQUIRED');
+        if (session === selected && selected.token === sentToken) clear('CONNECTION_REQUIRED');
         throw fail('CONNECTION_REQUIRED', 401, stage);
       } finally { await tracked.response.body?.cancel().catch(() => {}); tracked.cleanup(); }
     }
@@ -568,11 +601,11 @@ export function createLocalConnectionClient(input, options = {}) {
     } finally { tracked?.cleanup(); }
   }
 
-  return Object.freeze({ pair, remember, resume, forget, request, invoke, events, disconnect,
+  return Object.freeze({ pair, remember, resume, renew, forget, request, invoke, events, disconnect,
     status() {
       if (session?.expiresAt <= now()) clear('CONNECTION_EXPIRED');
       return Object.freeze({ state: closed ? 'closed' : session ? 'connected' : pairing ? 'connecting' : 'disconnected',
-        ...(session ? { expiresAt: session.expiresAt } : {}) });
+        ...(session ? { expiresAt: session.expiresAt } : {}), ...(session?.renewable ? { renewable: true } : {}) });
     },
     close() { closed = true; clear(); },
   });
