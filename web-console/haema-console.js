@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-21
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-19
@@ -1878,11 +1879,12 @@ HAEMA_CONSOLE.refreshApiStatus = async function() {
         if (this.selfReviewSupported) this.refreshSelfReview(scope);
         else this.selfReviewRequest = null;
         this.apiModelCatalogue = config.modelCatalogue === true;
+        this.apiProfileStore = HAEMA_API_KEY_MODAL.readProfileStore?.(config, scope);
         this.apiConfigured = (config.providerConfigured ?? config.configured) === true;
         this.confirmedApiProfile = this.apiConfigured && this.isStorageReady() && !this.storageStatusUnconfirmed && this.hasStorageId(scope) &&
             typeof config.provider === 'string' && typeof config.model === 'string'
             ? { scope, provider: config.provider, model: config.model, baseURL: HAEMA_API_KEY_MODAL.safeBaseUrl(config.baseUrl) || '',
-                maskedKey: HAEMA_API_KEY_MODAL.displayMaskedKey(config.maskedKey) }
+                profileId: this.apiProfileStore?.activeId || "", maskedKey: HAEMA_API_KEY_MODAL.displayMaskedKey(config.maskedKey) }
             : null;
         this.introductionAvailable = config.introductionAvailable === undefined
             ? HAEMA_LOCAL_CONNECTION.status().aiReady === true : config.introductionAvailable === true;

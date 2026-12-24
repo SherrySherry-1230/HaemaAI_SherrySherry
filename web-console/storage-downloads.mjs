@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-16
 // @editedBy SherrySherry 2026-12-02
@@ -12,14 +13,14 @@ const downloadBase = 'https://github.com/' + repository + '/releases/download/' 
 // Published assets are pinned by name and SHA-256.
 const installers = Object.freeze({
     windows: {
-        fileName: 'haema-ai-windows-x64-20261220.zip',
-        sha256: 'e16afffe4cdd1eb39dc9a383d87f775db5ee4cf2f46fa6458d87783a12ae8a72',
+        fileName: 'haema-ai-windows-x64-20261224.zip',
+        sha256: 'b257f1f89af06765921e0f4032fc95db542e4bfaf6e9027ee5697c9e85cbfa18',
         registrationFile: '🪣쩜통🪣_연결🖇️.cmd',
         readyMessage: '해마.ai 연결 준비가 끝났어요.',
     },
     macos: {
-        fileName: 'haema-ai-macos-20261220.zip',
-        sha256: '8d17676669bf97f700d3edfa444e2c242f0af606eec54186e5a5e07065a1ee03',
+        fileName: 'haema-ai-macos-20261224.zip',
+        sha256: '40e91e2334e895aee2973dee24c162d54c2d0f0b3c01a29c8f847bb3b2811576',
         registrationFile: '🪣쩜통🪣_연결🖇️.command',
         readyMessage: '해마.ai 연결 준비가 끝났어요.',
     },

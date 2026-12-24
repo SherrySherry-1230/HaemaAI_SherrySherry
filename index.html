@@ -1,3 +1,4 @@
+<!-- @editedBy SherrySherry 2026-12-24 -->
 <!-- @editedBy SherrySherry 2026-12-21 -->
 <!-- @editedBy SherrySherry 2026-12-20 -->
 <!-- @editedBy SherrySherry 2026-12-19 -->
@@ -19,7 +20,7 @@
     <meta name="theme-color" content="#F7F3EA">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' http://127.0.0.1:* https://api.github.com; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'">
-    <script src="web-console/haema-entry.js?v=20261221-host-picker"></script>
+    <script src="web-console/haema-entry.js?v=20261224-saved-key"></script>
     <title>해마.ai | 기억 관리 웹 콘솔</title>
     <meta name="description" content="해마.ai 웹 콘솔. AI의 기억을 저장하고 연결하며 필요한 순간 회상하는 기억 관리 도구입니다.">
     <link rel="icon" href="Resources/favicon.ico?v=20261005" sizes="16x16 32x32 48x48 64x64">
@@ -483,7 +484,8 @@
         .saved-keys-empty { padding: 14px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 12px; }
         .saved-key-item { padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--haema-white); }
         .saved-key-item.selected { border-color: var(--logo-pink); background: var(--paper); }
-        .saved-key-main { display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: start; gap: 5px 8px; }
+        .saved-key-main { display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: start; gap: 5px 8px; width: 100%; padding: 0; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+        .saved-key-main:hover .saved-key-name, .saved-key-main:focus-visible .saved-key-name { text-decoration: underline; }
         .saved-key-dot { width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: var(--line); }
         .saved-key-item.selected .saved-key-dot { background: var(--logo-pink); }
         .saved-key-info { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 5px 10px; min-width: 0; }
