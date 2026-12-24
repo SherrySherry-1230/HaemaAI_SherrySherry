@@ -20,6 +20,54 @@ const release = { tag_name: 'console-installers', draft: false, prerelease: fals
 const unavailable = { state: 'unavailable', downloads: {} };
 const unpublished = { state: 'unpublished', downloads: {} };
 
+test('earlier messages are read once, never submitted, and isolated by conversation and storage', async () => {
+  const browser = { setTimeout, clearTimeout };
+  for (const file of ['haema-incremental-client.js', 'haema-incremental-controller.js']) {
+    runInNewContext(await readFile(new URL('../web-console/' + file, import.meta.url), 'utf8'), { window: browser });
+  }
+  const scope = { ownerId: 'test', storageId: 'store', storageRoot: '/test' };
+  const history = [{ inputId: 'first', text: 'earlier', at: 10, saved: 1 }];
+  const session = { ...scope, conversationId: 'chat', sessionId: 'new', disposed: false, submittedCount: 0,
+    nextSequence: 1, analysisGeneration: 0, processGeneration: 0, submissions: [], turns: [], draft: null,
+    hostHandoff: 'policy_pending', retrievedIds: [], candidates: [], carryoverFragments: [],
+    recallScores: { status: 'uncomputed', values: null, generation: 0, inputId: null, revision: null } };
+  const response = (extra = {}) => Response.json({ success: true, session: { ...session, ...extra } });
+  const factory = request => browser.HAEMA_INCREMENTAL_CLIENT.create({ request, restoreHistory: true });
+  for (const extra of [{ storageId: 'another' }, { ownerId: 'another' }, { conversationId: 'another' },
+    { history: [...history, ...history] }, { history: [{ ...history[0], text: null }] }]) {
+    assert.equal((await factory(() => response(extra)).open(scope, 'chat')).ok, false);
+  }
+  const oldInput = { sessionId: 'old', inputId: 'first', sequence: 1, revision: 1, text: 'earlier', at: 10 };
+  for (const restart of [false, true]) {
+    const calls = [];
+    const client = factory((name, data) => {
+      calls.push([name, data.restoreHistory]);
+      if (data.sessionId === 'old') return Response.json({ code: 'SESSION_REQUIRED' }, { status: 409 });
+      return response(data.restoreHistory ? { history } : {});
+    });
+    let raw = restart ? JSON.stringify({ version: 1, scope, conversationId: 'chat', sessionId: 'old',
+      nextSequence: 3, draft: { ...oldInput, inputId: 'draft', sequence: 3, text: 'draft' }, reported: {},
+      entries: [{ input: oldInput, delivery: 'accepted' }, { delivery: 'queued',
+        input: { ...oldInput, inputId: 'pending', text: 'unsent', sequence: 2 } }] }) : null;
+    const seen = [];
+    const controller = browser.HAEMA_INCREMENTAL_CONTROLLER.create({ scope, conversationId: 'chat', client,
+      storage: { getItem: () => raw, setItem: (key, value) => { raw = value; } },
+      onHistory: archive => seen.push(archive.rows[0].text), onResult: () => seen.push('unexpected') });
+    try {
+      assert.equal((await controller.start()).ok, true);
+      await controller.refresh();
+      assert.deepEqual(seen, ['earlier']);
+      assert.ok(!raw.includes('earlier'));
+      assert.deepEqual(calls, [...(restart ? [['conversation.session.get', true]] : []),
+        ['conversation.session.create', true], ['conversation.session.get', undefined]]);
+      if (restart) {
+        assert.equal(controller.getState().entries[0].delivery, 'uncertain');
+        assert.equal(controller.getState().draft.text, 'draft');
+      }
+    } finally { controller.stop(); }
+  }
+});
+
 test('solo mode separates confirmed writes, skipped candidates and sanitized failure details', async () => {
   const source = await readFile(new URL('../web-console/haema-console.js', import.meta.url), 'utf8');
   const app = runInNewContext(source + '\nHAEMA_CONSOLE;', {});
@@ -125,12 +173,12 @@ test('only the published release and independently listed assets can provide dow
 
 const officialAssets = [
   {
-    name: 'haema-ai-windows-x64-20261224-1235.zip',
-    digest: 'sha256:9ab156ffd72a4b3b2f923b9c7e85964e400d945849a4accb6c67a9f159841e0c',
+    name: 'haema-ai-windows-x64-20261224-1247.zip',
+    digest: 'sha256:6d7cda886f1eb1530b3fef2577b5153bfe970e3a0b19a48c0c0ad43f06c0fc94',
   },
   {
-    name: 'haema-ai-macos-20261224-1235.zip',
-    digest: 'sha256:14dc38fd8b07f842a584c009173a72dbad4e63762b91e692a8cd520c1442ac2c',
+    name: 'haema-ai-macos-20261224-1247.zip',
+    digest: 'sha256:d34fb784e83335d54e46c7f93a56c66278e9598a2bdc972c98caa62739e18c48',
   },
 ].map(asset => ({
   ...asset, state: 'uploaded', size: 1234,

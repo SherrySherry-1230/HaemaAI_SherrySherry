@@ -13,14 +13,14 @@ const downloadBase = 'https://github.com/' + repository + '/releases/download/' 
 // Published assets are pinned by name and SHA-256.
 const installers = Object.freeze({
     windows: {
-        fileName: 'haema-ai-windows-x64-20261224-1235.zip',
-        sha256: '9ab156ffd72a4b3b2f923b9c7e85964e400d945849a4accb6c67a9f159841e0c',
+        fileName: 'haema-ai-windows-x64-20261224-1247.zip',
+        sha256: '6d7cda886f1eb1530b3fef2577b5153bfe970e3a0b19a48c0c0ad43f06c0fc94',
         registrationFile: '🪣쩜통🪣_연결🖇️.cmd',
         readyMessage: '해마.ai 연결 준비가 끝났어요.',
     },
     macos: {
-        fileName: 'haema-ai-macos-20261224-1235.zip',
-        sha256: '14dc38fd8b07f842a584c009173a72dbad4e63762b91e692a8cd520c1442ac2c',
+        fileName: 'haema-ai-macos-20261224-1247.zip',
+        sha256: 'd34fb784e83335d54e46c7f93a56c66278e9598a2bdc972c98caa62739e18c48',
         registrationFile: '🪣쩜통🪣_연결🖇️.command',
         readyMessage: '해마.ai 연결 준비가 끝났어요.',
     },

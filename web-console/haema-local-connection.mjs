@@ -664,9 +664,15 @@ export function createConsoleConnection(options = {}) {
     if (selected.code === 'CONNECTION_SETUP_REQUIRED' || terminalFailures.has(selected.code)) return '쩜통 버튼에서 이 컴퓨터에 맞는 설치·연결 안내를 확인해 주세요. 이미 설치했다면 압축을 푼 폴더에서 쩜통 연결 파일을 다시 열어 주세요.';
     if (selected.code === 'CONNECTION_PERMISSION_DENIED') return 'Chrome 주소창의 사이트 설정에서 로컬 네트워크 접근을 허용한 뒤 연결 버튼을 눌러 주세요.';
     if (selected.code === 'CONNECTION_PERMISSION_REQUIRED') return '연결 버튼을 눌러 주세요. Chrome이 로컬 네트워크 접근을 물으면 허용해 주세요.';
+    const reopen = '같은 폴더의 쩜통 연결 파일을 다시 실행한 뒤 새로 열린 탭에서 이어가세요.';
+    if (!binding && !pendingEnvelope && client && !closed && !blocked &&
+        ['disconnected', 'setup-required'].includes(state.connection) &&
+        selected.code === 'CONNECTION_UNAVAILABLE' && selected.status === null) {
+      return '해마.ai 실행기에 연결할 수 없어요. 실행 창을 닫았다면 ' + reopen;
+    }
     if (selected.code === 'CONNECTION_EXPIRED') return binding
       ? '내 컴퓨터 연결의 인증 시간이 끝났어요. 연결 버튼을 눌러 다시 연결해 주세요.'
-      : '이 탭의 인증 시간이 끝났어요. 실행 중인 해마.ai를 종료하고 같은 폴더의 쩜통 연결 파일을 다시 열어 주세요.';
+      : '이 탭의 인증 시간이 끝났어요. 실행기가 켜져 있다면 종료해 주세요. ' + reopen;
     const phase = phases[selected.stage];
     if (!phase) return null;
     const http = selected.status === null ? '' : `(HTTP ${selected.status})`;

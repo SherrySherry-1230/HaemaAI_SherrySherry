@@ -29,7 +29,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20261224-recovery";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20261224-resume";
         document.body.append(entry);
     }, { once: true });
 })();

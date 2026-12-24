@@ -287,11 +287,12 @@ async function pairedTab(t, { supported = true, deny = false } = {}) {
   const data = { descriptor, code: 'a'.repeat(43) };
   const location = { origin: descriptor.webOrigin, pathname: '/', search: '',
     hash: '#local-connection=' + Buffer.from(JSON.stringify(data)).toString('base64url') };
-  let clock = 0, timer, token = 'b'.repeat(43), renewals = 0;
+  let clock = 0, timer, token = 'b'.repeat(43), renewals = 0, stopped = false;
   const calls = [], callbacks = new Map();
   const document = { visibilityState: 'visible', addEventListener: (type, fn) => callbacks.set(type, fn),
     removeEventListener: type => callbacks.delete(type) };
   async function fetch(url, options) {
+    if (stopped) throw new TypeError('offline');
     const path = new URL(url).pathname;
     if (path === '/pair') return Response.json({ token, expiresAt: 1_800_000 },
       { headers: supported ? { 'x-haema-active-renewal': '1' } : {} });
@@ -323,9 +324,30 @@ async function pairedTab(t, { supported = true, deny = false } = {}) {
   t.after(() => connection.close());
   assert.equal((await connection.start()).connection, 'connected');
   return { connection, calls, document, renewals: () => renewals, time(ms) { clock = ms; },
+    stopLauncher() { stopped = true; },
     event(type, isTrusted = true) { callbacks.get(type)?.({ isTrusted }); },
     tick() { clock = timer.at; timer.fn(); } };
 }
+
+test('a stopped one-time launcher directs the old tab to the same launcher folder without replay', async t => {
+  const f = await pairedTab(t);
+  assert.equal(f.connection.describeFailure(), null);
+  f.stopLauncher();
+  await f.connection.recheck();
+  await f.connection.connect();
+  const message = f.connection.describeFailure();
+  assert.match(message, /같은 폴더의 쩜통 연결 파일.*새로 열린 탭/);
+  assert.doesNotMatch(message, /연결 버튼|offline|127\.0\.0\.1/);
+  assert.deepEqual(f.calls, []);
+});
+
+test('a remembered connection keeps its own recovery guidance', async t => {
+  const f = fixture(t);
+  await f.connection.start();
+  f.next('settings.status', Promise.reject(new TypeError('offline')));
+  await f.connection.recheck();
+  assert.match(f.connection.describeFailure(), /연결 버튼/);
+});
 
 test('a recent interaction renews one visible session before expiry and sends each operation once', async t => {
   const f = await pairedTab(t);

@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-21
 // @editedBy YAONG1230 2026-10-22
 // Local queue for the published incremental API. It never runs a host reply.
@@ -136,14 +137,42 @@
             catch { result = failure('INCREMENTAL_NETWORK', '연속 입력 응답을 확인하지 못했어요. 같은 입력으로 다시 보내기를 선택할 수 있어요.'); }
             return active && token === epoch ? result : null;
         }
-        function applySession(view) {
+        function applySession(view, restarting = false) {
             if (!view || view.ownerId !== scope.ownerId || view.storageId !== scope.storageId || view.conversationId !== conversationId ||
-                !id(view.sessionId) || view.disposed || (data.sessionId && data.sessionId !== view.sessionId)) {
+                !id(view.sessionId) || view.disposed || (!restarting && data.sessionId && data.sessionId !== view.sessionId)) {
                 invalidSession();
                 return false;
             }
-            if (session && (view.processGeneration < session.processGeneration || view.analysisGeneration < session.analysisGeneration)) return false;
+            if (!restarting && session && (view.processGeneration < session.processGeneration || view.analysisGeneration < session.analysisGeneration)) return false;
             const next = copy(data);
+            if (restarting) {
+                if (!Array.isArray(view.history)) { invalidSession(); return false; }
+                const stored = new Map([...view.history, ...view.submissions].map(row => [row.inputId, row]));
+                const unsent = [];
+                for (const entry of next.entries) {
+                    const saved = stored.get(entry.input.inputId);
+                    if (saved ? saved.text !== entry.input.text : entry.delivery === 'accepted') {
+                        invalidSession('이전 대화와 보관한 입력이 달라 자동 전송을 멈췄어요. 이 탭의 원문은 유지했어요.');
+                        return false;
+                    }
+                    if (!saved) unsent.push(entry);
+                }
+                if (view.draft && (unsent.length || next.draft)) { invalidSession(); return false; }
+                // A stopped runner cannot confirm in-flight requests. Never replay them on reconnect.
+                next.nextSequence = view.nextSequence;
+                next.entries = unsent;
+                next.reported = {};
+                for (const entry of unsent) {
+                    entry.input.sessionId = view.sessionId;
+                    entry.input.sequence = next.nextSequence++;
+                    entry.delivery = 'uncertain';
+                }
+                if (next.draft) {
+                    next.draft.sessionId = view.sessionId;
+                    next.draft.sequence = next.nextSequence;
+                }
+                next.sessionId = null;
+            }
             if (next.draft && (next.draft.sequence < view.nextSequence ||
                 (next.draft.sequence === view.nextSequence && view.draft && next.draft.inputId !== view.draft.inputId))) {
                 status = 'conflict';
@@ -182,7 +211,9 @@
                 }
             }
             session = copy(view);
+            delete session.history;
             if (!persist(next, true)) return false;
+            if (Array.isArray(view.history)) call('onHistory', { scope, conversationId, rows: view.history });
             status = 'ready';
             error = null;
             for (const submission of view.submissions) {
@@ -322,14 +353,16 @@
             const token = ++epoch;
             status = 'connecting'; notify();
             starting = (async () => {
-                const result = await invoke(data.sessionId ? 'read' : 'open', data.sessionId ? [data.sessionId] : [], token, !data.sessionId);
+                let result = await invoke(data.sessionId ? 'read' : 'open', data.sessionId ? [data.sessionId] : [], token, !data.sessionId);
+                const restarting = !!data.sessionId && result?.code === 'SESSION_REQUIRED' && typeof options.onHistory === 'function';
+                if (restarting) result = await invoke('open', [], token, true);
                 if (!result) return unavailable();
                 if (!result.ok) {
                     remoteFailure(result);
                     if (!blocked()) { active = false; status = 'connection-error'; notify(); }
                     return result;
                 }
-                if (!applySession(result.session)) return unavailable();
+                if (!applySession(result.session, restarting)) return unavailable();
                 void pump(); schedulePoll();
                 return { ok: true, state: getState() };
             })();

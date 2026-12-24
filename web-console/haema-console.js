@@ -2216,8 +2216,19 @@ HAEMA_CONSOLE.syncIncrementalConversation = function(scope) {
     let controller;
     const current = () => this.incrementalController === controller && HAEMA_CONVERSATION_SESSION.sameScope(scope, this.getConversationScope());
     controller = HAEMA_INCREMENTAL_CONTROLLER.create({
-        client: HAEMA_INCREMENTAL_CLIENT.create(), scope, conversationId,
+        client: HAEMA_INCREMENTAL_CLIENT.create({ restoreHistory: true }), scope, conversationId,
         verifyScope: checked => this.verifyConversationScope(checked),
+        onHistory: archive => {
+            if (!current()) return;
+            this.previousSolo = archive;
+            if (archive.rows.length) {
+                const ids = new Set(archive.rows.map(row => row.inputId));
+                this.conversationHistory = this.conversationHistory.filter(item =>
+                    item.conversationId !== archive.conversationId || !HAEMA_CONVERSATION_SESSION.sameScope(item.scope, archive.scope) ||
+                    !(item.incremental && ids.has(item.inputId) || item.solo && ids.has(item.utteranceId)));
+                this.pendingConversationScroll = true;
+            }
+        },
         onChange: state => Promise.resolve().then(() => {
             if (current()) this.receiveIncrementalState(controller, state);
         }),
@@ -3216,9 +3227,23 @@ HAEMA_CONSOLE.renderConversationResult = function(item) {
         '<span class="haema-result-action">' + (selected ? '선택한 결과' : '오른쪽에서 보기 →') + '</span></button>';
 };
 
+HAEMA_CONSOLE.previousMessages = function(scope, visible) {
+    const archive = this.previousSolo;
+    if (!archive || !scope || !HAEMA_CONVERSATION_SESSION.sameScope(archive.scope, scope) ||
+        archive.conversationId !== this.incrementalState?.conversationId) return [];
+    const current = new Set(visible.map(item => item.inputId ?? item.request?.turns?.[0]?.utteranceId));
+    return archive.rows.filter(row => !current.has(row.inputId)).map(row => ({
+        type: 'user', incremental: true, scope, conversationId: archive.conversationId,
+        inputId: row.inputId, text: row.text, at: row.at, delivery: 'accepted', processing: 'archived',
+        storageOutcome: row.failed ? '기억 처리 실패' : Number.isSafeInteger(row.saved)
+            ? '저장된 쩜 ' + row.saved + '개' + (row.held ? ' · ' + row.held + '개 보류' : '') : '쩜 처리 결과 미확인'
+    }));
+};
+
 HAEMA_CONSOLE.renderHaemaHistory = function() {
     const conversationScope = this.getConversationScope();
-    const visibleHistory = this.conversationHistory.filter(item => !item.scope || HAEMA_CONVERSATION_SESSION.sameScope(item.scope, conversationScope));
+    const current = this.conversationHistory.filter(item => !item.scope || HAEMA_CONVERSATION_SESSION.sameScope(item.scope, conversationScope));
+    const visibleHistory = [...this.previousMessages(conversationScope, current), ...current];
     const messages = visibleHistory.map(item => {
         if (item.type === 'user') {
             const time = this.getResultTime(item);
@@ -3226,7 +3251,7 @@ HAEMA_CONSOLE.renderHaemaHistory = function() {
             const timestamp = '<time class="message-time"' + (time.iso ? ' datetime="' + this.escapeHtml(time.iso) + '"' : '') + '>' + this.escapeHtml(timeText) + '</time>';
             if (item.incremental) {
                 const labels = { queued: '전송 대기', sending: '접수 확인 중', uncertain: '접수 확인 필요' };
-                const processingLabels = { pending: '쩜 생성 중…', completed: '쩜 처리 완료',
+                const processingLabels = { archived: '이전 대화', pending: '쩜 생성 중…', completed: '쩜 처리 완료',
                     failed: '접수됨 · 기억 처리 실패', superseded: '접수됨 · 다음 입력으로 처리 전환' };
                 const notice = item.delivery === 'accepted' ? processingLabels[item.processing] || '접수됨' : labels[item.delivery] || '전송 대기';
                 const retry = item.retryDelivery ? '<button class="conversation-retry" type="button" data-incremental-retry-delivery="' + this.escapeHtml(item.inputId) + '">같은 입력 다시 확인</button>' : '';

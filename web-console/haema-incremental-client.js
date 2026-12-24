@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-21
 // @editedBy YAONG1230 2026-10-22
 // Acceptance is not processing completion.
@@ -113,6 +114,7 @@
         SESSION_UNAVAILABLE: [503, '입력 세션을 사용할 수 없어요. 잠시 뒤 다시 확인해 주세요.']
     };
     function create(options = {}) {
+        let loadHistory = options.restoreHistory === true;
         const requestOperation = options.request || ((...args) => global.HAEMA_LOCAL_CONNECTION.request(...args));
         const operations = {
             open: 'conversation.session.create', read: 'conversation.session.get', close: 'conversation.session.delete',
@@ -131,7 +133,9 @@
                 sequence: inputOrSessionId.sequence, revision: inputOrSessionId.revision, text: inputOrSessionId.text,
                 ...(inputOrSessionId.at === undefined ? {} : { at: inputOrSessionId.at }) } : null;
             const sessionId = input?.sessionId ?? inputOrSessionId;
+            const initial = loadHistory && (action === 'open' || action === 'read');
             const requestInput = { ownerId: expected.ownerId, storageId: expected.storageId, conversationId, ...(input || {}),
+                ...(initial ? { restoreHistory: true } : {}),
                 ...(['read', 'close'].includes(action) ? { sessionId } : {}),
                 ...(action === 'retry' ? { retryId } : {}) };
             let response;
@@ -160,6 +164,17 @@
                 if (!validSession(payload.session, expected, action === 'open' ? undefined : sessionId, action === 'close') ||
                     (isInput && !validAcceptance(payload, action, input, status))) return invalid(status);
                 const session = clone(payload.session);
+                if (session.history !== undefined) {
+                    const live = new Set(session.submissions.map(item => item.inputId));
+                    if (!initial || !Array.isArray(session.history) || !ids(session.history.map(row => row?.inputId)) ||
+                        session.history.some(row => live.has(row.inputId) || typeof row.text !== 'string' || !row.text.trim() ||
+                            !time(row.at) || row.at > 8640000000000000 || (row.saved !== undefined && !integer(row.saved)) ||
+                            (row.held !== undefined && !integer(row.held)) || (row.failed !== undefined && row.failed !== true) ||
+                            (row.failed && row.saved !== undefined))) return invalid(status);
+                    session.history = session.history.map(({ inputId, text, at, saved, held, failed }) =>
+                        ({ inputId, text, at, saved, held, failed }));
+                }
+                if (initial) loadHistory = false;
                 // The previous assessment can still be present while a new one is pending.
                 const basis = session.responseReadiness?.basis;
                 if (basis && (basis.processGeneration !== session.processGeneration ||
