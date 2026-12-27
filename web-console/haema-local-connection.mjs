@@ -47,18 +47,19 @@ export function createConsoleConnection(options = {}) {
   let enrollmentGrant = null, storeObservation = null, blocked = false, closed = false, settingsRevision = 0;
   let settingsWrites = 0, preparedProfile = null, announcedProfile = null, preparedRevision = -1;
   let resumeSettingsEvent = null;
-  let preparation = 'unknown', needsSettingsRead = false;
+  let preparation = 'unknown', preparationIssue = '', needsSettingsRead = false;
   let state = Object.freeze({ connectionOnly: false, connection: 'disconnected', events: 'idle', permission: 'unknown', runtimeMode: 'unknown',
-    apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, rolePreparation: 'unknown', settingsUpdating: false, noticeCode: 'CONNECTION_REQUIRED', firstFailure: null, eventFailure: null,
+    apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, rolePreparation: 'unknown', preparationIssue: '', settingsUpdating: false, noticeCode: 'CONNECTION_REQUIRED', firstFailure: null, eventFailure: null,
     remembered: false, rememberNoticeCode: '', recovering: false });
 
   function publish(next) {
     const current = { ...state, ...next };
     const connected = !closed && current.connection === 'connected' && !current.recovering;
     const settingsUpdating = connected && (settingsWrites > 0 || needsSettingsRead);
-    const rolePreparation = connected && !settingsUpdating && current.aiReady && current.runtimeMode === 'full' &&
-      current.apiConfigured && !current.aiPaused ? preparation : 'unknown';
-    next = { ...next, rolePreparation, settingsUpdating };
+    const showPreparation = connected && !settingsUpdating && current.apiConfigured && !current.aiPaused;
+    const rolePreparation = showPreparation && (preparation !== 'ready' || current.aiReady && current.runtimeMode === 'full')
+      ? preparation : 'unknown';
+    next = { ...next, rolePreparation, preparationIssue: rolePreparation === 'failed' ? preparationIssue : '', settingsUpdating };
     if (Object.keys(next).every(key => Object.is(next[key], state[key]))) return state;
     state = Object.freeze({ ...state, ...next });
     for (const listener of [...listeners]) { try { listener(state); } catch { /* A view cannot interrupt cleanup. */ } }
@@ -173,6 +174,7 @@ export function createConsoleConnection(options = {}) {
   function applySettings(value) {
     preparedProfile = null;
     preparation = 'unknown';
+    preparationIssue = '';
     if (!settingsWrites) needsSettingsRead = false;
     if (!value || typeof value.configured !== 'boolean' ||
         (value.mode !== undefined && !['setup-only', 'full'].includes(value.mode)) ||
@@ -194,6 +196,8 @@ export function createConsoleConnection(options = {}) {
       } else {
         announcedProfile = null;
         if (value.rolePreparation === 'pending' || value.rolePreparation === 'failed') preparation = value.rolePreparation;
+        if (preparation === 'failed' && ['authentication', 'permission', 'timeout', 'busy', 'invalid', 'unavailable'].includes(value.preparationIssue))
+          preparationIssue = value.preparationIssue;
       }
     }
     publish({ connectionOnly: value.connectionOnly === true, runtimeMode, apiConfigured, aiReady, aiPaused: value.aiPaused === true, aiPauseSupported: typeof value.aiPaused === 'boolean', noticeCode: value.aiPaused === true ? 'AI_PAUSED' : settingsNotice(runtimeMode, apiConfigured, aiReady) });

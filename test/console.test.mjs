@@ -184,12 +184,12 @@ test('only the published release and independently listed assets can provide dow
 
 const officialAssets = [
   {
-    name: 'haema-ai-windows-x64-20261227-1105.zip',
-    digest: 'sha256:23d08fe77cc6abb137a799fd94b8479fd71b99fc324c21986dba82ec1f02e1ae',
+    name: 'haema-ai-windows-x64-20261227-1138.zip',
+    digest: 'sha256:959a38763aded246b04f7ed181b811aad95d762cb62578726bb02bdd8c6661b0',
   },
   {
-    name: 'haema-ai-macos-20261227-1105.zip',
-    digest: 'sha256:903752edf83adb4e501a65f2bb6895f160edaf4276f2e9e303dad51af25daac7',
+    name: 'haema-ai-macos-20261227-1138.zip',
+    digest: 'sha256:637dfe15868b1208e733f672d09d687ab0aeeeda9d2784cfb151053f1dfa4aef',
   },
 ].map(asset => ({
   ...asset, state: 'uploaded', size: 1234,

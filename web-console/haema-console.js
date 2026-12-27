@@ -692,11 +692,24 @@ HAEMA_CONSOLE.aiReplyLabel = function() {
 };
 
 HAEMA_CONSOLE.renderMountNotice = function() {
+    const state = globalThis.HAEMA_LOCAL_CONNECTION?.status?.();
+    const preparation = state?.rolePreparation;
+    if (preparation === 'failed' && this.isStorageReady() && state.apiConfigured && !state.aiPaused) {
+        const reason = new Map([
+            ['authentication', '인증을 확인할 수 없어요.'],
+            ['permission', '요청 권한을 확인할 수 없어요.'],
+            ['timeout', '응답 대기 시간이 지났어요.'],
+            ['busy', '요청 한도에 도달했어요.'],
+            ['invalid', '준비 완료 응답을 확인할 수 없어요.'],
+            ['unavailable', '지침을 불러오지 못했어요.']
+        ]).get(state.preparationIssue) || '준비 상태를 확인할 수 없어요.';
+        return '<div class="haema-mount" id="haemaMount" role="status" aria-atomic="true">' +
+            '<span>지침 준비 실패 · ' + reason + '</span>' +
+            '<button type="button" class="conversation-retry" id="recheckPreparation">지침 다시 확인</button></div>';
+    }
     if (!this.isConversationReady()) return '';
-    const preparation = globalThis.HAEMA_LOCAL_CONNECTION.status().rolePreparation;
     const detail = preparation === 'ready' ? '🤖해마.ai 기밀학습 완료🤖' :
-        preparation === 'pending' ? '지침 준비 중' :
-        preparation === 'failed' ? '지침 준비 실패' : '지침 준비 미확인';
+        preparation === 'pending' ? '지침 준비 중' : '지침 준비 미확인 · 실행기에서 확인 결과를 받지 못했어요.';
     return '<div class="haema-mount" id="haemaMount" role="status" aria-atomic="true">' +
         '<strong>🪸해마 장착완료🪸</strong><span>' + detail + '</span></div>';
 };
@@ -1615,6 +1628,17 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
         else this.switchChatHost(event.target.value);
     });
     this.bindHostPicker();
+    document.getElementById('recheckPreparation')?.addEventListener('click', async event => {
+        const button = event.currentTarget;
+        if (button.disabled || !this.isStorageReady() || globalThis.HAEMA_LOCAL_CONNECTION.status().rolePreparation !== 'failed') return;
+        button.disabled = true;
+        button.textContent = '지침 확인 중';
+        try { await globalThis.HAEMA_LOCAL_CONNECTION.recheck(); }
+        finally {
+            button.disabled = false;
+            button.textContent = '지침 다시 확인';
+        }
+    });
     document.getElementById('testHostReload')?.addEventListener('click', async () => {
         const host = globalThis.HAEMA_TEST_HOST.state;
         if (host.refreshing || host.submitting || this.apiStatusReadInFlight || (this.modelRead?.pending && this.modelRead.host === host)) return;

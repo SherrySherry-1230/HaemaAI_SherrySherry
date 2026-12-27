@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-03
@@ -92,6 +93,22 @@ test('inactive, unconfirmed and older settings stay silent', async t => {
   f.next('settings.status', Response.json(active, { status: 503 }));
   await f.connection.recheck();
   assert.deepEqual(f.log, []);
+});
+
+test('a preparation failure survives setup mode and clears when the current settings are ready', async t => {
+  const failed = { ...active, aiReady: false, configured: false, mode: 'setup-only', rolePreparation: 'failed' };
+  const f = fixture(t, { ...failed, preparationIssue: 'timeout' });
+  await f.connection.start();
+  assert.equal(f.connection.status().aiReady, false);
+  assert.equal(f.connection.status().rolePreparation, 'failed');
+  assert.equal(f.connection.status().preparationIssue, 'timeout');
+  await f.status({ ...failed, preparationIssue: 'unexpected diagnostic' });
+  assert.equal(f.connection.status().preparationIssue, '');
+  assert.deepEqual(f.log, []);
+  await f.status(active);
+  assert.equal(f.connection.status().rolePreparation, 'ready');
+  assert.equal(f.connection.status().preparationIssue, '');
+  assert.deepEqual(f.log.map(entry => entry.args), [[message]]);
 });
 
 test('a newer status supersedes a delayed ready response', async t => {
