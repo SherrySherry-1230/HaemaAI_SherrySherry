@@ -1,4 +1,5 @@
 // @editedBy SherrySherry 2026-12-27
+// @editedBy YAONG1230 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-21
 // @editedBy SherrySherry 2026-12-20
@@ -7,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { createContext, runInContext, runInNewContext } from 'node:vm';
 
 import {
   detectDownloadPlatform,
@@ -20,6 +21,53 @@ import {
 const release = { tag_name: 'console-installers', draft: false, prerelease: false, assets: [] };
 const unavailable = { state: 'unavailable', downloads: {} };
 const unpublished = { state: 'unpublished', downloads: {} };
+
+test('setup and paused prompts follow whether the toolbar can start AI', async () => {
+  const scripts = await Promise.all(['haema-console.js', 'haema-storage-modal.js'].map(
+    name => readFile(new URL('../web-console/' + name, import.meta.url), 'utf8')
+  ));
+  const state = { connection: 'connected', runtimeMode: 'setup-only', apiConfigured: true };
+  const messages = [];
+  const browser = createContext({
+    document: { querySelector: () => null },
+    HAEMA_STORAGE_DOWNLOADS: { launcherHandles, detectPlatform: () => 'windows' },
+    HAEMA_LOCAL_CONNECTION: { status: () => state },
+    HAEMA_API_KEY_MODAL: { confirmedProfile: () => ({}) },
+    HAEMA_DIALOG: { alert: message => messages.push(message) },
+  });
+  browser.window = browser;
+  for (const script of scripts) runInContext(script, browser);
+
+  const app = browser.HAEMA_CONSOLE;
+  const modal = browser.HAEMA_STORAGE_MODAL;
+  app.isStorageReady = () => true;
+  app.isApiKeyReady = () => false;
+  app.localConnectionState = state;
+  app.storageIdentity = { storageId: 'file:' + '1'.repeat(64) };
+  modal.setConsole(app);
+
+  assert.equal(modal.canStartAiFromWeb(), false);
+  const launcher = modal.renderHeaderLauncher();
+  assert.match(launcher, /id="header-launcher-ai-start"[^>]* disabled>/);
+  assert.match(launcher, /같은 설치 폴더의 연결 파일을 열어 주세요/);
+  await app.handleInputAreaClick();
+  assert.match(messages.at(-1), /실행기에서 대화 모드를 열어 주세요/);
+
+  app.storageIdentity.launcherId = 'file:' + '2'.repeat(64);
+  assert.equal(modal.canStartAiFromWeb(), true);
+  await app.handleInputAreaClick();
+  assert.match(messages.at(-1), /상단의 .*버튼을 누르고/);
+
+  state.runtimeMode = 'full';
+  state.aiPaused = true;
+  await app.handleInputAreaClick();
+  assert.match(messages.at(-1), /시작하기.*를 누르면/);
+
+  delete app.storageIdentity.launcherId;
+  assert.equal(modal.canStartAiFromWeb(), false);
+  await app.handleInputAreaClick();
+  assert.match(messages.at(-1), /실행기에서 AI 대화를 다시 시작해 주세요/);
+});
 
 test('earlier messages are read once, never submitted, and isolated by conversation and storage', async () => {
   const browser = { setTimeout, clearTimeout };
@@ -76,7 +124,7 @@ test('solo mode separates confirmed writes, skipped candidates and sanitized fai
   const saved = result({ receipts: [{ status: 'applied', jjumId: 'first' }], heldNames: 1 });
   assert.match(saved.storageOutcome, /저장된 쩜 1개/);
   assert.match(saved.storageOutcome, /1개 보류/);
-  assert.match(result({ receipts: [] }).storageOutcome, /저장한 쩜 없음/);
+  assert.match(result({ receipts: [] }).storageOutcome, /저장된 쩜 0개/);
   assert.match(result({}).storageOutcome, /미확인/);
   assert.match(result({ receipts: [{ status: 'already-applied', jjumId: 'first' }] }).storageOutcome, /저장된 쩜 1개/);
   assert.match(result({ receipts: [{status:'applied',jjumId:'test'}], failedSummaries: 1 }).storageOutcome, /저장된 쩜 1개 · 요약 실패 1건/);
@@ -371,7 +419,10 @@ test('a stale store check cannot hide a verified connection or reveal a local pa
   const late = Promise.withResolvers();
   bridge.request = () => late.promise;
   const pending = modal.autoConnect();
-  bridge.request = async () => Response.json({ connected: true, storageId: 'sample', storageRoot: 'private-folder', jjums: [] });
+  bridge.request = async () => Response.json({
+    connected: true, storageId: 'sample', storageRoot: '/fixture/private-folder',
+    bucketPath: '/fixture/private-folder/bucket', jjumCount: 0, jjums: [],
+  });
   await modal.autoConnect();
   late.resolve(Response.json({ connected: false }));
   assert.equal((await pending).stale, true);

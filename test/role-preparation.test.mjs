@@ -1,3 +1,4 @@
+// @editedBy YAONG1230 2026-12-27
 // @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-20
@@ -9,7 +10,7 @@ import { createConsoleConnection } from '../web-console/haema-local-connection.m
 const message = '🤖해마.ai 기밀학습 완료🤖';
 const active = {
   mode: 'full', configured: true, providerConfigured: true, aiPaused: false,
-  provider: 'example', model: 'first', rolePreparation: 'ready',
+  provider: 'example', model: 'first', rolePreparation: 'ready', memoryRulesReady: true,
 };
 
 function fixture(t, initial = active, stream) {
@@ -87,6 +88,7 @@ test('inactive, unconfirmed and older settings stay silent', async t => {
     { rolePreparation: 'failed' }, { rolePreparation: undefined }, { rolePreparation: true },
     { mode: 'setup-only' }, { mode: undefined }, { configured: false },
     { providerConfigured: false }, { aiReady: false }, { aiPaused: true },
+    { memoryRulesReady: false }, { memoryRulesReady: undefined },
   ]) await f.status({ ...active, ...change });
   f.next('settings.save', Response.json({ success: true, rolePreparation: 'ready' }));
   await f.connection.request('settings.save');
