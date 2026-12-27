@@ -1,3 +1,8 @@
+// @editedBy SherrySherry 2026-12-24
+// @editedBy SherrySherry 2026-12-21
+// @editedBy SherrySherry 2026-12-20
+// @editedBy SherrySherry 2026-12-19
+// @editedBy SherrySherry 2026-12-16
 // @editedBy SherrySherry 2026-12-14
 // @editedBy SherrySherry 2026-12-03
 // @editedBy YAONG1230 2026-12-03
@@ -18,13 +23,13 @@
     // Load the console only after the entry decision and its mount point are ready.
     document.addEventListener("DOMContentLoaded", () => {
         if (new URLSearchParams(location.search).get("preview") === "conversation") {
-            void import("./haema-conversation-session.js?v=20261214-main").then(module =>
+            void import("./haema-conversation-session.js?v=20261220-chat").then(module =>
                 module.previewConversation(document.getElementById("app"), "main"));
             return;
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20261214-main";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20261224-resume";
         document.body.append(entry);
     }, { once: true });
 })();

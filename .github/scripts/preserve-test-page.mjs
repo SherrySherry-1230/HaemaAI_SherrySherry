@@ -1,3 +1,6 @@
+// @editedBy SherrySherry 2026-12-21
+// @editedBy SherrySherry 2026-12-20
+// @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-14
 // @editedBy SherrySherry 2026-12-03
 import { execFileSync } from 'node:child_process';
@@ -16,17 +19,34 @@ if (commit !== publishedCommit) throw new Error('Review the new test release bef
 
 const builder = await import(pathToFileURL(join(source, 'scripts/build-thunder-page.mjs')).href);
 const names = await builder.approvedSiteFiles();
-// main owns the deployment. Keep the published builder, network rules and installers pinned.
+// Verify the published base before applying the reviewed UI and installer catalog.
 // The reviewed UI inputs are data only. Never import a second release's build scripts.
-const reviewedUI = '2b4ae6677a41d39e00e220fd41009a243c6c0601';
-const reviewedManifest = '3d718f8b961282cc75ce948dcb3b272fd16766179dfd857eb08ac67f97bc4fa5';
+const reviewedUI = '9ff74087398e947a8a604b5fa9ee8f94dca68851';
+const reviewedManifest = 'b8cb4715e129538c14d4bb5ec1b6ed21ab5e0dcfc03ba5e8ac39ce3017738f08';
+const reviewedInstallers = {
+  "macos": {
+    "fileName": "haema-ai-thunder-test-macos-20261220.zip",
+    "sha256": "8679fcaf9f43065f47afc0bddc6b7d5bf715c4c1caec859255e32ee8cbc2e57c"
+  },
+  "windows": {
+    "fileName": "haema-ai-thunder-test-windows-x64-20261220.zip",
+    "sha256": "ed92296e19055700127105393d842225ea42d5ea6e3cb0af08fbea8c3a6e7192"
+  }
+};
 const uiFiles = new Set([
   'index.html',
   'web-console/haema-entry.js',
   'web-console/haema-conversation-session.js',
   'web-console/haema-console.js',
+  'web-console/haema-test-host.js',
+  'web-console/haema-local-connection.mjs',
+  'web-console/local-connection-client.mjs',
+  'web-console/remembered-connection-store.mjs',
+  'web-console/haema-introduction-modal.js',
   'web-console/haema-bootstrap.mjs',
+  'web-console/haema-api-key-modal.js',
   'web-console/haema-responsive-controls.css',
+  'web-console/haema-storage-modal.js',
 ]);
 const ui = resolve(process.argv[4]);
 const git = (...args) => execFileSync('git', ['-C', ui, ...args]);
@@ -43,11 +63,19 @@ async function assemble(withUI, expected) {
       else if (withUI && uiFiles.has(name)) await writeFile(target, git('show', reviewedUI + ':' + name));
       else await copyFile(join(source, name), target);
     }
-    await builder.buildThunderPage(stage);
+    await builder.buildThunderPage(stage, withUI ? { installers: reviewedInstallers } : {});
     const isolated = join(stage, builder.TEST_DIRECTORY);
     // The published Pages archive excludes hidden files.
     await rm(join(isolated, '.nojekyll'));
     const publishedNames = names.filter(name => name !== '.nojekyll');
+    if (withUI) {
+      // The published builder predates this module. Keep its storage checks and review this single additional file.
+      const module = 'haema-connection-panel.mjs';
+      const path = 'web-console/' + module;
+      const panel = git('show', reviewedUI + ':' + path).toString('utf8');
+      await writeFile(join(isolated, path), builder.transformStorageLiterals(module, panel), { flag: 'wx' });
+      publishedNames.push(path);
+    }
     const hashes = new Map();
     async function inspect(relative) {
       for (const entry of await readdir(join(isolated, relative), { withFileTypes: true })) {

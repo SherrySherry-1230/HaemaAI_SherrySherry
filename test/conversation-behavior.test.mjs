@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-14
 import assert from 'node:assert/strict';
 import { readFile, writeFile, rename, mkdtemp, rm } from 'node:fs/promises';
@@ -5,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { createJJum, ensureEvidenceLink } from '../src/index.ts';
+import { conversationHints, createJJum, ensureEvidenceLink } from '../src/index.ts';
 import { preserveStoredV4Extensions } from '../src/adapters/preserveV4Extensions.ts';
 import {
-  conversationHints, conversationRows, conversationStage, notifyTopic, planMemoryActions, scheduleTopics,
+  conversationRows, conversationStage, notifyTopic, planMemoryActions, scheduleTopics,
 } from '../web-console/haema-conversation-session.js';
 
 const scope = { ownerId: 'fixture', hostId: 'friend' };
