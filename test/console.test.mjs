@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-21
 // @editedBy SherrySherry 2026-12-20
@@ -78,6 +79,14 @@ test('solo mode separates confirmed writes, skipped candidates and sanitized fai
   assert.match(result({ receipts: [] }).storageOutcome, /저장한 쩜 없음/);
   assert.match(result({}).storageOutcome, /미확인/);
   assert.match(result({ receipts: [{ status: 'already-applied', jjumId: 'first' }] }).storageOutcome, /저장된 쩜 1개/);
+  assert.match(result({ receipts: [{status:'applied',jjumId:'test'}], failedSummaries: 1 }).storageOutcome, /저장된 쩜 1개 · 요약 실패 1건/);
+  assert.match(app.hostMemorySummary({status:'partial',storedCount:1,failedSummaries:1}), /요약 실패 1건/);
+  assert.equal(app.processingTimes({memoryMs:2345,replyMs:100,totalMs:2445,raw:'ignored'}), '쩜 처리 2.35초 · 답변 생성 0.10초 · 전체 2.44초');
+  assert.equal(app.processingTimes({memoryMs:-12,replyMs:'untrusted'}), '');
+  for (const [reason, label] of Object.entries({LOCAL_QUEUE_LIMIT:/이 컴퓨터/,RATE_LIMITED:/해마.ai 서버/,
+      UPSTREAM_RATE_LIMITED:/연결한 AI 서비스/,UPSTREAM_QUOTA_EXCEEDED:/소진/,LIMIT_UNCLASSIFIED:/미확인/})) {
+    assert.match(app.soloFailure({ status:'failed',reason }),label);
+  }
   assert.match(app.soloFailure({ status: 'failed', reason: 'STORAGE' }), /저장/);
   assert.equal(app.soloFailure({ status: 'failed', reason: 'unknown raw response' }), '');
   assert.equal(app.soloFailure({ status: 'completed', reason: 'LIMIT' }), '');
@@ -88,7 +97,7 @@ test('selecting a saved profile uses its local reference and keeps the credentia
   const source = await readFile(new URL('../web-console/haema-api-key-modal.js', import.meta.url), 'utf8');
   const storage = new Map();
   const scope = { ownerId: 'owner', storageRoot: '/test', storageId: 'local' };
-  const masks = { first: 'abcd****wxyz', second: 'sk-proj-••••••...Js4A' };
+  const masks = { first: 'abcd****wxyz', second: 'sk-proj-••...Js4A' };
   const rows = Object.entries(masks).map(([keyId, maskedKey]) => ({ keyId, provider: 'openai', model: 'demo', baseUrl: '', maskedKey }));
   const inputs = { modalApiKey: { value: '' }, modalApiKeyHint: {}, modalApiBaseUrl: { value: '' } };
   const writes = [];
@@ -122,17 +131,19 @@ test('selecting a saved profile uses its local reference and keeps the credentia
   app.refreshApiStatus();
   assert.equal(modal.displayMaskedKey('sk-proj-synthetic-raw-value'), undefined);
   assert.equal(modal.displayMaskedKey('abcd••••••...Js4A'), undefined);
-  assert.equal(modal.displayMaskedKey('••••••'), '••••••');
+  assert.equal(modal.displayMaskedKey('••••••'), '••');
+  assert.equal(modal.displayMaskedKey('••'), '••');
+  assert.equal(modal.displayMaskedKey('sk-proj-••...Js4A'), masks.second);
   assert.equal(modal.displayMaskedKey('sk-proj-••••••...Js4A'), masks.second);
   assert.equal(modal.displayMaskedKey('abcd****wxyz'), masks.first);
   assert.equal(await modal.startEditingKey('first'), true);
-  assert.equal(inputs.modalApiKey.placeholder, '••••••...wxyz');
+  assert.equal(inputs.modalApiKey.placeholder, '••...wxyz');
   app.confirmedApiProfile.maskedKey = 'sk-p****Js4A';
   modal.refreshKeyHint();
-  assert.equal(inputs.modalApiKey.placeholder, 'sk-••••••...Js4A');
+  assert.equal(inputs.modalApiKey.placeholder, 'sk-••...Js4A');
   app.confirmedApiProfile.maskedKey = '****';
   modal.refreshKeyHint();
-  assert.equal(inputs.modalApiKey.placeholder, '••••••');
+  assert.equal(inputs.modalApiKey.placeholder, '••');
   app.refreshApiStatus();
   assert.equal(await modal.startEditingKey('second'), true);
   assert.equal(inputs.modalApiKey.placeholder, masks.second);
@@ -147,7 +158,7 @@ test('selecting a saved profile uses its local reference and keeps the credentia
     provider: 'openai', model: 'demo', baseUrl: '', savedKeyStorageId: scope.storageId, profileId: 'second',
   }]]);
   assert.doesNotMatch(modal.renderApiKeyModalContent({ apiKey: 'synthetic-value' }), /synthetic-value/);
-  assert.doesNotMatch(JSON.stringify([...storage]), /abcd|wxyz|Js4A|••••••|\*\*\*\*/);
+  assert.doesNotMatch(JSON.stringify([...storage]), /abcd|wxyz|Js4A|••|\*\*\*\*/);
 });
 
 test('an unreachable or malformed release never produces a download link', async () => {
@@ -173,12 +184,12 @@ test('only the published release and independently listed assets can provide dow
 
 const officialAssets = [
   {
-    name: 'haema-ai-windows-x64-20261224-1247.zip',
-    digest: 'sha256:6d7cda886f1eb1530b3fef2577b5153bfe970e3a0b19a48c0c0ad43f06c0fc94',
+    name: 'haema-ai-windows-x64-20261227-1050.zip',
+    digest: 'sha256:4c593b9995eb37a04167113e98ff4c589e57bfd5dab7ae2712440f106cb3f160',
   },
   {
-    name: 'haema-ai-macos-20261224-1247.zip',
-    digest: 'sha256:d34fb784e83335d54e46c7f93a56c66278e9598a2bdc972c98caa62739e18c48',
+    name: 'haema-ai-macos-20261227-1050.zip',
+    digest: 'sha256:4b83476245dabda921775bd041bcb6a7a4c5e0794cfc4e1b34ab0c1a5b5d2467',
   },
 ].map(asset => ({
   ...asset, state: 'uploaded', size: 1234,

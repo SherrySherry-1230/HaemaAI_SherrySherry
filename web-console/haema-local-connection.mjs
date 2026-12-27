@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-03
@@ -504,7 +505,7 @@ export function createConsoleConnection(options = {}) {
     }
     const stage = operation === 'settings.status' ? 'settings-status' : 'operation';
     const readRevision = operation === 'settings.status' ? ++settingsRevision : null;
-    const changesSettings = operation === 'settings.save' || operation === 'settings.clear' || operation === 'settings.ai-state';
+    const changesSettings = operation === 'settings.save' || operation === 'settings.clear' || operation === 'settings.disconnect' || operation === 'settings.ai-state';
     if (changesSettings) {
       settingsRevision++; settingsWrites++; preparedProfile = null;
       preparation = 'unknown'; needsSettingsRead = true; publish({});

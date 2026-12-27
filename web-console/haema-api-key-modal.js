@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-11-30
@@ -12,7 +13,7 @@
 // @editedBy SherrySherry 2026-11-17
 // User-selected API profiles and model settings.
 const HAEMA_API_KEY_MODAL = (() => {
-const keyPlaceholder = "••••••";
+const keyPlaceholder = "••";
 const safeMessages = new WeakMap();
 const missingConnections = new WeakSet();
 function connectionFailure(error) {
@@ -58,6 +59,8 @@ function requestLocal(operation, input = {}, settings) {
         openai: "https://api.openai.com/v1",
         anthropic: "https://api.anthropic.com",
         google: "https://generativelanguage.googleapis.com",
+        groq: "https://api.groq.com",
+        upstage: "https://api.upstage.ai/v1/solar",
         grok: "https://api.x.ai/v1",
         deepseek: "https://api.deepseek.com",
         openrouter: "https://openrouter.ai/api/v1",
@@ -214,7 +217,7 @@ function renderApiKeyModalContent(data = {}) {
     const savedProvider = data.provider || "";
     const savedModel = data.model || "";
     const savedBaseUrl = safeBaseUrl(data.baseURL) || "";
-    const displayedBaseUrl = savedBaseUrl || (isLocalProvider(savedProvider) ? getDefaultBaseUrl(savedProvider) : "");
+    const displayedBaseUrl = savedBaseUrl || getDefaultBaseUrl(savedProvider);
     const savedName = data.name || "";
 
     // 제공자 선택
@@ -222,6 +225,8 @@ function renderApiKeyModalContent(data = {}) {
         { value: "openai", label: "OpenAI" },
         { value: "anthropic", label: "Anthropic" },
         { value: "google", label: "Google Gemini" },
+        { value: "groq", label: "Groq" },
+        { value: "upstage", label: "Upstage" },
         { value: "grok", label: "Grok" },
         { value: "deepseek", label: "DeepSeek" },
         { value: "openrouter", label: "OpenRouter" },
@@ -295,12 +300,15 @@ function renderApiKeyModalContent(data = {}) {
             <strong class="form-label">현재 쩜통의 API 설정</strong>
             <div class="form-hint" id="currentApiSettings" role="status">저장된 설정 확인 중…</div>
             <button class="btn btn-primary" type="button" id="apiOnboardingNext" hidden>다음 · ③ 자기소개</button>
+            <button class="btn btn-ghost" type="button" id="apiDisconnect" hidden>API 연결 해제</button>
         </section>
-        ${apiKeyNameInput}
-        ${providerSelect}
-        ${baseUrlGroup}
-        ${apiKeyInput}
-        ${modelSelect}
+        <form id="modalApiForm" autocomplete="off" method="dialog" novalidate>
+            ${apiKeyNameInput}
+            ${providerSelect}
+            ${baseUrlGroup}
+            ${apiKeyInput}
+            ${modelSelect}
+        </form>
         <div class="form-group">
             <label class="form-label">저장된 연결 설정</label>
             <div class="saved-keys-list" id="savedKeysList">
@@ -328,7 +336,7 @@ async function renderSavedKeysList() {
         const state = savedProfileState(item);
         const stored = storedProfile(item);
         const receipt = stored?.maskedKey || (state === "active" && confirmedProfile()?.maskedKey) || browserKeyHint(item);
-        const maskedKey = state === "matching" ? "현재 서버 설정과 일치" : stored || receipt ? keyHint(receipt) + " · 저장된 키" :
+        const maskedKey = receipt ? keyHint(receipt) + " · 저장된 키" : state === "matching" ? "현재 서버 설정과 일치" :
             item.requiresKey ? "키 입력 필요" : isLocalProvider(item.provider) ? "키 없이 연결" : "";
         const isSelected = state === "active" || (!item.requiresKey && item.keyId === activeId());
         const useLabel = state === "active" ? "선택됨" : state === "matching" ? "현재 설정 유지" : "사용";
@@ -359,8 +367,8 @@ async function renderSavedKeysList() {
 function maskApiKey(key) {
     if (!key) return "";
     const prefix = key.match(/^(?:sk-proj-|sk-svcacct-|sk-ant-|sk-or-v1-|sk-|AIza|xai-|gsk_|hf_)/)?.[0] || "";
-    if (key.length <= prefix.length + 8 || !/[A-Za-z0-9._~+=\/-]{4}$/.test(key)) return "••••••";
-    return prefix + "••••••..." + key.slice(-4);
+    if (key.length <= prefix.length + 8 || !/[A-Za-z0-9._~+=\/-]{4}$/.test(key)) return keyPlaceholder;
+    return prefix + keyPlaceholder + "..." + key.slice(-4);
 }
 
 function browserKeyHint(item) {
@@ -368,12 +376,14 @@ function browserKeyHint(item) {
     return maskApiKey(item.apiKey);
 }
 
-// Keep the original receipt for read-back checks. Only render a recognized prefix and a safe suffix.
+// Older launchers used six bullets or a four-character receipt.
 function displayMaskedKey(value) {
     if (value === "") return "";
     if (typeof value !== "string") return undefined;
     if (/^(?:\*{1,8}|[^\s]{4}\*{4}[^\s]{4})$/.test(value)) return value;
-    return /^(?:••••••|(?:sk-proj-|sk-svcacct-|sk-ant-|sk-or-v1-|sk-|AIza|xai-|gsk_|hf_)?••••••\.\.\.[A-Za-z0-9._~+=\/-]{4})$/.test(value) ? value : undefined;
+    if (/^(?:••|••••••)$/.test(value)) return keyPlaceholder;
+    return /^(?:sk-proj-|sk-svcacct-|sk-ant-|sk-or-v1-|sk-|AIza|xai-|gsk_|hf_)?(?:••|••••••)\.\.\.[A-Za-z0-9._~+=\/-]{4}$/.test(value)
+        ? value.replace("••••••", keyPlaceholder) : undefined;
 }
 
 function keyHint(receipt) {
@@ -386,7 +396,7 @@ function keyHint(receipt) {
 
 function matchesKeyReceipt(key, receipt) {
     const legacy = key.length <= 8 ? "*".repeat(key.length) : key.slice(0, 4) + "****" + key.slice(-4);
-    return receipt === maskApiKey(key) || receipt === legacy;
+    return displayMaskedKey(receipt) === maskApiKey(key) || receipt === legacy;
 }
 
 // =========================================================
@@ -427,7 +437,7 @@ function readProfileStore(config, scope) {
         .map(({ keyId, provider, model, baseUrl, maskedKey }) => ({
             keyId, provider, model, baseURL: baseUrl || "", maskedKey: displayMaskedKey(maskedKey)
         }));
-    return { scope, rows, activeId: config.activeProfileId || "" };
+    return { scope, rows, activeId: config.activeProfileId || "", canDisconnect: config.profileDisconnect === true };
 }
 
 function profileStore() {
@@ -436,6 +446,7 @@ function profileStore() {
 }
 
 function activeId() {
+    if (!confirmedProfile()) return "";
     return profileStore()?.activeId || getCurrentKeyId();
 }
 
@@ -631,6 +642,64 @@ function clearActiveKeyMetadata() {
     setCurrentKeyId("");
 }
 
+function resetConnectionForm() {
+    editingKeyId = "";
+    if (!consoleRef) return;
+    consoleRef.apiKeyName = "";
+    if (consoleRef.modalMode !== "apiKey") return;
+    boundModalBodies.get(document.getElementById("modalBody"))?.cancelLookup();
+    consoleRef.modalData = { apiKey: "", name: "", provider: "", baseURL: "", model: "" };
+}
+
+async function disconnectApi() {
+    const profile = confirmedProfile();
+    if (!profile || profileActionBusy) return false;
+    if (!profileStore()?.canDisconnect) {
+        await HAEMA_DIALOG.alert("저장한 설정을 유지하며 연결을 해제하려면 쩜통 실행기를 업데이트해 주세요.", { tone: "warning" });
+        return false;
+    }
+    setProfileActionBusy(true);
+    invalidateAiConnection();
+    try {
+        const profileId = profile.profileId || verifiedActiveId() || newProfileId();
+        // A status request already in flight must not restore the previous selection.
+        consoleRef.apiStatusRequest = (consoleRef.apiStatusRequest || 0) + 1;
+        await withDeadline(new AbortController(), async signal => {
+            const response = await requestLocal("settings.disconnect", {
+                savedKeyStorageId: profile.scope.storageId, profileId, ...(!profile.profileId && { legacy: true })
+            }, { signal });
+            const body = await response.json().catch(() => null);
+            if (!response.ok || body?.success !== true || body.providerConfigured !== false) {
+                throw safeError("API 연결 해제를 확인하지 못했어요. 현재 설정을 확인해 주세요.", response.status);
+            }
+        }, "API 연결 해제 응답이 늦어지고 있어요. 현재 설정을 다시 확인해 주세요.");
+        checkProfileActionScope(profile.scope);
+        consoleRef.apiStatusRequest++;
+        consoleRef.confirmedApiProfile = null;
+        consoleRef.apiConfigured = false;
+        consoleRef.introductionAvailable = false;
+        consoleRef.apiStatusUnconfirmed = true;
+        resetConnectionForm();
+        try { clearActiveKeyMetadata(); } catch { /* The launcher owns the selection. */ }
+        consoleRef.render();
+        await consoleRef.refreshApiStatus();
+        checkProfileActionScope(profile.scope);
+        if (consoleRef.apiStatusUnconfirmed || consoleRef.apiConfigured || !profileStore()?.rows.some(row => row.keyId === profileId)) {
+            throw safeError("현재 연결 상태와 저장된 설정을 다시 확인해 주세요.");
+        }
+        consoleRef.statusText = "API 연결을 해제했어요. 저장한 설정은 다시 사용할 수 있어요.";
+        return true;
+    } catch (error) {
+        if (sameStorageScope(profile.scope, currentStorageScope())) await consoleRef.refreshApiStatus();
+        if (!await notifyConnectionFailure(error)) {
+            await HAEMA_DIALOG.alert(safeFailure(error, "API 연결 해제를 확인하지 못했어요."), { tone: "warning" });
+        }
+        return false;
+    } finally {
+        setProfileActionBusy(false);
+    }
+}
+
 // =========================================================
 // 10. 단일 키 저장
 // =========================================================
@@ -689,7 +758,7 @@ async function saveApiKeyModal() {
         try {
             const target = targetKeyId ? (await getSavedKeys()).find(item => item.keyId === targetKeyId) : serverProfile;
             const reuse = targetKeyId ? savedProfileState(target) && target.name === name :
-                !document.getElementById("modalApiKeyName")?.value.trim();
+                !document.getElementById("modalApiKeyName")?.value.trim() || serverProfile.name === name;
             if (reuse) {
                 await readBackSettings(target, targetScope);
                 keepServerSettings(target);
@@ -772,6 +841,8 @@ async function saveApiKeyModal() {
         localStorage.setItem("haema_api_configured", "true");
 
         if (consoleRef) {
+            consoleRef.apiKeyName = name;
+            if (confirmedProfile()) consoleRef.confirmedApiProfile.name = name;
             if (consoleRef.modalData === formData) consoleRef.modalData = {
                 keyId: keyItem.keyId,
                 scope: targetScope,
@@ -985,7 +1056,8 @@ async function deleteKey(keyId) {
         clearActiveKeyMetadata();
         if (consoleRef) {
             consoleRef.apiConfigured = false;
-            consoleRef.modalData = { apiKey: "", provider: "", model: "", baseURL: "", name: "" };
+            consoleRef.confirmedApiProfile = null;
+            resetConnectionForm();
         }
     }
     try {
@@ -1088,7 +1160,7 @@ function showProfileForm(target) {
         document.getElementById("modalApiKeyName").value = name;
         document.getElementById("modalApiKey").value = "";
         document.getElementById("modalApiProvider").value = target.provider || "";
-        document.getElementById("modalApiBaseUrl").value = baseURL || "";
+        document.getElementById("modalApiBaseUrl").value = baseURL || getDefaultBaseUrl(target.provider);
         document.getElementById("modalApiModel").dataset.selectedModel = target.model || "";
         void bindEvents();
     }
@@ -1247,6 +1319,8 @@ async function bindEvents() {
     if (!providerSelect || !modelControl || !modelSelect || !apiKeyInput || !baseUrlInput) {
         return;
     }
+    // Saving is explicit. Native form submission must never carry credentials.
+    apiKeyInput.form?.addEventListener("submit", event => event.preventDefault());
     let manualModel = modelSelect.tagName === "INPUT";
     const scope = currentStorageScope();
     function confirmedMode() {
@@ -1363,9 +1437,11 @@ async function bindEvents() {
 
     function resetOptions() {
         if (manualModel) return;
-        modelSelect.dataset.selectedModel = modelSelect.value || modelSelect.dataset.selectedModel || "";
+        const selected = modelSelect.value || modelSelect.dataset.selectedModel || "";
+        modelSelect.dataset.selectedModel = selected;
         modelSelect.replaceChildren(new Option("모델을 선택하세요", ""));
-        modelSelect.hidden = true;
+        if (selected) modelSelect.append(new Option(selected, selected, false, true));
+        modelSelect.hidden = !selected;
     }
 
     function selectionHint() {
@@ -1413,12 +1489,18 @@ async function bindEvents() {
                 options.append(new Option(typeof model.name === "string" && model.name.trim() || id, id));
             }
             if (!listedModels.size) throw safeError("사용 가능한 모델이 없어요. 제공자와 키의 모델 권한을 확인한 뒤 다시 조회해 주세요.");
-            modelSelect.append(options);
             const selected = modelSelect.dataset.selectedModel;
-            modelSelect.value = listedModels.has(selected) ? selected : "";
+            modelSelect.replaceChildren(new Option("모델을 선택하세요", ""), options);
+            if (selected && !listedModels.has(selected)) {
+                const missing = new Option(selected, selected);
+                missing.disabled = true;
+                modelSelect.append(missing);
+            }
+            modelSelect.value = selected;
             modelSelect.hidden = false;
             modelState = "ready";
-            connectionStatus.textContent = selectionHint();
+            connectionStatus.textContent = selected && !listedModels.has(selected)
+                ? "저장된 모델을 현재 목록에서 찾지 못했어요. 다른 모델을 선택해 주세요." : selectionHint();
         } catch (error) {
             if (!current()) return;
             modelState = "failed";
@@ -1435,7 +1517,7 @@ async function bindEvents() {
         cancelLookup();
         const snapshot = connectionSnapshot();
         const discover = canDiscover(snapshot);
-        modelGroup.hidden = !discover || !isReady();
+        modelGroup.hidden = !isReady() || (!discover && !modelSelect.dataset.selectedModel && !modelSelect.value);
         resetOptions();
         if (!isReady()) {
             syncControls();
@@ -1445,7 +1527,7 @@ async function bindEvents() {
         else if (safeBaseUrl(snapshot.baseUrl) === null) connectionStatus.textContent = baseUrlNotice;
         else if (!discover) connectionStatus.textContent = "API 키를 입력하면 모델을 고를 수 있어요.";
         else if (manualModel) connectionStatus.textContent = selectionHint();
-        else if (intent === "input") connectionStatus.textContent = "키 입력을 마치면 ‘모델 다시 조회’를 눌러 주세요.";
+        else if (snapshot.apiKey && intent !== "now") connectionStatus.textContent = "키 입력을 마치면 ‘모델 다시 조회’를 눌러 주세요.";
         else {
             const version = modelRequestVersion;
             if (intent === "now") return void refreshModelOptions(version, snapshot);
@@ -1464,7 +1546,7 @@ async function bindEvents() {
         scheduleModelRefresh();
     });
     apiKeyInput.addEventListener("input", () => {
-        scheduleModelRefresh(apiKeyInput.value.trim() ? "input" : "auto");
+        scheduleModelRefresh();
         refreshKeyHint();
     });
     apiKeyInput.addEventListener("change", () => scheduleModelRefresh());
@@ -1494,6 +1576,8 @@ async function bindEvents() {
     });
 
     const next = document.getElementById("apiOnboardingNext");
+    const disconnect = document.getElementById("apiDisconnect");
+    disconnect.addEventListener("click", disconnectApi);
     const currentSettings = document.getElementById("currentApiSettings");
     let formEdited = !!editingKeyId;
     let hydratedProfile = null;
@@ -1518,10 +1602,11 @@ async function bindEvents() {
             summary = ["설정 저장됨", profile.provider, profile.model, keyLabel,
                 verified ? "AI 연결 확인됨" : "AI 응답 확인 전"].join(" · ");
             if (!formEdited && (!sameConnection(profile, hydratedProfile) || profile.maskedKey !== hydratedProfile?.maskedKey ||
-                profile.profileId !== hydratedProfile?.profileId)) {
+                profile.profileId !== hydratedProfile?.profileId || profile.name !== hydratedProfile?.name)) {
                 hydratedProfile = profile;
+                document.getElementById("modalApiKeyName").value = profile.name || "";
                 providerSelect.value = profile.provider;
-                baseUrlInput.value = profile.baseURL || "";
+                baseUrlInput.value = profile.baseURL || getDefaultBaseUrl(profile.provider);
                 previousBaseUrl = baseUrlInput.value;
                 modelSelect.value = profile.model;
                 modelSelect.dataset.selectedModel = profile.model;
@@ -1532,6 +1617,8 @@ async function bindEvents() {
         if (currentSettings.textContent !== summary) currentSettings.textContent = summary;
         next.hidden = !profile || unsavedEdits || unconfirmedWrite || !!editingKeyId && !savedProfileState(draft);
         next.disabled = !profile || profileActionBusy;
+        disconnect.hidden = !profile;
+        disconnect.disabled = profileActionBusy || unconfirmedWrite;
         for (const button of modalBody.querySelectorAll("#savedKeysList button")) {
             button.disabled = profileActionBusy || !available || unconfirmedWrite;
         }
@@ -1618,6 +1705,8 @@ return {
     hasVerifiedReply: () => isCurrentAiConnection(verifiedAiConnection),
     confirmAiConnection,
     invalidateAiConnection,
+    resetConnectionForm,
+    disconnectApi,
     savedProfileState,
     renderApiKeyModalContent,
     refreshKeyHint,

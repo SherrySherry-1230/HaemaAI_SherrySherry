@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-21
 // @editedBy SherrySherry 2026-12-20
@@ -759,9 +760,15 @@ HAEMA_CONSOLE.renderScheduleCalendar = function(host) {
         '<p>' + this.escapeHtml(host.calendarError || labels[state]) + '</p>' + actions + keepDraft + notice + '</div></div></section>';
 };
 
+HAEMA_CONSOLE.processingTimes = function(timing) {
+    const stages = { assessmentMs: '입력 확인', memoryMs: '쩜 처리', replyMs: '답변 생성', totalMs: '전체' };
+    return Object.keys(stages).filter(key => Number.isSafeInteger(timing?.[key]) && timing[key] >= 0)
+        .map(key => stages[key] + ' ' + (timing[key] / 1000).toFixed(2) + '초').join(' · ');
+};
+
 HAEMA_CONSOLE.hostMemorySummary = function(memory) {
     if (!memory) return '';
-    if (memory.status === 'failed') return '이번 메시지의 쩜을 저장하지 못했어요.';
+    if (memory.status === 'failed') return '이번 메시지의 쩜을 저장하지 못했어요.' + (memory.reason ? ' ' + memory.reason : '');
     const count = value => Number.isSafeInteger(value) && value >= 0;
     const parts = [];
     if (count(memory.createdCount) && count(memory.updatedCount) &&
@@ -816,14 +823,16 @@ HAEMA_CONSOLE.renderTestHostHistory = function() {
         const memory = outcome ? '<p class="message-meta">' + this.escapeHtml(outcome) + '</p>' : '';
         if (turn.role === 'status') {
             return '<p class="message-meta" role="status">' + this.escapeHtml(turn.content) + '</p>' +
-                (memory || '<p class="message-meta">이번 메시지의 쩜 저장 결과 미확인</p>') + diagnostic(turn.diagnostic);
+                (memory || '<p class="message-meta">이번 메시지의 쩜 저장 결과 미확인</p>') +
+                diagnostic([turn.diagnostic, this.processingTimes(record?.timing)].filter(Boolean).join(' · '));
         }
         const user = turn.role === 'user';
         const waiting = turn.queued ? '<p class="message-meta">' + (host.queuePaused ? '전송 보류' :
             host.collectTurns && !host.sending ? '이어 쓰기 대기' : '전송 대기') + '</p>' : '';
         return '<div class="message-row ' + (user ? 'user' : 'test-host-reply') + '" role="group" aria-label="' +
             (user ? '사용자' : '호스트') + '" data-test-host-role="' + (user ? 'user' : 'assistant') +
-            '"><div class="message-stack"><div class="message-bubble">' + this.escapeHtml(turn.content) + (user && !turn.continued ? this.submittedRecall(turn.turnId) : '') + '</div>' + waiting + memory + '</div></div>';
+            '"><div class="message-stack"><div class="message-bubble">' + this.escapeHtml(turn.content) + (user && !turn.continued ? this.submittedRecall(turn.turnId) : '') + '</div>' + waiting + memory +
+            diagnostic(this.processingTimes(record?.timing)) + '</div></div>';
     }).join('') + diagnostic(globalThis.HAEMA_TEST_HOST.pendingDiagnostic?.()) + this.renderScheduleCalendar(host) + (host.status ? '<p class="message-meta" role="status">' + this.escapeHtml(host.status) + '</p>' : '') +
         (host.memoryNotice ? '<p class="message-meta" role="status">' + this.escapeHtml(host.memoryNotice) + '</p>' : '');
 };
@@ -981,8 +990,14 @@ HAEMA_CONSOLE.soloFailure = function(processing) {
         INVALID_RESULT: 'AI가 보낸 쩜 데이터의 형식을 확인할 수 없어요.',
         CONNECTION: '내 컴퓨터와의 연결을 다시 확인해 주세요.',
         MODEL_KEY: 'AI 서비스 인증을 확인해 주세요.',
-        LIMIT: 'AI 서비스의 사용 한도나 요청 횟수를 확인해 주세요.',
-        TIMEOUT: '응답 대기 시간이 끝났어요.',
+        LOCAL_QUEUE_LIMIT: '이 컴퓨터에서 처리 대기 중인 요청이 너무 많아요. (429)',
+        RATE_LIMITED: '해마.ai 서버의 요청 제한에 걸렸어요. (429)',
+        UPSTREAM_RATE_LIMITED: '연결한 AI 서비스의 요청 제한에 걸렸어요. (429)',
+        UPSTREAM_QUOTA_EXCEEDED: '연결한 AI 서비스의 사용 가능량을 소진했어요. (429)',
+        LIMIT_UNCLASSIFIED: '요청이 제한됐어요. 어느 서비스에서 제한했는지는 미확인이에요. (429)',
+        LIMIT: '요청이 제한됐어요. 제한 위치는 미확인이에요. (429)',
+        TIMEOUT: '서버 응답 대기 시간이 끝났어요.',
+        TOO_LARGE: '요청 크기가 처리 한도를 넘었어요.',
         SERVICE: '서버에서 요청을 처리하지 못했어요.',
         REJECTED: '서버가 요청을 거절했어요.',
         UNCONFIRMED: '실패 원인을 확인하지 못했어요.'
@@ -1002,6 +1017,10 @@ HAEMA_CONSOLE.soloResult = function(message, entry) {
         ? this.hostMemorySummary(storage).replace(/^전체 · /, '') :
         savedIds.length ? '저장된 쩜 ' + savedIds.length + '개' :
         Array.isArray(result?.receipts) && receipts.length === 0 ? '이번 입력에서 저장한 쩜 없음' : '저장 수 미확인';
+    if (!Number.isSafeInteger(storage?.storedCount) && !Number.isSafeInteger(storage?.createdCount) &&
+        Number.isSafeInteger(result?.failedSummaries) && result.failedSummaries > 0) {
+        outcome += ' · 요약 실패 ' + result.failedSummaries + '건';
+    }
     if (Number.isSafeInteger(result?.heldNames) && result.heldNames > 0) {
         outcome += ' · 이름 확인이 필요한 쩜 ' + result.heldNames + '개 보류';
     }
@@ -1861,6 +1880,9 @@ HAEMA_CONSOLE.refreshApiStatus = async function() {
         else this.selfReviewRequest = null;
         this.apiModelCatalogue = config.modelCatalogue === true;
         this.apiProfileStore = HAEMA_API_KEY_MODAL.readProfileStore?.(config, scope);
+        if (this.apiConfigured && (config.providerConfigured ?? config.configured) === false) {
+            HAEMA_API_KEY_MODAL.resetConnectionForm?.();
+        }
         this.apiConfigured = (config.providerConfigured ?? config.configured) === true;
         this.confirmedApiProfile = this.apiConfigured && this.isStorageReady() && !this.storageStatusUnconfirmed && this.hasStorageId(scope) &&
             typeof config.provider === 'string' && typeof config.model === 'string'
@@ -1869,13 +1891,15 @@ HAEMA_CONSOLE.refreshApiStatus = async function() {
             : null;
         this.introductionAvailable = config.introductionAvailable === undefined
             ? HAEMA_LOCAL_CONNECTION.status().aiReady === true : config.introductionAvailable === true;
-        this.apiKeyName = config.provider || '';
+        this.apiKeyName = this.apiConfigured ? config.provider || '' : '';
         if (this.apiConfigured) {
             try {
                 const profiles = await HAEMA_API_KEY_MODAL.getSavedKeys();
                 if (!stillCurrent()) return;
                 const active = profiles.find(item => HAEMA_API_KEY_MODAL.savedProfileState?.(item) === 'active');
-                this.apiKeyName = active?.name || active?.keyName || config.provider || '';
+                const name = active?.name || active?.keyName || '';
+                this.apiKeyName = name || config.provider || '';
+                if (this.confirmedApiProfile) this.confirmedApiProfile.name = name;
                 localStorage.setItem('haema_api_provider', config.provider || '');
                 localStorage.setItem('haema_api_model', config.model || '');
                 localStorage.setItem('haema_api_base_url', HAEMA_API_KEY_MODAL.safeBaseUrl(config.baseUrl) || '');
@@ -1884,6 +1908,8 @@ HAEMA_CONSOLE.refreshApiStatus = async function() {
     } catch {
         if (!stillCurrent()) return;
         this.confirmedApiProfile = null;
+        this.apiProfileStore = null;
+        this.apiKeyName = '';
         this.apiStatusUnconfirmed = true;
         this.apiConfigured = false;
         this.apiModelCatalogue = false;
@@ -2288,6 +2314,7 @@ HAEMA_CONSOLE.receiveIncrementalState = function(controller, state) {
             retryProcessing: submissions.at(-1)?.inputId === entry.input.inputId && entry.processing?.status === 'failed' &&
                 entry.processing.reason !== 'PREVIOUS_ATTEMPT' &&
                 !state.entries.some(item => item.delivery !== 'accepted') && (!entry.retry || entry.retry.delivery === 'accepted'),
+            timing: this.processingTimes(entry.processing),
             error: entry.error?.message || this.soloFailure(entry.processing), storageOutcome: '',
             acknowledged: entry.delivery === 'accepted', failed: false });
         latest = null;
@@ -3258,7 +3285,9 @@ HAEMA_CONSOLE.renderHaemaHistory = function() {
                 const retryProcessing = item.retryProcessing ? '<button class="conversation-retry" type="button" data-incremental-retry-processing="' + this.escapeHtml(item.inputId) + '">기억 처리 다시 시도</button>' : '';
                 const usage = typeof HAEMA_TOKEN_METER !== 'undefined' ? HAEMA_TOKEN_METER.badge(this.getTokenUsageStore()?.turn(item.scope, item.conversationId, item.inputId)) : '';
                 return '<div class="message-row user"><div class="message-stack">' + timestamp + '<div class="message-bubble">' + (usage ? '<span class="message-meta">' + usage + '</span>' : '') +
-                    this.escapeHtml(item.text) + '<span class="message-meta">' + this.escapeHtml(item.error || notice) + '</span>' + (item.storageOutcome ? '<span class="message-meta">' + this.escapeHtml(item.storageOutcome) + '</span>' : '') + this.submittedRecall(item.inputId) + retry + retryProcessing + '</div></div></div>';
+                    this.escapeHtml(item.text) + '<span class="message-meta">' + this.escapeHtml(item.error || notice) + '</span>' + (item.storageOutcome ? '<span class="message-meta">' + this.escapeHtml(item.storageOutcome) + '</span>' : '') +
+                    (item.timing ? '<details class="message-meta host-diagnostic"><summary>처리 진단</summary><code>' + this.escapeHtml(item.timing) + '</code></details>' : '') +
+                    this.submittedRecall(item.inputId) + retry + retryProcessing + '</div></div></div>';
             }
             const retry = item.failed && !item.acknowledged && item.request ? '<button class="conversation-retry" type="button" data-retry-utterance="' + this.escapeHtml(item.request.turns[0].utteranceId) + '"' + (this.sending ? ' disabled' : '') + '>다시 보내기</button>' : '';
             return '<div class="message-row user"><div class="message-stack">' + timestamp + '<div class="message-bubble' + (item.failed ? ' message-error' : '') + '">' + this.escapeHtml(item.text) + (item.failed || item.notice ? '<span class="message-meta">' + this.escapeHtml(item.error || item.notice || '') + '</span>' : '') + retry + '</div></div></div>';
@@ -3694,6 +3723,8 @@ HAEMA_CONSOLE.mount = async function() {
             (state.connection === 'disconnected' && !state.firstFailure &&
                 (!state.remembered || state.noticeCode === 'CONNECTION_CLOSED')))) {
             // A forgotten, rejected or replaced binding no longer identifies the visible store.
+            HAEMA_API_KEY_MODAL.resetConnectionForm?.();
+            this.apiProfileStore = null;
             this.storageIdentity = null;
             this.allJJums = [];
             this.memoryListStatus = 'unread';
@@ -3707,6 +3738,8 @@ HAEMA_CONSOLE.mount = async function() {
             HAEMA_API_KEY_MODAL.invalidateAiConnection();
             this.storageConnected = false;
             this.confirmedApiProfile = null;
+            this.apiKeyName = '';
+            this.apiProfileStore = null;
             this.apiConfigured = false;
             this.apiModelCatalogue = false;
             this.introductionAvailable = false;

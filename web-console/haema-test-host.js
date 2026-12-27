@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-21
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-11-30
@@ -31,6 +32,23 @@ window.HAEMA_TEST_HOST = (() => {
     const scopeFields = ['storageId', 'ownerId', 'hostId', 'conversationId'];
     const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
     const errors = {
+        LOCAL_QUEUE_LIMIT: '이 컴퓨터에서 처리 대기 중인 요청이 너무 많아요. (429)',
+        RATE_LIMITED: '해마.ai 서버의 요청 제한에 걸렸어요. (429)',
+        UPSTREAM_RATE_LIMITED: '연결한 AI 서비스의 요청 제한에 걸렸어요. (429)',
+        UPSTREAM_QUOTA_EXCEEDED: '연결한 AI 서비스의 사용 가능량을 소진했어요. (429)',
+        LIMIT_UNCLASSIFIED: '요청이 제한됐어요. 어느 서비스에서 제한했는지는 미확인이에요. (429)',
+        LIMIT: '요청이 제한됐어요. 제한 위치는 미확인이에요. (429)',
+        TIMEOUT: '서버 응답 대기 시간이 끝났어요.',
+        TOO_LARGE: '요청 크기가 처리 한도를 넘었어요.',
+        PREVIOUS_ATTEMPT: '이전 요청의 처리 여부가 불확실해 중복 요청을 막았어요.',
+        STORAGE: '쩜통에 저장하는 중 문제가 생겼어요.',
+        EVIDENCE: '쩜의 근거나 연결 관계를 확인하지 못했어요.',
+        INVALID_RESULT: 'AI가 반환한 쩜의 형식을 확인하지 못했어요.',
+        CONNECTION: '이 컴퓨터와의 연결을 확인해 주세요.',
+        MODEL_KEY: 'AI 서비스의 인증을 확인하지 못했어요.',
+        SERVICE: '서버에서 요청을 처리하지 못했어요.',
+        REJECTED: '서버가 요청을 거절했어요.',
+        UNCONFIRMED: '실패 원인을 확인하지 못했어요.',
         HOST_RESPONSE_INVALID: '호스트 응답 형식을 확인하지 못했어요. 대화 상태 확인으로 다시 확인해 주세요.',
         HOST_HTTP_NOT_FOUND: '호스트 연결 기능을 찾지 못했어요. 실행 프로그램을 확인한 뒤 대화 상태 확인을 눌러 주세요.',
         SESSION_UNAVAILABLE: '실행기에서 현재 세션을 확인하지 못했어요. 대화 상태 확인을 눌러 주세요.',
@@ -110,7 +128,9 @@ window.HAEMA_TEST_HOST = (() => {
         let result;
         try { result = await response.json(); } catch { throw fail('HOST_RESPONSE_INVALID'); }
         if (!object(result)) throw fail('HOST_RESPONSE_INVALID');
-        if (!response.ok || result.success !== true) throw fail(response.status === 404 ? 'HOST_HTTP_NOT_FOUND' : result.error?.code || result.code);
+        if (!response.ok || result.success !== true) throw fail(response.status === 404 ? 'HOST_HTTP_NOT_FOUND' :
+            response.status === 429 && knownCode(result.error?.code || result.code) === 'UNKNOWN' ? 'LIMIT_UNCLASSIFIED' :
+            result.error?.code || result.code);
         if (response.status !== 200 && !(allowAccepted && response.status === 202)) throw fail('HOST_RESPONSE_INVALID');
         Object.defineProperty(result, httpStatus, { value: response.status });
         return result;
@@ -182,9 +202,16 @@ window.HAEMA_TEST_HOST = (() => {
         const label = { saved: '저장 완료', partial: '일부 처리 미완료', needs_information: '추가 정보 필요', no_candidates: '후보 없음' }[outcome.status];
         return `v5 쩜 · ${label} · 저장 ${outcome.savedCount}개 · 정보 보완 대기 ${outcome.pendingCount}개`;
     }
+    function readTiming(value) {
+        if (!object(value)) return {};
+        return Object.fromEntries(['memoryMs', 'replyMs', 'totalMs']
+            .filter(key => Number.isSafeInteger(value[key]) && value[key] >= 0)
+            .map(key => [key, value[key]]));
+    }
     function readMemoryOutcome(memory) {
         if (!object(memory)) return null;
-        if (memory.status === 'failed' && memory.success === false && memory.storedCount === 0) return { status: 'failed', storedCount: 0 };
+        if (memory.status === 'failed' && memory.success === false && memory.storedCount === 0) return { status: 'failed', storedCount: 0,
+            ...(['INVALID_RESULT', 'EVIDENCE'].includes(memory.reason) ? { reason: message(memory.reason) } : {}) };
         const result = {};
         const v5 = readV5Outcome(memory.v5);
         if (v5) result.v5 = v5;
@@ -213,7 +240,9 @@ window.HAEMA_TEST_HOST = (() => {
         if (generic(code) && session.scope.hostId === 'friend' && !session.friendTurns) {
             return '메시지는 쩜통에 남아 있어요. 이 실행기에서는 답변이 멈춘 단계를 확인할 수 없어요. 새 실행기로 연결해 주세요.';
         }
-        return '메시지 접수 완료 · AI 답변 없음. ' + (generic(code)
+        const stage = Number.isSafeInteger(turn.timing.replyMs) ? '답변 생성' :
+            Number.isSafeInteger(turn.timing.memoryMs) ? '쩜 처리' : '';
+        return '메시지 접수 완료 · AI 답변 없음. ' + (stage ? stage + ' 단계 · ' : '') + (generic(code)
             ? '메시지는 쩜통에 남아 있어요. 대화 상태 확인을 누르면 다시 보내지 않고 연결과 기록을 확인해요.' : message(code));
     }
     function accept(session, result) {
@@ -230,7 +259,7 @@ window.HAEMA_TEST_HOST = (() => {
         }
         session.memoryProgress = Array.isArray(result.memoryProgress) ? result.memoryProgress : null;
         session.records = result.turns.map(turn => ({ turnId: turn.turnId, text: turn.text, state: turn.state,
-            memory: readMemoryOutcome(turn.memory),
+            memory: readMemoryOutcome(turn.memory), timing: readTiming(turn.timing),
             ...(turn.timeZone === undefined ? {} : { timeZone: turn.timeZone }),
             ...(turn.state === 'complete' ? { reply: { text: turn.reply.text, usage: turn.reply.usage } } : {}),
             ...(turn.error ? { error: { code: knownCode(turn.error.code) } } : {}), ...(turn.calendar ? { calendar: turn.calendar } : {}) }));

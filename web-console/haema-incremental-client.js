@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-21
 // @editedBy YAONG1230 2026-10-22
@@ -107,6 +108,14 @@
         return matchesInput(record, input, action === 'submit' && payload.accepted);
     }
     const serverErrors = {
+        LOCAL_QUEUE_LIMIT: [429, '입력 확인 단계 · 이 컴퓨터에서 처리 대기 중인 요청이 너무 많아요. (429)'],
+        RATE_LIMITED: [429, '입력 확인 단계 · 해마.ai 서버의 요청 제한에 걸렸어요. (429)'],
+        UPSTREAM_RATE_LIMITED: [429, '입력 확인 단계 · 연결한 AI 서비스의 요청 제한에 걸렸어요. (429)'],
+        UPSTREAM_QUOTA_EXCEEDED: [429, '입력 확인 단계 · 연결한 AI 서비스의 사용 가능량을 소진했어요. (429)'],
+        LIMIT_UNCLASSIFIED: [429, '입력 확인 단계 · 요청이 제한됐어요. 어느 서비스에서 제한했는지는 미확인이에요. (429)'],
+        LIMIT: [429, '입력 확인 단계 · 요청이 제한됐어요. 제한 위치는 미확인이에요. (429)'],
+        TIMEOUT: [408, '입력 확인 단계 · 서버 응답 대기 시간이 끝났어요.'],
+        TOO_LARGE: [413, '입력 확인 단계 · 요청 크기가 처리 한도를 넘었어요.'],
         INVALID_INCREMENTAL_INPUT: [400, '입력 형식을 확인하지 못했어요. 보관한 입력은 유지했어요.'],
         INPUT_CONFLICT: [409, '입력 순서나 내용이 서버 기록과 달라요. 현재 세션을 다시 확인해 주세요.'],
         SESSION_REQUIRED: [409, '기존 입력 세션을 확인하지 못했어요. 보관한 입력은 유지했어요.'],
