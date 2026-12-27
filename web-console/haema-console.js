@@ -839,7 +839,8 @@ HAEMA_CONSOLE.renderTestHostHistory = function() {
     const diagnostic = text => text ? '<details class="message-meta host-diagnostic"><summary>처리 진단</summary><code>' +
         this.escapeHtml(text) + '</code></details>' : '';
     return turns.map(turn => {
-        const record = turn.role === 'user' ? null : byId.get(turn.turnId);
+        const target = byId.get(turn.turnId);
+        const record = turn.continued || (turn.role === 'user' && target?.state !== 'listened') ? null : target;
         let outcome = this.hostMemorySummary(record?.memory);
         if (!outcome && record && record === lastTerminal && record.state === 'complete') {
             outcome = '이 답변의 쩜 저장 결과를 실행 프로그램에서 받지 못했어요.';

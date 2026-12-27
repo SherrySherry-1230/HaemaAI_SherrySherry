@@ -255,7 +255,7 @@ window.HAEMA_TEST_HOST = (() => {
     }
     function accept(session, result) {
         if (!scopeFields.every(key => result[key] === session.scope[key]) || !Array.isArray(result.turns) ||
-            !result.turns.every(turn => object(turn) && valid(turn.turnId) && typeof turn.text === 'string' && ['pending', 'complete', 'failed'].includes(turn.state) &&
+            !result.turns.every(turn => object(turn) && valid(turn.turnId) && typeof turn.text === 'string' && (['pending', 'complete', 'failed'].includes(turn.state) || (session.scope.hostId === 'friend' && turn.state === 'listened')) &&
                 (turn.state !== 'complete' || typeof turn.reply?.text === 'string')) ||
             new Set(result.turns.map(turn => turn.turnId)).size !== result.turns.length) throw Object.assign(new Error('invalid host response'), { code: 'HOST_RESPONSE_INVALID' });
         const pendingTurn = session.pending && result.turns.find(turn => turn.turnId === session.pending.turnId);
@@ -265,14 +265,26 @@ window.HAEMA_TEST_HOST = (() => {
         if (session.queue.some(item => result.turns.some(turn => turn.turnId === item.turnId))) {
             throw Object.assign(new Error('queue conflict'), { code: 'HOST_RESPONSE_INVALID' });
         }
+        if (session.scope.hostId === 'friend') {
+            for (const turn of result.turns) {
+                if (Array.isArray(turn.fragments) && turn.fragments.length <= 24 && turn.fragments.every(x => typeof x?.text === 'string') &&
+                    turn.fragments.map(x => x.text).join('\n') === turn.text) {
+                    session.groups.set(turn.turnId, turn.fragments.map(x => x.text.length));
+                }
+            }
+        }
         session.memoryProgress = Array.isArray(result.memoryProgress) ? result.memoryProgress : null;
         session.records = result.turns.map(turn => ({ turnId: turn.turnId, text: turn.text, state: turn.state,
             memory: readMemoryOutcome(turn.memory), timing: readTiming(turn.timing),
             ...(turn.timeZone === undefined ? {} : { timeZone: turn.timeZone }),
-            ...(turn.state === 'complete' ? { reply: { text: turn.reply.text, usage: turn.reply.usage } } : {}),
+            ...(turn.state === 'complete' ? { reply: { text: turn.reply.text, usage: turn.reply.usage,
+                ...(Array.isArray(turn.reply.parts) && turn.reply.parts.every(validPart => typeof validPart === 'string') &&
+                    turn.reply.parts.join('\n\n') === turn.reply.text ? { parts: turn.reply.parts } : {}) } } : {}),
             ...(turn.error ? { error: { code: knownCode(turn.error.code) } } : {}), ...(turn.calendar ? { calendar: turn.calendar } : {}) }));
         session.turns = session.records.flatMap(turn => [{ role: 'user', content: turn.text, turnId: turn.turnId },
-            ...(turn.state === 'complete' && turn.reply.text ? [{ role: 'assistant', content: turn.reply.text, turnId: turn.turnId }] : []),
+            ...(turn.state === 'complete' && turn.reply.text ? (turn.reply.parts || [turn.reply.text]).map((content, i, pieces) => ({
+                role: 'assistant', content, turnId: turn.turnId, continued: i < pieces.length - 1
+            })) : []),
             ...(turn.state === 'failed' ? [{ role: 'status', turnId: turn.turnId,
                 content: failureMessage(session, turn), diagnostic: deliveryInfo(session, turn.turnId, turn.error?.code ?? 'UNKNOWN') }] : [])]);
         for (const turn of result.turns) {
@@ -361,6 +373,7 @@ window.HAEMA_TEST_HOST = (() => {
             }
             session.inputSnapshots = result.inputSnapshots === true;
             session.friendTurns = hostId === 'friend' && result.friendTurns === true;
+            session.friendDialogue = hostId === 'friend' && result.friendDialogue === true;
             session.collectTurns = hostId === 'friend' && (session.friendTurns || session.inputSnapshots);
             session.hostReady = true;
             session.readinessNotice = '';
@@ -422,6 +435,7 @@ window.HAEMA_TEST_HOST = (() => {
         const session = active;
         if (session?.scope?.hostId !== 'friend' || !scope ||
             !globalThis.HAEMA_CONVERSATION_SESSION.sameScope(session.storageScope, scope)) return reset();
+        cancelNext(session);
         finishObservation(session, 'closed');
         active = null;
         notify = null;
@@ -475,9 +489,18 @@ window.HAEMA_TEST_HOST = (() => {
         if (!session.inputSnapshots || !session.hostReady || !app?.isStorageReady?.() ||
             connection?.connection !== 'connected' || !connection.aiReady || !session.scope ||
             current?.storageId !== session.scope.storageId || current?.ownerId !== session.scope.ownerId) return;
+        const sent = session.friendDialogue && sample.state === 'submitted' ? session.queue.at(-1) : null;
         observer.inFlight = true;
         request('host.input.snapshot', { ...session.scope, ...sample })
             .then(result => {
+                if (sent && session === active && session.queue.at(-1) === sent && sent.text === sample.text &&
+                    result.inputId === sample.inputId && result.revision === sample.revision &&
+                    scopeFields.every(key => result[key] === session.scope[key]) &&
+                    ['wait', 'ready', 'uncertain', 'listen'].includes(result.pace)) {
+                    session.pace = { last: sent, value: result.pace };
+                    // A late hint must not restart a timer or dispatch an older group.
+                    if (!session.sending && !session.refreshing && !session.queuePaused) void drain(session);
+                }
                 if (session !== active || session.observer !== observer || observer.inputId !== sample.inputId ||
                     observer.text !== sample.text || result.inputId !== sample.inputId || result.revision !== sample.revision ||
                     result.storageId !== session.scope.storageId || result.ownerId !== session.scope.ownerId ||
@@ -595,10 +618,13 @@ window.HAEMA_TEST_HOST = (() => {
         session.submitting = true; session.sending = true; session.status = '메시지를 보내고 있어요.'; changed(session);
         try {
             const { turnId, text, timeZone } = session.pending;
-            const payload = { ...session.scope, turnId, text, ...(timeZone === undefined ? {} : { timeZone }) };
+            const { fragments, listenOnly } = session.pending;
+            const payload = { ...session.scope, turnId, text, ...(timeZone === undefined ? {} : { timeZone }),
+                ...(session.friendDialogue && fragments ? { fragments, ...(listenOnly ? { listenOnly: true } : {}) } : {}) };
             const result = await request('host.conversation.send', payload, true);
             delivery.status = result[httpStatus];
             accept(session, result);
+            scheduleNext(session, result.continuation);
             schedulePoll(session);
             return true;
         } catch (error) {
@@ -618,6 +644,7 @@ window.HAEMA_TEST_HOST = (() => {
     }
     function pauseQueue(session) {
         if (!session) return;
+        cancelNext(session);
         clearTimeout(session.friendTimer);
         if (session.queue?.length) session.queuePaused = true;
     }
@@ -633,24 +660,82 @@ window.HAEMA_TEST_HOST = (() => {
         });
         return parts.join('\n') === text ? parts : [text];
     }
+    // These limits govern local presentation. Draft snapshots never trigger a reply.
+    function cancelNext(session) {
+        clearTimeout(session.nextTimer);
+        session.nextPart = null;
+    }
+    function scheduleNext(session, cursor) {
+        cancelNext(session);
+        if (!cursor || !session.friendDialogue || session !== active || session.queue.length ||
+            !valid(cursor.cursor) || cursor.turnId !== session.records.at(-1)?.turnId) return;
+        const parts = session.records.at(-1)?.reply;
+        const shown = parts?.parts?.at(-1) || parts?.text || '';
+        session.nextPart = cursor;
+        const wait = Math.min(3200, 850 + Array.from(shown).length * 38);
+        const show = async () => {
+            if (session.nextPart !== cursor || session !== active || session.queue.length || session.pending ||
+                session.queuePaused || !session.ready || session.records.at(-1)?.turnId !== cursor.turnId ||
+                !canSend(session)) return cancelNext(session);
+            if (session.observer?.composing || (session.draft && Date.now() - session.observer?.at < 3500) || session.refreshing) {
+                session.nextTimer = setTimeout(show, 400);
+                return;
+            }
+            session.continuing = true;
+            try {
+                const result = await request('host.conversation.continue', {
+                    ...session.scope, turnId: cursor.turnId, cursor: cursor.cursor
+                });
+                // A new submission may already be queued while the device confirms this piece.
+                if (session === active && session.records.at(-1)?.turnId === cursor.turnId) {
+                    accept(session, result);
+                    if (session.nextPart === cursor) scheduleNext(session, result.continuation);
+                }
+            } catch {
+                cancelNext(session);
+                if (session === active && !session.queue.length) await refresh(session, false);
+            } finally {
+                session.continuing = false;
+                changed(session);
+                void drain(session);
+            }
+        };
+        session.nextTimer = setTimeout(show, wait);
+    }
+    function pauseRequested(text) {
+        return /(?:^|[\s,.!])(?:잠깐만|기다려\s*줘|아직\s*말\s*안\s*끝났어|(?:아직\s*)?(?:대답|답장|말)\s*하지\s*마(?:세요|요)?|일단\s*듣기만\s*해(?:줘)?)[.!,~ㅋㅎ\s]*$/u.test(text);
+    }
     function scheduleFriend(session) {
         clearTimeout(session.friendTimer);
         if (session !== active || session.queuePaused || !session.queue.length) return false;
         const tail = session.queue.at(-1);
-        const more = /(?:그래서|그리고|그런데|근데|하지만|는데|다가|려고|면서|하면|니까|아서|어서|\.\.\.|…)\s*$/u.test(tail.text);
-        const editing = !!session.observer?.text.trim();
-        const until = Math.max((tail.sentAt || 0) + (more ? 4000 : 1200),
-            (session.lastEdit || 0) + (editing ? 4000 : 180));
+        const text = tail.text.trim();
+        const finish = /[?？!！。.]$|(?:어때|알아|할까|맞아|맞지|뭐야|어디야|언제야|할래|인가요|세요|해줘|해죠|겠어|됐어|었어|했어|이야|이예요|이에요|할게|끝)[ㅋㅎㅠㅜ~]*$/u.test(text);
+        const open = /(?:그래서|그리고|그런데|근데|왜냐면|있잖아|있자나|하지만|는데|다가|려고|면서|하면|니까|아서|어서|거든|더니|느라|이라서|편인데|말인데|중에|\.\.\.|…|[,，:])$/u.test(text) ||
+            /(?:^|\s)[가-힣]{1,12}(?:은|는|을|를|한테|에서|에게|하고|이랑|까지)$/u.test(text) ||
+            (text.match(/[“‘「(]/gu)?.length || 0) > (text.match(/[”’」)]/gu)?.length || 0);
+        const editing = session.observer?.composing || !!session.observer?.text.trim();
+        const since = session.cadence || 1080;
+        const hint = session.pace?.last === tail ? session.pace.value : null;
+        const gap = hint === 'listen' || pauseRequested(text) ? 540 :
+            hint === 'wait' || (open && hint !== 'ready') ? Math.min(6800, 2450 + 1.65 * since) :
+            hint === 'ready' || finish ? Math.max(460, Math.min(1250, since * 0.65)) : Math.min(2650, 560 + since);
+        const editGrace = Math.min(8200, Math.max(2600, 2.5 * since + 700));
+        const until = Math.max((tail.sentAt || 0) + gap,
+            (session.lastEdit || 0) + (editing ? editGrace : 0));
         const remaining = until - Date.now();
-        if (remaining <= 0) return false;
-        session.friendTimer = setTimeout(() => drain(session), Math.min(remaining, 4000));
+        if (remaining <= 0 && !session.observer?.composing) return false;
+        // Composition end or a fresh input will resume collection without polling the editor.
+        if (remaining <= 0) return true;
+        session.friendTimer = setTimeout(() => drain(session), Math.max(80, Math.min(remaining, 6800)));
         return true;
     }
     function takeTurn(session) {
         const items = [session.queue.shift()];
         let text = items[0].text;
+        session.pace = null;
         if (session.collectTurns) {
-            while (session.queue.length) {
+            while (session.queue.length && items.length < 24) {
                 const next = session.queue[0];
                 if (text.length + next.text.length + 1 > 8192 || next.sentAt - items.at(-1).sentAt > 10000) break;
                 text += '\n' + next.text;
@@ -658,6 +743,10 @@ window.HAEMA_TEST_HOST = (() => {
             }
         }
         const pending = { ...items[0], text, draftRevision: items.at(-1).draftRevision };
+        if (session.friendDialogue) {
+            pending.fragments = items.map(item => ({turnId: item.turnId, text: item.text, sentAt: item.sentAt || Date.now()}));
+            pending.listenOnly = pauseRequested(items.at(-1).text);
+        }
         if (items.length > 1) session.groups.set(pending.turnId, items.map(item => item.text.length));
         session.pending = pending;
         try { persist(session); }
@@ -680,7 +769,7 @@ window.HAEMA_TEST_HOST = (() => {
         session.queueProof = proof;
     }
     function drain(session, resume = false) {
-        if (!canFinish(session) || !session.queue?.length || session.pending || session.sending ||
+        if (!canFinish(session) || !session.queue?.length || session.pending || session.sending || session.continuing ||
             session.refreshing || session.submitting || session.loading || session.uncertain ||
             !session.ready || (session.queuePaused && !resume)) return false;
         const modal = apiModal();
@@ -737,6 +826,20 @@ window.HAEMA_TEST_HOST = (() => {
             session.status = '전송 식별자를 보관하지 못해 메시지를 보내지 않았어요.';
             changed(session);
             return Promise.resolve(false);
+        }
+        if (session.collectTurns) {
+            const gap = entry.sentAt - session.lastSubmission;
+            if (gap > 0 && gap < 9000) session.cadence = Math.max(650, Math.min(2700, 0.45 * gap + 0.55 * (session.cadence || 1080)));
+            session.lastSubmission = entry.sentAt;
+            cancelNext(session);
+            const current = session.pending;
+            if (session.friendDialogue && current?.fragments && current.turnId !== session.interrupting) {
+                session.interrupting = current.turnId;
+                // Control only. New text belongs to the independently persisted queue.
+                void request('host.conversation.interrupt', { ...session.scope, turnId: current.turnId }).catch(() => {
+                    if (session.interrupting === current.turnId) session.interrupting = null;
+                });
+            }
         }
         if (!session.observer) observe(text, 'editing');
         finishObservation(session, 'submitted', text);
