@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-20
 // Only run in an isolated browser context with network requests blocked.
 import assert from 'node:assert/strict';
@@ -84,7 +85,9 @@ export async function checkConsoleForms(page) {
   assert.equal(await page.evaluate(() => globalThis.formFixture.aborts), 2);
   await result('ok');
   await refresh.click();
-  await model.waitFor();
+  // The selected value stays visible while the replacement catalogue is pending.
+  await page.locator('#modalApiModel:enabled').waitFor({ timeout: 20000 });
+  assert.deepEqual(await model.locator('option').evaluateAll(items => items.map(x => x.value)), ['', 'one', 'two']);
   assert.equal(await model.inputValue(), 'two');
   assert.ok(await save.isEnabled());
   await key.fill('');
