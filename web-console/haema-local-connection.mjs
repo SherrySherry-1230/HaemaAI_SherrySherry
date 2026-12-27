@@ -189,14 +189,14 @@ export function createConsoleConnection(options = {}) {
     const aiReady = value.aiPaused !== true && !setupOnly && apiConfigured && value.configured && value.aiReady !== false;
     const runtimeMode = setupOnly ? 'setup-only' : 'full';
     if (!settingsWrites) {
-      if (value.rolePreparation === 'ready' && value.mode === 'full' && value.providerConfigured === true && value.aiPaused === false && aiReady) {
+      if (value.memoryRulesReady === true && value.rolePreparation === 'ready' && value.mode === 'full' && value.providerConfigured === true && value.aiPaused === false && aiReady) {
         preparedProfile = JSON.stringify([value.provider, value.model, value.baseUrl].map(item => typeof item === 'string' ? item : ''));
         preparedRevision = settingsRevision;
         preparation = 'ready';
       } else {
         announcedProfile = null;
         if (value.rolePreparation === 'pending' || value.rolePreparation === 'failed') preparation = value.rolePreparation;
-        if (preparation === 'failed' && ['authentication', 'permission', 'timeout', 'busy', 'invalid', 'unavailable'].includes(value.preparationIssue))
+        if (preparation === 'failed' && ['authentication', 'permission', 'timeout', 'busy', 'invalid', 'local', 'unavailable'].includes(value.preparationIssue))
           preparationIssue = value.preparationIssue;
       }
     }

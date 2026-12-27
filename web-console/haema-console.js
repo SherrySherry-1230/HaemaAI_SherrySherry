@@ -350,7 +350,7 @@ HAEMA_CONSOLE.renderHeader = function() {
     }
 
     const storagePath = localStorage.getItem("haema_storage_path") || "";
-    const storageBtnHtml = '<button class="btn btn-icon" id="storageBtn" title="저장 폴더 연결">🪣 : ' + (this.storageConnected ? "연결✅" : "없음") + '</button>';
+    const storageBtnHtml = '<button class="btn btn-icon" id="storageBtn" title="저장 폴더 연결">🪣 : ' + (this.isStorageReady() && this.storageIdentity?.bucketPath ? "연결✅" : "경로 확인 필요") + '</button>';
 
     return [
         '<header class="header ' + statusClass + '">',
@@ -385,7 +385,7 @@ HAEMA_CONSOLE.renderRightPanel = function() {
     else if (knownCount && lastRead) listStatus = ' · 마지막 조회';
     return '<section class="panel panel-right" aria-label="해마 기억 목록"><div class="right-panel-art" aria-hidden="true"><span class="panel-art-slices"></span></div>' + this.renderTransmissionStatus() + '<div class="panel-heading">' +
         '<div><h1 class="panel-title">해마의 기억</h1><div class="panel-caption">저장된 쩜과 연결을 확인해요</div></div>' +
-        '<div class="jjum-list-tools"><span class="jjum-list-count" title="최근 저장순">모든 쩜 ' + count + listStatus + '</span><div class="create-btn-wrapper"><button class="btn btn-create" id="createJJumBtn">+ 새 쩜(JJum) 만들기</button></div></div>' +
+        '<div class="jjum-list-tools"><span class="jjum-list-count" title="최근 저장순">쩜통 전체 ' + count + (knownCount ? '개' : '') + listStatus + '</span><div class="create-btn-wrapper"><button class="btn btn-create" id="createJJumBtn">+ 새 쩜(JJum) 만들기</button></div></div>' +
         '</div><div class="panel-viewport haema-panel-viewport"><div class="haema-panel-scroll" data-scroll-key="haema-panel">' +
         '<div class="haema-scroll" data-scroll-key="haema">' + this.renderHostPreview() + this.renderJJumListSection() + '</div></div></div></section>';
 };
@@ -701,6 +701,7 @@ HAEMA_CONSOLE.renderMountNotice = function() {
             ['timeout', '응답 대기 시간이 지났어요.'],
             ['busy', '요청 한도에 도달했어요.'],
             ['invalid', '준비 완료 응답을 확인할 수 없어요.'],
+            ['local', '저장 폴더에서 기억 규칙을 확인하지 못했어요.'],
             ['unavailable', '지침을 불러오지 못했어요.']
         ]).get(state.preparationIssue) || '준비 상태를 확인할 수 없어요.';
         return '<div class="haema-mount" id="haemaMount" role="status" aria-atomic="true">' +
@@ -708,7 +709,7 @@ HAEMA_CONSOLE.renderMountNotice = function() {
             '<button type="button" class="conversation-retry" id="recheckPreparation">지침 다시 확인</button></div>';
     }
     if (!this.isConversationReady()) return '';
-    const detail = preparation === 'ready' ? '🤖해마.ai 기밀학습 완료🤖' :
+    const detail = preparation === 'ready' ? '🤖해마.ai 기밀학습 완료🤖 · 기억 규칙 13개 확인' :
         preparation === 'pending' ? '지침 준비 중' : '지침 준비 미확인 · 실행기에서 확인 결과를 받지 못했어요.';
     return '<div class="haema-mount" id="haemaMount" role="status" aria-atomic="true">' +
         '<strong>🪸해마 장착완료🪸</strong><span>' + detail + '</span></div>';
@@ -789,9 +790,9 @@ HAEMA_CONSOLE.hostMemorySummary = function(memory) {
     const parts = [];
     if (count(memory.createdCount) && count(memory.updatedCount) &&
         (memory.storedCount === undefined || memory.createdCount + memory.updatedCount === memory.storedCount)) {
-        parts.push(`전체 · 새 쩜 ${memory.createdCount}개 · 기존 쩜 갱신 ${memory.updatedCount}개`);
+        parts.push(`이번 발화 · 새 쩜 ${memory.createdCount}개 · 기존 쩜 갱신 ${memory.updatedCount}개`);
     } else if (count(memory.storedCount)) {
-        parts.push(`전체 · 저장된 쩜 ${memory.storedCount}개`);
+        parts.push(`이번 발화 · 저장된 쩜 ${memory.storedCount}개`);
     }
     const v5 = globalThis.HAEMA_TEST_HOST?.memoryResultText?.(memory);
     if (v5) parts.push(v5);
@@ -800,7 +801,14 @@ HAEMA_CONSOLE.hostMemorySummary = function(memory) {
     if (memory.draftCount === 0) parts.push('추출된 후보 0개');
     if (count(memory.rejectedDraftCount) && memory.rejectedDraftCount > 0) parts.push(`저장하지 못한 후보 ${memory.rejectedDraftCount}개`);
     if (count(memory.failedSummaries) && memory.failedSummaries > 0) parts.push(`요약 실패 ${memory.failedSummaries}건`);
-    if (count(memory.pending) && memory.pending > 0) parts.push(`저장 보류 ${memory.pending}건`);
+    if (count(memory.pending) && memory.pending > 0) {
+        const labels = { draft: '후보 확인', review: '검토 대기', evidence: '발화 근거 확인', content: '내용 보완' };
+        const reasons = Object.entries(labels).flatMap(([key, label]) => {
+            const total = memory.pendingReasons?.[key];
+            return count(total) && total > 0 ? [label + ' ' + total + '건'] : [];
+        });
+        parts.push('저장 보류 ' + memory.pending + '건' + (reasons.length ? ' (' + reasons.join(', ') + ')' : ''));
+    }
     if (memory.status === 'partial' && !memory.pending && !memory.failedSummaries && !memory.rejectedDraftCount) parts.push('일부 처리 미완료');
     const intro = memory.introduction;
     if (intro) {
@@ -1029,14 +1037,10 @@ HAEMA_CONSOLE.soloResult = function(message, entry) {
     const savedIds = receipts.filter(item => ['applied', 'already-applied'].includes(item?.status) &&
         typeof item.jjumId === 'string').map(item => item.jjumId);
     const storage = result?.extraction || result;
-    let outcome = storage && (Number.isSafeInteger(storage.storedCount) || Number.isSafeInteger(storage.createdCount))
-        ? this.hostMemorySummary(storage).replace(/^전체 · /, '') :
-        savedIds.length ? '저장된 쩜 ' + savedIds.length + '개' :
-        Array.isArray(result?.receipts) && receipts.length === 0 ? '이번 입력에서 저장한 쩜 없음' : '저장 수 미확인';
-    if (!Number.isSafeInteger(storage?.storedCount) && !Number.isSafeInteger(storage?.createdCount) &&
-        Number.isSafeInteger(result?.failedSummaries) && result.failedSummaries > 0) {
-        outcome += ' · 요약 실패 ' + result.failedSummaries + '건';
-    }
+    const measured = Number.isSafeInteger(storage?.storedCount) || Number.isSafeInteger(storage?.createdCount);
+    let outcome = measured ? this.hostMemorySummary(storage) :
+        Array.isArray(result?.receipts) ? this.hostMemorySummary({ ...result, storedCount: new Set(savedIds).size }) :
+        '저장 수 미확인' + (Number.isSafeInteger(result?.failedSummaries) && result.failedSummaries > 0 ? ' · 요약 실패 ' + result.failedSummaries + '건' : '');
     if (Number.isSafeInteger(result?.heldNames) && result.heldNames > 0) {
         outcome += ' · 이름 확인이 필요한 쩜 ' + result.heldNames + '개 보류';
     }
@@ -1479,9 +1483,9 @@ HAEMA_CONSOLE.renderJJumListSection = function() {
             '<div class="card-actions"><button class="card-action" type="button" data-action="edit">수정</button><button class="card-action" type="button" data-action="hide">목록에서 숨기기</button></div>';
         const detailsHtml = isExpanded ? '<div class="jjum-card-content"><div class="jjum-content-scroll" id="' + detailsId + '" tabindex="0" role="region" aria-label="' + escape(name) + ' 내용" data-scroll-key="jjum-body:' + escape(id) + '"><h3 class="detail-label">summary</h3><div class="jjum-content-summary">' + summary + '</div>' +
             this.renderJJumDetails(jjum) +
-            (facts ? '<section class="detail-section"><h3 class="detail-label">facts</h3>' + facts + '</section>' : '') +
+            '<section class="detail-section"><h3 class="detail-label">쩜 정보</h3>' + (facts || '<p class="detail-text">아직 확인된 사실이 없어요.</p>') + '</section>' +
             (globalThis.HAEMA_SOURCE_HISTORY?.render(jjum) || '') +
-            (events ? '<section class="detail-section"><h3 class="detail-label">events</h3>' + events + '</section>' : '') +
+            (events ? '<section class="detail-section"><h3 class="detail-label">관련 사건</h3>' + events + '</section>' : '') +
             (seons ? '<section class="detail-section"><h3 class="detail-label">seons</h3><div class="seons-list">' + seons + '</div></section>' : '') +
             '<div class="jjum-meta">' + (states[state] ? escape(states[state]) + ' · ' : '') + 'firstSeen · ' + escape(this.formatDate(jjum.firstSeen)) + (jjum.pinned ? ' · pinned · 고정' : '') + '</div>' +
             actions + '</div></div>' : '';
@@ -1834,6 +1838,7 @@ HAEMA_CONSOLE.runtimeReadinessLabel = function() {
     if (!state) return '';
     if (state.recovering || state.connection === 'connecting') return '연결 확인 중';
     if (state.connection !== 'connected') return '쩜통 연결 필요';
+    if (!this.storageIdentity?.bucketPath) return '쩜통 경로 확인 필요';
     if (state.aiPaused) return 'AI 일시 정지 · 쩜통 연결됨';
     if (state.runtimeMode === 'setup-only') return '준비 모드';
     if (state.runtimeMode === 'full' && state.aiReady === true && this.isConversationReady() &&
@@ -3092,6 +3097,18 @@ HAEMA_CONSOLE.checkMemoryForm = function(now = Date.now()) {
         return { error: "이 쩜은 이 창에서 수정할 수 없어요." };
     }
     if (!document.getElementById("modalJJumName")?.value.trim()) return { error: "쩜 이름을 입력해 주세요." };
+    if (!existing) {
+        const field = id => document.getElementById(id)?.value.trim() || "";
+        const label = field("modalJJumName");
+        const valid = text => !!text && !/^(?:unknown|undefined|null|미상|없음|미제공|확인 필요|한 줄 설명 없음|정보 없음|n\/a)$/iu.test(text);
+        if (!valid(label)) return { error: "쩜 이름을 확인해 주세요." };
+        if (!valid(field("modalType"))) return { error: "쩜 유형을 입력해 주세요." };
+        if (!valid(field("modalSummary")) || field("modalSummary") === label)
+            return { error: "이름과 구분되는 한 줄 요약을 입력해 주세요." };
+        const facts = field("modalFacts").split("\n").map(line => line.trim()).filter(Boolean);
+        if (!facts.length || facts.some(line => !valid(line) || line === label))
+            return { error: "쩜 정보에 확인된 사실을 한 줄씩 입력해 주세요." };
+    }
     const originalSeons = (existing?.seons || []).map((seon, index) => ({ seon, line: this.formatSeonForEdit(seon, index), name: this.seonTargetForEdit(seon, index), used: false }));
     const seons = [];
     const seonLines = (document.getElementById("modalSeons")?.value || "").trim().split("\n");
@@ -3171,7 +3188,7 @@ HAEMA_CONSOLE.saveModal = async function() {
     const jjtags = existing && rawValue("modalTags") === singleLineDisplay(originalTags)
         ? originalTags : value("modalTags").split(",").map(s => s.trim()).filter(Boolean);
     const facts = existing && rawValue("modalFacts") === originalFactsDisplay
-        ? existing.facts || [] : value("modalFacts").split("\n").filter(Boolean).map(text =>
+        ? existing.facts || [] : value("modalFacts").split("\n").filter(line => line.trim()).map(text =>
             existing?.facts?.find(fact => fact.text === text) || { text, addedAt: now, source: "user_edit" });
     const payload = {
         jjumName,
@@ -3299,7 +3316,7 @@ HAEMA_CONSOLE.previousMessages = function(scope, visible) {
         type: 'user', incremental: true, scope, conversationId: archive.conversationId,
         inputId: row.inputId, text: row.text, at: row.at, delivery: 'accepted', processing: 'archived',
         storageOutcome: row.failed ? '기억 처리 실패' : Number.isSafeInteger(row.saved)
-            ? '저장된 쩜 ' + row.saved + '개' + (row.held ? ' · ' + row.held + '개 보류' : '') : '쩜 처리 결과 미확인'
+            ? '이번 발화 · 저장된 쩜 ' + row.saved + '개' + (row.held ? ' · ' + row.held + '개 보류' : '') : '쩜 처리 결과 미확인'
     }));
 };
 
@@ -3498,10 +3515,11 @@ HAEMA_CONSOLE.renderLeftPanel = function() {
     const placeholder = test ? '선택한 호스트에게 메시지를 입력하세요.' : '챗봇AI와 대화하는 것처럼 입력해주세요.';
     const isInputDisabled = !this.isConversationReady();
     const apiReady = this.isStorageReady() && this.isApiKeyReady();
-    const storageTitle = '① 쩜통 연결 · ' + (this.isStorageReady() ? '연결됨' : this.storageStatusUnconfirmed ? '확인 필요' : '미연결');
+    const pathVerified = this.isStorageReady() && !!this.storageIdentity?.bucketPath;
+    const storageTitle = '① 쩜통 연결 · ' + (pathVerified ? '연결됨' : this.storageConnected || this.storageStatusUnconfirmed ? '경로 확인 필요' : '미연결');
     const apiTitle = '② 🔑API 🔑연결 · ' + this.aiReplyLabel() +
         (this.apiConfigured && this.apiKeyName ? ' · ' + this.apiKeyName : '');
-    const storageBtn = '<button class="tool-button' + (this.storageConnected ? ' is-connected' : '') + '" id="storageBtn" type="button" title="' + this.escapeHtml(storageTitle) + '" aria-label="' + this.escapeHtml(storageTitle) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover has-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-connected-glow.png);border-image-source:var(--button-art)"></span>' + this.renderToolbarContent('🪣', '① 쩜통 연결', this.storageStatusUnconfirmed ? null : this.isStorageReady()) + '</button>';
+    const storageBtn = '<button class="tool-button' + (pathVerified ? ' is-connected' : '') + '" id="storageBtn" type="button" title="' + this.escapeHtml(storageTitle) + '" aria-label="' + this.escapeHtml(storageTitle) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover has-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/storage-connected-glow.png);border-image-source:var(--button-art)"></span>' + this.renderToolbarContent('🪣', '① 쩜통 연결', this.storageStatusUnconfirmed || (this.storageConnected && !pathVerified) ? null : pathVerified) + '</button>';
     const apiBtn = '<button class="tool-button api-key-button' + (apiReady ? ' is-connected' : '') + '" id="apiKeyBtn" type="button" title="' + this.escapeHtml(apiTitle) + '" aria-label="' + this.escapeHtml(apiTitle) + '"><span class="tool-button-art is-default" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-default.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-hover.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-hover tool-button-glow" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-hover-glow.png);border-image-source:var(--button-art)"></span><span class="tool-button-art is-connected-hover" aria-hidden="true" style="--button-art:url(Resources/haema-design/button-raster-4x/key-connected-glow.png);border-image-source:var(--button-art)"></span>' + this.renderToolbarContent('', '② 🔑API 🔑연결', this.apiStatusUnconfirmed ? null : apiReady || (this.apiConfigured ? 'saved' : false), true) + '</button>';
     const introductionBtn = this.renderIntroductionButton();
     return '<section class="panel panel-left" aria-label="대화"><div class="conversation-toolbar">' + storageBtn + apiBtn + introductionBtn + '</div>' +
@@ -3583,6 +3601,7 @@ HAEMA_CONSOLE.renderModalContent = function() {
 
     // 쩜 생성/수정 모달인 경우 기존 폼 반환
     const data = this.modalData || {};
+    const requiredMark = this.modalMode === "create" ? " *" : "";
 
     const aliasesStr = (data.aliases || []).join(', ');
     const tagsStr = (data.jjtags || data.tags || []).join(', ');
@@ -3600,7 +3619,7 @@ HAEMA_CONSOLE.renderModalContent = function() {
         '<div class="form-hint">별칭을 입력하면 그 이름으로도 쩜을 찾을 수 있습니다.</div>' +
         '</div>' +
         '<div class="form-group">' +
-        '<label class="form-label" for="modalType">유형</label>' +
+        '<label class="form-label" for="modalType">유형' + requiredMark + '</label>' +
         '<input class="form-input" id="modalType" type="text" list="modalTypeSuggestions" value="' + this.escapeHtml(data.type || '') + '">' +
         '<datalist id="modalTypeSuggestions"><option value="인물"><option value="장소"><option value="조직"><option value="사건"><option value="개념"><option value="사물"><option value="기타"></datalist>' +
         '</div>' +
@@ -3610,11 +3629,11 @@ HAEMA_CONSOLE.renderModalContent = function() {
         '<div class="form-hint">쩜을 분류하는 태그입니다. 여러 개 입력 가능.</div>' +
         '</div>' +
         '<div class="form-group">' +
-        '<label class="form-label" for="modalSummary">한 줄 요약</label>' +
+        '<label class="form-label" for="modalSummary">한 줄 요약' + requiredMark + '</label>' +
         '<input class="form-input" id="modalSummary" type="text" value="' + this.escapeHtml(data.summary || '') + '" placeholder="예: 월 1~2회 만나는 친한 친구">' +
         '</div>' +
         '<div class="form-group">' +
-        '<label class="form-label" for="modalFacts">사실 (Facts) - 한 줄에 하나씩</label>' +
+        '<label class="form-label" for="modalFacts">쩜 정보' + requiredMark + '</label>' +
         '<textarea class="form-textarea" id="modalFacts" rows="3" placeholder="예: 대학교 동창이다&#10;커피를 좋아한다">' + this.escapeHtml(factsStr) + '</textarea>' +
         '<div class="form-hint">쩜에 대한 사실 정보를 한 줄에 하나씩 입력하세요.</div>' +
         '</div>' +

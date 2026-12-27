@@ -228,6 +228,11 @@ window.HAEMA_TEST_HOST = (() => {
         if (!['saved', 'partial', 'none', 'deferred'].includes(memory.status) || !count(memory.storedCount)) return result.introduction || v5 ? result : null;
         Object.assign(result, { status: memory.status, storedCount: memory.storedCount });
         for (const field of ['draftCount', 'failedSummaries', 'pending']) if (count(memory[field])) result[field] = memory[field];
+        if (result.pending > 0 && object(memory.pendingReasons)) {
+            result.pendingReasons = Object.fromEntries(['draft', 'review', 'evidence', 'content']
+                .filter(key => count(memory.pendingReasons[key]) && memory.pendingReasons[key] > 0)
+                .map(key => [key, memory.pendingReasons[key]]));
+        }
         if (count(memory.rejectedDraftCount) && memory.rejectedDraftCount <= result.draftCount) result.rejectedDraftCount = memory.rejectedDraftCount;
         if (count(memory.createdCount) && count(memory.updatedCount) && memory.createdCount + memory.updatedCount === memory.storedCount) {
             result.createdCount = memory.createdCount;

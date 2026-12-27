@@ -125,6 +125,13 @@ export async function checkConsoleForms(page) {
   await page.evaluate(() => globalThis.HAEMA_CONSOLE.openCreateModal());
   assert.ok(await save.isDisabled());
   await page.locator('#modalJJumName').fill('테스트');
+  const separateDetails = await page.locator('label[for="modalFacts"]').innerText();
+  if (separateDetails.includes('쩜 정보')) {
+    assert.ok(await save.isDisabled());
+    await page.locator('#modalSummary').fill('테스트용 인물');
+    assert.ok(await save.isDisabled());
+    await page.locator('#modalFacts').fill('검증용으로 만든 가상 인물이다.');
+  }
   assert.ok(await save.isEnabled());
   await page.locator('#modalSeons').fill('invalid');
   assert.ok(await save.isDisabled());

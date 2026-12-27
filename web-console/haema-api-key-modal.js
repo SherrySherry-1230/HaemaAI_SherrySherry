@@ -258,7 +258,7 @@ function renderApiKeyModalContent(data = {}) {
     const apiKeyNameInput = `
         <div class="form-group">
             <label class="form-label" for="modalApiKeyName">설정 이름 (선택사항)</label>
-            <input class="form-input" id="modalApiKeyName" type="text"
+            <input class="form-input" id="modalApiKeyName" type="text" maxlength="512"
                 value="${escapeHtml(savedName)}"
                 placeholder="예: OpenAI 테스트">
             <div class="form-hint">테스트 편의를 위해 API 설정을 구분할 이름을 입력하세요.</div>
@@ -336,7 +336,8 @@ async function renderSavedKeysList() {
         const state = savedProfileState(item);
         const stored = storedProfile(item);
         const receipt = stored?.maskedKey || (state === "active" && confirmedProfile()?.maskedKey) || browserKeyHint(item);
-        const maskedKey = receipt ? keyHint(receipt) + " · 저장된 키" : state === "matching" ? "현재 서버 설정과 일치" :
+        const otherStore = item.scope && !sameStorageScope(item.scope, currentStorageScope());
+        const maskedKey = otherStore ? "다른 쩜통의 설정" : receipt ? keyHint(receipt) + " · 저장된 키" : state === "matching" ? "현재 서버 설정과 일치" :
             item.requiresKey ? "키 입력 필요" : isLocalProvider(item.provider) ? "키 없이 연결" : "";
         const isSelected = state === "active" || (!item.requiresKey && item.keyId === activeId());
         const useLabel = state === "active" ? "선택됨" : state === "matching" ? "현재 설정 유지" : "사용";
@@ -423,8 +424,8 @@ async function getSavedKeys() {
     const store = profileStore();
     for (const row of store?.rows || []) {
         const existing = profiles.get(row.keyId);
-        const name = sameStorageScope(existing?.scope, store.scope) ? existing.name : "";
-        profiles.set(row.keyId, { ...row, name: name || row.provider + " / " + row.model, scope: store.scope, requiresKey: true });
+        const previous = sameStorageScope(existing?.scope, store.scope) && sameConnection(row, existing) ? existing.name : "";
+        profiles.set(row.keyId, { ...row, name: row.name ?? previous ?? "", scope: store.scope, requiresKey: true });
     }
     return [...profiles.values()];
 }
@@ -434,10 +435,12 @@ function readProfileStore(config, scope) {
     if (!scope || !Array.isArray(config.savedProfiles)) return null;
     const rows = config.savedProfiles.filter(row => typeof row?.keyId === "string" && row.keyId &&
         typeof row.provider === "string" && typeof row.model === "string" && safeBaseUrl(row.baseUrl) !== null)
-        .map(({ keyId, provider, model, baseUrl, maskedKey }) => ({
-            keyId, provider, model, baseURL: baseUrl || "", maskedKey: displayMaskedKey(maskedKey)
+        .map(({ keyId, provider, model, baseUrl, maskedKey, name }) => ({
+            keyId, provider, model, baseURL: baseUrl || "", maskedKey: displayMaskedKey(maskedKey),
+            ...(config.profileNames === true && typeof name === "string" && name.length <= 512 && {name})
         }));
-    return { scope, rows, activeId: config.activeProfileId || "", canDisconnect: config.profileDisconnect === true };
+    return { scope, rows, activeId: config.activeProfileId || "", canDisconnect: config.profileDisconnect === true,
+        canSaveNames: config.profileNames === true };
 }
 
 function profileStore() {
@@ -666,7 +669,8 @@ async function disconnectApi() {
         consoleRef.apiStatusRequest = (consoleRef.apiStatusRequest || 0) + 1;
         await withDeadline(new AbortController(), async signal => {
             const response = await requestLocal("settings.disconnect", {
-                savedKeyStorageId: profile.scope.storageId, profileId, ...(!profile.profileId && { legacy: true })
+                savedKeyStorageId: profile.scope.storageId, profileId, ...(!profile.profileId && { legacy: true }),
+                ...(!profile.profileId && profileStore()?.canSaveNames && profile.name && { profileName: profile.name })
             }, { signal });
             const body = await response.json().catch(() => null);
             if (!response.ok || body?.success !== true || body.providerConfigured !== false) {
@@ -728,7 +732,7 @@ async function saveApiKeyModal() {
     let apiKey = document.getElementById("modalApiKey")?.value.trim();
     const baseURL = document.getElementById("modalApiBaseUrl")?.value.trim();
     const model = document.getElementById("modalApiModel")?.value.trim();
-    const name = document.getElementById("modalApiKeyName")?.value.trim() || [provider, model].filter(Boolean).join(" / ");
+    const name = document.getElementById("modalApiKeyName")?.value.trim() || "";
     const setupOnly = isSetupOnlyRuntime();
     const formData = consoleRef?.modalData;
     const targetKeyId = editingKeyId;
@@ -757,8 +761,10 @@ async function saveApiKeyModal() {
         setProfileActionBusy(true);
         try {
             const target = targetKeyId ? (await getSavedKeys()).find(item => item.keyId === targetKeyId) : serverProfile;
-            const reuse = targetKeyId ? savedProfileState(target) && target.name === name :
-                !document.getElementById("modalApiKeyName")?.value.trim() || serverProfile.name === name;
+            const needsNameSave = profileStore()?.canSaveNames && name &&
+                !profileStore().rows.some(row => row.keyId === serverProfile.profileId && row.name === name);
+            const reuse = !needsNameSave && (targetKeyId ? savedProfileState(target) && target.name === name :
+                (serverProfile.name || "") === name);
             if (reuse) {
                 await readBackSettings(target, targetScope);
                 keepServerSettings(target);
@@ -914,6 +920,9 @@ async function sendSettings(keyItem, signal) {
         baseUrl: keyItem.baseURL,
         ...(keyItem.savedKeyStorageId && { savedKeyStorageId: keyItem.savedKeyStorageId }),
         ...(store && { profileId: keyItem.keyId, savedKeyStorageId: store.scope.storageId }),
+        ...(store?.canSaveNames && typeof keyItem.name === "string" && { profileName: keyItem.name.trim() }),
+        ...(store?.canSaveNames && previousProfileId && previousProfileId !== keyItem.keyId &&
+            confirmedProfile()?.name && { previousProfileName: confirmedProfile().name }),
         ...(previousProfileId && previousProfileId !== keyItem.keyId && { previousProfileId })
     }, { signal });
 
@@ -994,6 +1003,10 @@ async function switchToKey(keyId) {
             return false;
         }
 
+        if (target.scope && !sameStorageScope(target.scope, targetScope)) {
+            await HAEMA_DIALOG.alert("다른 쩜통에 저장한 설정이에요. 그 설정을 저장한 쩜통에서 열어 주세요.", { tone: "warning" });
+            return false;
+        }
         if (safeBaseUrl(target.baseURL) === null) {
             await HAEMA_DIALOG.alert(baseUrlNotice, { tone: 'warning' });
             return false;
@@ -1181,6 +1194,10 @@ async function startEditingKey(keyId) {
             return false;
         }
 
+        if (target.scope && !sameStorageScope(target.scope, currentStorageScope())) {
+            await HAEMA_DIALOG.alert("다른 쩜통에 저장한 설정이에요. 그 설정을 저장한 쩜통에서 열어 주세요.", { tone: "warning" });
+            return false;
+        }
         showProfileForm(target);
         return true;
     } catch (error) {
@@ -1599,8 +1616,8 @@ async function bindEvents() {
             const mask = profile.maskedKey;
             const keyLabel = mask ? "키 " + keyHint(mask) : mask === "" ? "키 없음" : "키 표시 정보 없음";
             const verified = isCurrentAiConnection(verifiedAiConnection);
-            summary = ["설정 저장됨", profile.provider, profile.model, keyLabel,
-                verified ? "AI 연결 확인됨" : "AI 응답 확인 전"].join(" · ");
+            summary = ["설정 저장됨", profile.name, profile.provider, profile.model, keyLabel,
+                verified ? "AI 연결 확인됨" : "AI 응답 확인 전"].filter(Boolean).join(" · ");
             if (!formEdited && (!sameConnection(profile, hydratedProfile) || profile.maskedKey !== hydratedProfile?.maskedKey ||
                 profile.profileId !== hydratedProfile?.profileId || profile.name !== hydratedProfile?.name)) {
                 hydratedProfile = profile;
