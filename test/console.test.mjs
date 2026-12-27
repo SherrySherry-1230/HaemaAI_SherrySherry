@@ -184,12 +184,12 @@ test('only the published release and independently listed assets can provide dow
 
 const officialAssets = [
   {
-    name: 'haema-ai-windows-x64-20261227-1050.zip',
-    digest: 'sha256:4c593b9995eb37a04167113e98ff4c589e57bfd5dab7ae2712440f106cb3f160',
+    name: 'haema-ai-windows-x64-20261227-1105.zip',
+    digest: 'sha256:23d08fe77cc6abb137a799fd94b8479fd71b99fc324c21986dba82ec1f02e1ae',
   },
   {
-    name: 'haema-ai-macos-20261227-1050.zip',
-    digest: 'sha256:4b83476245dabda921775bd041bcb6a7a4c5e0794cfc4e1b34ab0c1a5b5d2467',
+    name: 'haema-ai-macos-20261227-1105.zip',
+    digest: 'sha256:903752edf83adb4e501a65f2bb6895f160edaf4276f2e9e303dad51af25daac7',
   },
 ].map(asset => ({
   ...asset, state: 'uploaded', size: 1234,
@@ -389,6 +389,7 @@ async function hostFixture(t, store = new Map(), friendTurns = false) {
   let host, revision = 1;
   const context = {
     crypto, Response, AbortSignal, setTimeout, clearTimeout, window: {}, localStorage: storage, sessionStorage: storage,
+    HAEMA_CONVERSATION_SESSION: { sameScope: (a, b) => a.storageId === b.storageId && a.ownerId === b.ownerId },
     HAEMA_API_KEY_MODAL: {
       beginReplyCheck() { revision++; },
       captureAiConnection: () => ({ revision, profile: { provider: 'fixture', model: 'sample' } })
@@ -416,8 +417,37 @@ async function hostFixture(t, store = new Map(), friendTurns = false) {
   await new Promise(resolve => host.activate(scope, 'friend', () => {
     if (host.state.ready && !host.state.loading) resolve();
   }));
-  return { host, calls, store, changeProfile: () => revision++, send(text) { host.setDraft(text); return host.send(text); } };
+  return { host, calls, store, scope, changeProfile: () => revision++, send(text) { host.setDraft(text); return host.send(text); } };
 }
+
+test('switching to solo flushes submitted friend inputs once and keeps the draft separate', async t => {
+  const { host, calls, scope, send } = await hostFixture(t, new Map(), true);
+  const friend = host.state;
+  await send('하나');
+  await send('둘');
+  host.setDraft('초안');
+  assert.equal(calls.length, 0);
+  host.leaveForSolo(scope);
+  assert.notEqual(host.state, friend);
+  assert.deepEqual(calls.map(c => c.input.text), ['하나\n둘']);
+  calls[0].finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(friend.pending, null);
+  assert.equal(friend.draft, '초안');
+  assert.equal(friend.queue.length, 0);
+  assert.equal(friend.records.length, 1);
+  assert.equal(calls.length, 1);
+});
+
+test('leaving a friend conversation for another store never submits its queue', async t => {
+  const { host, calls, scope, send } = await hostFixture(t, new Map(), true);
+  const friend = host.state;
+  await send('하나');
+  host.leaveForSolo({ ...scope, storageId: 'other' });
+  assert.equal(calls.length, 0);
+  assert.equal(friend.queuePaused, true);
+  assert.equal(friend.queue[0].text, '하나');
+});
 
 test('host turns wait in order while a new draft stays editable', async t => {
   const { host, calls, send } = await hostFixture(t);

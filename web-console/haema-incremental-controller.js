@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-21
 // @editedBy YAONG1230 2026-10-22
@@ -27,7 +28,7 @@
         const key = PREFIX + JSON.stringify([scope.ownerId, scope.storageRoot, scope.storageId, conversationId]);
         let storage, raw = null, data = { version: 1, scope, conversationId, sessionId: null, nextSequence: 1, draft: null, entries: [], reported: {} };
         let session = null, status = 'idle', error = null, storageBlocked = false;
-        let active = false, epoch = 0, busy = false, starting = null, pollTimer = null, sampleTimer = null, snapshotReady = false;
+        let active = false, visible = true, epoch = 0, busy = false, starting = null, pollTimer = null, sampleTimer = null, snapshotReady = false;
 
         function inputValid(input, sessionId) {
             return input && input.sessionId === sessionId && id(input.inputId) && integer(input.sequence) && input.sequence > 0 &&
@@ -243,6 +244,9 @@
             cancel(pollTimer);
             pollTimer = null;
             if (!active || blocked()) return;
+            if (!visible && !session?.submissions.some(row => row.processing.status === 'pending') &&
+                !data.entries.some(entry => ['queued', 'sending'].includes(entry.delivery) ||
+                    ['queued', 'sending'].includes(entry.retry?.delivery))) return;
             pollTimer = later(async () => {
                 if (!active || blocked()) return;
                 await refresh(); schedulePoll();
@@ -303,7 +307,7 @@
                         if (!await captureRecall(input, token) || !active || token !== epoch || blocked()) break;
                     } else if (retryEntry) {
                         method = 'retry'; input = copy(retryEntry.input); retryId = retryEntry.retry.id;
-                    } else if (snapshotReady && data.draft) {
+                    } else if (visible && snapshotReady && data.draft) {
                         snapshotReady = false; method = 'snapshot'; input = copy(data.draft);
                     } else break;
                     if (method !== 'snapshot') {
@@ -367,6 +371,19 @@
                 return { ok: true, state: getState() };
             })();
             try { return await starting; } finally { starting = null; }
+        }
+        // Keep the original queue and session until submitted messages have settled.
+        function setVisible(value) {
+            if (visible === value) return;
+            visible = value;
+            if (!visible) {
+                cancel(sampleTimer);
+                sampleTimer = null;
+                snapshotReady = false;
+            } else {
+                notify();
+            }
+            schedulePoll();
         }
         function stop() {
             active = false; ++epoch;
@@ -452,7 +469,7 @@
             notify(); void pump();
             return { ok: true, input: copy(entry.input), retryId: entry.retry.id };
         }
-        return { start, stop, pauseDelivery, enqueue, sample, retry, retryDelivery, refresh, getState };
+        return { start, stop, setVisible, pauseDelivery, enqueue, sample, retry, retryDelivery, refresh, getState };
     }
     global.HAEMA_INCREMENTAL_CONTROLLER = { create, sameScope, key: PREFIX };
 })(window);

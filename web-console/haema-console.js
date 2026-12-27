@@ -556,7 +556,10 @@ HAEMA_CONSOLE.bindHostPicker = function() {
 };
 
 HAEMA_CONSOLE.refreshHostMemoryList = async function(host, retry = false) {
-    const current = () => globalThis.HAEMA_TEST_HOST.state === host && this.selectedTestHost === host.scope?.hostId;
+    const current = () => this.isStorageReady() &&
+        HAEMA_CONVERSATION_SESSION.sameScope(host.storageScope, this.getConversationScope()) &&
+        (globalThis.HAEMA_TEST_HOST.state === host && this.selectedTestHost === host.scope?.hostId ||
+            !this.selectedTestHost && globalThis.HAEMA_TEST_HOST.isFinishing?.(host));
     const terminal = host.records?.findLast(turn => turn.state !== 'pending')?.turnId;
     if (!current() || !terminal || host.memoryRefreshing || (host.memoryRefreshId === terminal && !retry)) return;
     host.memoryRefreshing = true;
@@ -640,11 +643,11 @@ HAEMA_CONSOLE.switchChatHost = function(value) {
             sessionStorage.setItem('haema_test_host', this.selectedTestHost);
         }
     } catch {}
-    globalThis.HAEMA_TEST_HOST.reset();
-    if (this.selectedTestHost) {
-        this.incrementalController?.stop();
-        this.incrementalController = null;
-        this.incrementalState = null;
+    if (!this.selectedTestHost) {
+        globalThis.HAEMA_TEST_HOST.leaveForSolo(scope);
+        this.incrementalController?.setVisible(true);
+    } else {
+        this.incrementalController?.setVisible(false);
         clearTimeout(this.incrementalUsageTimer);
         this.incrementalUsageTimer = null;
     }
@@ -2146,6 +2149,10 @@ HAEMA_CONSOLE.syncConversationPending = function() {
         if (!this.conversationSession) this.conversationSession = HAEMA_CONVERSATION_SESSION.create();
         const scope = this.getConversationScope();
         if (!this.selectedTestHost) this.syncIncrementalConversation(scope);
+        else if (this.incrementalController && (!this.isConversationReady() ||
+            !HAEMA_CONVERSATION_SESSION.sameScope(scope, this.incrementalState?.scope))) {
+            this.syncIncrementalConversation(null);
+        }
         if (JSON.stringify(scope) !== JSON.stringify(this.activeConversationScope)) {
             globalThis.HAEMA_TEST_HOST?.reset();
             this.conversationScopeEpoch += 1;
@@ -2291,6 +2298,11 @@ HAEMA_CONSOLE.incrementalUsageRequest = function(input) {
 
 HAEMA_CONSOLE.receiveIncrementalState = function(controller, state) {
     if (this.incrementalController !== controller || !HAEMA_CONVERSATION_SESSION.sameScope(state.scope, this.getConversationScope())) return;
+    if (this.selectedTestHost) {
+        this.incrementalState = state;
+        this.incrementalStateSignature = '';
+        return;
+    }
     const signature = JSON.stringify(state);
     if (signature === this.incrementalStateSignature) return;
     this.incrementalStateSignature = signature;
@@ -2381,7 +2393,7 @@ HAEMA_CONSOLE.receiveIncrementalResult = async function(controller, event) {
 };
 
 HAEMA_CONSOLE.scheduleIncrementalUsage = function(controller) {
-    if (this.incrementalUsageTimer || this.incrementalController !== controller) return;
+    if (this.selectedTestHost || this.incrementalUsageTimer || this.incrementalController !== controller) return;
     const state = controller.getState();
     if (!state.session?.submissions.some(entry => entry.processing.status === 'pending') && !this.readTokenUsage().pendingUsageIds?.length) return;
     this.incrementalUsageTimer = setTimeout(async () => {

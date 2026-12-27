@@ -25,6 +25,9 @@ window.HAEMA_TEST_HOST = (() => {
         calendarLoading: false, calendarError: '', calendarNotice: '', calendarBusy: false });
     const idle = empty();
     let active = null, notify = null, catalogReady = false, catalogNotice = '', catalogRequest = null;
+    let finishing = null;
+    const isFinishing = session => !!session && session === finishing;
+    const canFinish = session => session === active || isFinishing(session);
     const httpStatus = Symbol('httpStatus');
     const object = value => !!value && typeof value === 'object' && !Array.isArray(value);
     const valid = value => typeof value === 'string' && value.trim() === value && !!value && value.length <= 512;
@@ -323,6 +326,9 @@ window.HAEMA_TEST_HOST = (() => {
             calendarMessage || (session.sending ? '호스트가 답변을 작성하고 있어요.' : '');
         session.historyReady = true;
         updateReady(session);
+        if (isFinishing(session) && !session.sending) {
+            void globalThis.HAEMA_CONSOLE?.refreshHostMemoryList?.(session);
+        }
         const needsAccount = calendarRequest(session);
         if (session === active && needsAccount && session.calendarCheckedTurn !== needsAccount.turnId) {
             session.calendarCheckedTurn = needsAccount.turnId;
@@ -331,7 +337,7 @@ window.HAEMA_TEST_HOST = (() => {
     }
     function schedulePoll(session) {
         clearTimeout(session.timer);
-        if (session !== active) return;
+        if (!canFinish(session)) return;
         if (!session.records.some(turn => turn.state === 'pending')) return;
         if (session.records.some(turn => turn.state === 'pending' &&
             ['not_connected', 'reauth_required'].includes(calendarState(session, turn)))) return;
@@ -390,6 +396,8 @@ window.HAEMA_TEST_HOST = (() => {
         notify = onChange;
         try {
             const next = getSession(scope, hostId) || getUnconnectedDraft(hostId);
+            if (finishing && finishing !== next) stopFinishing();
+            if (finishing === next) finishing = null;
             if (next !== active) { pauseQueue(active); finishObservation(active, 'closed'); }
             active = next;
         }
@@ -399,13 +407,32 @@ window.HAEMA_TEST_HOST = (() => {
         if (session.unconnected) { changed(session); return; }
         refresh(session);
     }
+    function stopFinishing() {
+        if (!finishing) return;
+        pauseQueue(finishing);
+        clearTimeout(finishing.timer);
+        finishing = null;
+    }
+    function leaveForSolo(scope) {
+        const session = active;
+        if (session?.scope?.hostId !== 'friend' || !scope ||
+            !globalThis.HAEMA_CONVERSATION_SESSION.sameScope(session.storageScope, scope)) return reset();
+        finishObservation(session, 'closed');
+        active = null;
+        notify = null;
+        // Only an explicit send can populate this queue. The separate draft stays in this tab.
+        finishing = session;
+        clearTimeout(session.friendTimer);
+        if (session.queue.length && !session.queuePaused) void drain(session);
+    }
     function reset() {
+        stopFinishing();
         pauseQueue(active);
         finishObservation(active, 'closed');
         active = null; notify = null;
         for (const session of sessions.values()) clearTimeout(session.timer);
     }
-    window.addEventListener?.('pagehide', () => { pauseQueue(active); finishObservation(active, 'closed'); });
+    window.addEventListener?.('pagehide', () => { stopFinishing(); pauseQueue(active); finishObservation(active, 'closed'); });
     async function loadHosts() {
         if (!active?.scope) return catalogReady;
         if (catalogRequest) return catalogRequest;
@@ -578,7 +605,7 @@ window.HAEMA_TEST_HOST = (() => {
             return false;
         } finally {
             session.submitting = false;
-            if (readBack && session === active) await refresh(session, false);
+            if (readBack && canFinish(session)) await refresh(session, false);
             if (session.uncertain) pauseQueue(session);
             changed(session);
             void drain(session);
@@ -648,21 +675,21 @@ window.HAEMA_TEST_HOST = (() => {
         session.queueProof = proof;
     }
     function drain(session, resume = false) {
-        if (session !== active || !session.queue?.length || session.pending || session.sending ||
+        if (!canFinish(session) || !session.queue?.length || session.pending || session.sending ||
             session.refreshing || session.submitting || session.loading || session.uncertain ||
             !session.ready || (session.queuePaused && !resume)) return false;
         const modal = apiModal();
         const current = modal?.captureAiConnection?.();
         const previous = session.queueProof;
         const sameProfile = current && previous && previous.revision === current.revision &&
-            ['model', 'provider', 'baseURL', 'maskedKey'].every(key => previous.profile?.[key] === current.profile?.[key]);
+            ['profileId', 'model', 'provider', 'baseURL', 'maskedKey'].every(key => previous.profile?.[key] === current.profile?.[key]);
         const confirmedChange = resume && session.queuePaused;
         if (!canSend(session) || (modal?.captureAiConnection && (!current || (!confirmedChange && !sameProfile)))) {
             pauseQueue(session);
             changed(session);
             return false;
         }
-        if (session.collectTurns && !resume && scheduleFriend(session)) return false;
+        if (session === active && session.collectTurns && !resume && scheduleFriend(session)) return false;
         clearTimeout(session.friendTimer);
         if (!takeTurn(session)) return false;
         session.queuePaused = false;
@@ -815,7 +842,7 @@ window.HAEMA_TEST_HOST = (() => {
         catch (error) { session.calendarNotice = message(error.code); }
         finally { session.calendarBusy = false; changed(session); }
     }
-    return { hosts, get state() { return active || idle; }, loadHosts, activate, reset, send, retry, fragments, resumeQueue: () => active && drain(active, true), refresh, setDraft, observeComposition: text => observe(text, 'composing'), memoryResultText,
+    return { hosts, get state() { return active || idle; }, loadHosts, activate, reset, leaveForSolo, isFinishing, send, retry, fragments, resumeQueue: () => active && drain(active, true), refresh, setDraft, observeComposition: text => observe(text, 'composing'), memoryResultText,
         pendingDiagnostic: () => active?.uncertain && active.pending ? deliveryInfo(active, active.pending.turnId) : '',
         calendarRequest, toggleCalendarSettings, restoreCalendarRequest, calendarStatus, connectCalendar, disconnectCalendar };
 })();

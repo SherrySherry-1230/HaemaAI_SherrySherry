@@ -30,7 +30,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20261227-chat";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20261227-history";
         document.body.append(entry);
     }, { once: true });
 })();
