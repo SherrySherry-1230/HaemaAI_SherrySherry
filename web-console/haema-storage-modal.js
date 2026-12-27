@@ -546,13 +546,13 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 state?.connection !== "awaiting-permission";
             if (launcherControls) launcherControls.hidden = (!managingStore && !offerLauncher) ||
                 installPlatform !== downloads?.detectPlatform?.();
-            title.textContent = download ? (updatingInstall ? "1. 새 설치 파일 다운로드" : "1. 설치 파일 다운로드") : unpack ? "2. 새 폴더에 압축 풀기" :
+            title.textContent = download ? (updatingInstall ? "1. 전체 설치 파일 다운로드" : "1. 설치 파일 다운로드") : unpack ? "2. 새 폴더에 압축 풀기" :
                 run ? "3. 압축을 푼 폴더의 실행 파일 열기" : "웹콘솔 연결 확인";
             overlay.querySelector("#storageDownloadChoice").hidden = !download;
             overlay.querySelector(".storage-download-location").hidden = !asset || !(download || unpack);
             showLauncherFiles(overlay, asset ? installPlatform : "");
             overlay.querySelector("#storageInstalledOptions").hidden = !download || managingStore;
-            overlay.querySelector("#storageUpdateGuide").textContent = updatingInstall ? "처음 설치 안내" : "새 버전 설치 안내";
+            overlay.querySelector("#storageUpdateGuide").textContent = updatingInstall ? "처음 설치 안내" : "새 폴더에 전체 설치";
             const resetNeeded = verify && !!bridge?.canResetRememberedConnection?.();
             reset.hidden = !resetNeeded;
             reset.querySelector("button").disabled = checking;
@@ -1093,6 +1093,21 @@ window.HAEMA_STORAGE_MODAL = (function () {
         const platform = globalThis.HAEMA_STORAGE_DOWNLOADS?.detectPlatform?.();
         const showControls = supportsLauncher(platform);
         const pathPlaceholder = { windows: "C:\\Users\\yourname\\Documents\\해마", macos: "/Users/yourname/Documents/해마" }[platform] || "저장할 폴더의 전체 경로";
+        const updates = globalThis.HAEMA_STORAGE_DOWNLOADS?.updateDownloads;
+        const updateControls = updates ? [
+            '      <div class="form-group" id="storageUpdateDownloads">',
+            '        <div class="form-label">기존 실행기 업데이트 · 2026.12.27</div>',
+            '        <div class="input-group">',
+            '          <a class="btn" id="storageUpdateWindows" target="_blank" rel="noopener noreferrer" aria-describedby="storagePatchHint">Windows 업데이트 ZIP</a>',
+            '          <a class="btn" id="storageUpdateMac" target="_blank" rel="noopener noreferrer" aria-describedby="storagePatchHint">macOS 업데이트 ZIP</a>',
+            '        </div>',
+            '        <p class="form-hint" id="storagePatchHint">테스트 권한이 있는 Google 계정으로 받아 주세요. 실행기를 끄고 별도 폴더에 압축을 푼 뒤 기존 설치 폴더의 두 파일만 교체하세요.</p>',
+            '        <details><summary>교체할 파일과 순서</summary>',
+            '          <p>기존 실행 창에서 Ctrl+C를 눌러 종료하세요. 기존 설치 폴더에서 manifest.json과 common 폴더 안의 connect.mjs를 백업한 뒤, 압축을 푼 두 파일을 같은 위치에 각각 복사하세요.</p>',
+            '          <p>폴더 전체를 바꾸지 마세요. 기존 연결 파일로 다시 실행하고 쩜통 경로와 쩜 개수를 확인하세요.</p>',
+            '        </details>',
+            '      </div>',
+        ].join("\n") : "";
         const downloadControls = [
             '        <h3 class="form-label" id="storageInstallTitle" tabindex="-1"></h3>',
             '        <div id="storageDownloadChoice">',
@@ -1120,7 +1135,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '        </div>',
             '        <details id="storageInstalledOptions"><summary>이미 설치하셨나요?</summary>',
             '          <button class="btn" id="storageUseInstalled" type="button">설치된 쩜통 연결 확인</button>',
-            '          <button class="btn" id="storageUpdateGuide" type="button">새 버전 설치 안내</button>',
+            '          <button class="btn" id="storageUpdateGuide" type="button">새 폴더에 전체 설치</button>',
             '        </details>',
         ].join("\n");
         const body = !connected ? [
@@ -1163,7 +1178,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
 
             '      </details>',
             '      <details id="storageDownloadOptions">',
-            '        <summary>새 버전 설치 안내</summary>',
+            '        <summary>새 폴더에 전체 설치</summary>',
             downloadControls,
             '      </details>',
         ].join("\n");
@@ -1181,6 +1196,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
 
             '    <div class="modal-body">',
             renderConnectionFeedback(),
+            updateControls,
             body,
             renderLauncherFiles(),
             showControls ? renderStorageControls() : '',
@@ -1194,6 +1210,10 @@ window.HAEMA_STORAGE_MODAL = (function () {
         const overlay = document.getElementById("storageModalOverlay");
         const closeBtn = document.getElementById("storageModalClose");
         if (!overlay || !closeBtn) return;
+        if (updates) {
+            overlay.querySelector("#storageUpdateWindows").href = updates.windows;
+            overlay.querySelector("#storageUpdateMac").href = updates.macos;
+        }
         overlay.classList.add("active");
         const state = { returnFocus, draft: previous?.draft };
         modalFocus.set(overlay, state);

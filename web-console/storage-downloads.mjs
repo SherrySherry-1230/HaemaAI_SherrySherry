@@ -11,6 +11,12 @@ const repository = 'SherrySherry-1230/HaemaAI_SherrySherry';
 const tag = 'console-installers';
 const releaseApi = 'https://api.github.com/repos/' + repository + '/releases/tags/' + tag;
 const downloadBase = 'https://github.com/' + repository + '/releases/download/' + tag + '/';
+// An update is never a fallback for a missing full installer.
+export const updateDownloads = Object.freeze({
+    windows: 'https://drive.google.com/uc?export=download&id=1RYNzrHqvqZA0h5n4T80d-oeon5hrhbQk',
+    macos: 'https://drive.google.com/uc?export=download&id=1LcCTg0v9_ALEAxP1161R08oaOa5207kV',
+});
+
 // Published assets are pinned by name and SHA-256.
 const installers = Object.freeze({
     windows: {
