@@ -119,6 +119,56 @@ test('earlier messages are read once, never submitted, and isolated by conversat
   }
 });
 
+test('relationship thickness preserves raw values in both memory formats', async () => {
+  const source = await readFile(new URL('../web-console/haema-console.js', import.meta.url), 'utf8');
+  const app = runInNewContext(source + '\nHAEMA_CONSOLE;', {});
+  const labels = jjum => Array.from(app.displayRelations(jjum), row => app.seonDisplay(row.weight).label);
+  assert.deepEqual(labels({seons: [{weight: 1}, {weight: 0}, {}]}), ['두께 1', '두께 0', '두께 확인 전']);
+  assert.deepEqual(labels({schemaVersion: 5, seons: {
+    general: [{targetId: 'a', weight: 0.25}], parentChild: [{targetId: 'b', weight: 2}],
+    upperLower: [{targetId: 'c', receivedWeight: 8.5}],
+  }}), ['두께 0.25', '두께 2', '두께 8.5']);
+});
+
+test('an introduction review cannot refresh a different store or reload the foreground list twice', async () => {
+  const source = await readFile(new URL('../web-console/haema-console.js', import.meta.url), 'utf8');
+  const scope = { ownerId: 'test', storageRoot: '/one', storageId: 'one' };
+  let current = scope, reloads = 0, release, deadline;
+  const app = runInNewContext(source + '\nHAEMA_CONSOLE;', {
+    HAEMA_LOCAL_CONNECTION: { request: () => new Promise(resolve => { release = state => resolve(Response.json({state})); }) },
+    HAEMA_CONVERSATION_SESSION: { sameScope: (a, b) => a === b },
+    setTimeout: (fn, ms) => { assert.equal(ms, 30000); deadline = fn; }, clearTimeout() {},
+  });
+  Object.assign(app, {isStorageReady: () => true, getConversationScope: () => current,
+    loadLocalServerData: async () => { reloads++; }});
+  assert.equal(await app.refreshSelfReview(scope, true), 'skipped');
+  app.selfReviewSupported = true;
+  for (const state of ['reviewed', 'failed']) {
+    const result = app.refreshSelfReview(scope, true);
+    release(state);
+    assert.equal(await result, state);
+  }
+  const stale = app.refreshSelfReview(scope, true);
+  current = { ...scope, storageId: 'two' };
+  release('reviewed');
+  assert.equal(await stale, 'stale');
+  assert.equal(reloads, 0);
+  current = scope;
+  let finish;
+  const foreground = new Promise(resolve => { finish = resolve; });
+  const deferred = app.refreshSelfReview(scope, true, foreground);
+  deadline();
+  assert.equal(await deferred, 'pending');
+  release('reviewed');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reloads, 0);
+  app.statusText = '자기소개 검토 대기';
+  finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reloads, 1);
+  assert.equal(app.statusText, '자기소개 검토 완료');
+});
+
 test('solo mode separates confirmed writes, skipped candidates and sanitized failure details', async () => {
   const source = await readFile(new URL('../web-console/haema-console.js', import.meta.url), 'utf8');
   const app = runInNewContext(source + '\nHAEMA_CONSOLE;', {});

@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy YAONG1230 2026-11-09
 (() => {
     'use strict';
@@ -54,7 +55,7 @@
 
         const known = finite(weight);
         const appearance = known && styles[weight] || unknownStyle;
-        const label = known ? `연결 강도 ${weight}` : '연결 강도 확인 전';
+        const label = known ? `두께 ${weight}` : '두께 확인 전';
         pathElement.setAttribute('d', path);
         pathElement.setAttribute('vector-effect', 'non-scaling-stroke');
         pathElement.setAttribute('aria-label', label);

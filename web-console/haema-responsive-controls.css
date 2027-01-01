@@ -1,3 +1,4 @@
+/* @editedBy SherrySherry 2027-01-02 */
 /* @editedBy SherrySherry 2026-12-20 */
 /* @editedBy SherrySherry 2026-12-19 */
 /* @editedBy SherrySherry 2026-12-03 */
@@ -530,8 +531,29 @@
 }
 .storage-signal[data-tone="checking"] .storage-signal-icon::before { content: none; }
 @keyframes storage-signal-spin { to { transform: rotate(1turn); } }
+.haema-dialog.introduction-preparation[open] {
+    display: grid;
+    justify-items: center;
+    gap: 16px;
+    width: min(290px, calc(100vw - 32px));
+    outline: 2px solid var(--logo-pink);
+    padding: 30px 16px;
+    text-align: center;
+    font: 400 20px/1.4 "CookieRun Black", Pretendard, sans-serif;
+}
+.introduction-preparation::before {
+    content: "";
+    width: 38px;
+    height: 38px;
+    border: 4px solid #f8e5ea;
+    border-top-color: #b24f73;
+    border-right-color: var(--logo-pink);
+    border-radius: 50%;
+    animation: storage-signal-spin .85s linear infinite;
+}
 @media (prefers-reduced-motion: reduce) {
-    .storage-signal[data-tone="checking"] .storage-signal-icon { animation: none; }
+    .storage-signal[data-tone="checking"] .storage-signal-icon,
+    .introduction-preparation::before { animation: none; }
 }
 .storage-signal-copy { min-width: 0; flex: 1; }
 .storage-signal-copy strong { display: block; font: 400 15px/1.45 "CookieRun Black", Pretendard, sans-serif; }

@@ -1154,8 +1154,8 @@ HAEMA_CONSOLE.openLatestResult = function() {
 // @editedBy YAONG1230 2026-10-16: Figma 52:547 / 25:46 / 49:526, 내부 스크롤
 // Display only: preserve the stored raw value and distinguish missing values from zero.
 HAEMA_CONSOLE.seonDisplay = function(weight) {
-    if (!Number.isFinite(weight)) return { weight: null, label: '연결 강도 확인 전' };
-    return { weight, label: '연결 강도 ' + weight };
+    if (!Number.isFinite(weight)) return { weight: null, label: '두께 확인 전' };
+    return { weight, label: '두께 ' + weight };
 };
 
 HAEMA_CONSOLE.displayRelations = function(jjum, fallback = []) {
@@ -1475,11 +1475,9 @@ HAEMA_CONSOLE.renderJJumListSection = function() {
         }).join('');
         const seons = this.displayRelations(jjum).filter(relation => relation && typeof relation === 'object').map(relation => {
             const target = jjums.find(item => item.jjumId === relation.targetId);
-            const weightField = relation.kind === 'upperLower' ? 'receivedWeight' : 'weight';
-            const strength = relation.kind && Number.isFinite(relation.weight)
-                ? weightField + ' ' + relation.weight : this.seonDisplay(relation.weight).label;
+            const thickness = this.seonDisplay(relation.weight).label;
             return '<div class="seon-item"><span class="seon-target">' + escape(target?.jjumName || '목록 밖의 쩜') + '</span><span class="seon-label">' + escape([relation.kind, relation.label].filter(Boolean).join(' · ') || '연결') + '</span>' +
-                '<span class="seon-strength">' + escape(strength) + '</span></div>';
+                '<span class="seon-strength">' + escape(thickness) + '</span></div>';
         }).join('');
         const regionKey = Array.from(id, char => char.codePointAt(0).toString(16)).join('-');
         const detailsId = 'jjum-content-' + regionKey;
@@ -1876,28 +1874,46 @@ HAEMA_CONSOLE.openIntroduction = function(onboarding = false) {
 };
 
 // Resume a profile saved in setup mode once the selected runner supports local review.
-HAEMA_CONSOLE.refreshSelfReview = function(scope, force = false) {
-    if (!this.selfReviewSupported || !this.hasStorageId(scope) || !this.isStorageReady()) return;
-    const key = JSON.stringify([scope.ownerId, scope.storageId]);
-    if (this.selfReviewRequest?.key === key && !force) return;
+HAEMA_CONSOLE.refreshSelfReview = async function(scope, force = false, foregroundDone) {
+    if (!this.selfReviewSupported || !this.hasStorageId(scope) || !this.isStorageReady()) return 'skipped';
+    const key = JSON.stringify([scope.ownerId, scope.storageRoot, scope.storageId]);
+    if (this.selfReviewRequest?.key === key && !force) return 'skipped';
     const request = { key };
     this.selfReviewRequest = request;
     const current = () => this.selfReviewRequest === request && this.selfReviewSupported &&
         HAEMA_CONVERSATION_SESSION.sameScope(scope, this.getConversationScope());
-    void (async () => {
+    let background = !force;
+    const review = (async () => {
         while (current()) {
             const response = await HAEMA_LOCAL_CONNECTION.request('introduction.review', { ownerId: scope.ownerId, storageId: scope.storageId });
-            if (!response.ok || !current()) return;
+            if (!response.ok) return 'failed';
             const result = await response.json();
-            if (!current()) return;
-            if (result.inProgress === true) {
-                await new Promise(resolve => setTimeout(resolve, 1000));
-                continue;
-            }
-            if (['reviewed', 'failed'].includes(result.state)) await this.loadLocalServerData();
-            return;
+            if (!current()) return 'stale';
+            if (!result.inProgress) return ['reviewed', 'failed', 'pending'].includes(result.state) ? result.state : 'skipped';
+            await new Promise(resolve => setTimeout(resolve, 1000));
         }
-    })().catch(() => { /* A later full connection can resume the durable pending memory. */ });
+        return 'stale';
+    })().catch(() => 'failed').then(async state => {
+        if (!current()) return 'stale';
+        // The foreground save reloads the list itself. A later review must refresh it separately.
+        if (background && (state === 'reviewed' || state === 'failed')) {
+            // A late review must not supersede the save's list read or its pending notice.
+            if (foregroundDone) await foregroundDone;
+            if (!current()) return 'stale';
+            if (this.statusText === '자기소개 검토 대기') {
+                this.statusText = state === 'reviewed' ? '자기소개 검토 완료' : '자기소개 검토 확인 필요';
+            }
+            try { await this.loadLocalServerData(); } catch { return 'failed'; }
+        }
+        return state;
+    });
+    if (!force) return review;
+    let timer;
+    const deadline = new Promise(resolve => {
+        timer = setTimeout(() => { background = true; resolve('pending'); }, 30000);
+    });
+    try { return await Promise.race([review, deadline]); }
+    finally { clearTimeout(timer); }
 };
 
 HAEMA_CONSOLE.refreshApiStatus = async function() {

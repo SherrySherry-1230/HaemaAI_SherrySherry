@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-11-30
 // @editedBy YAONG1230 2026-11-30: finish optional introduction during onboarding.
@@ -118,8 +119,9 @@
         if (save) {
             save.disabled = !isCurrent(consoleApp, record) || record.saving || !canFinishWithoutSave(consoleApp, record) &&
                 (!consoleApp.canUseIntroduction() || record.loading || !record.loaded || !record.text.trim());
-            save.textContent = record.saving ? '저장 중…' : consoleApp.introductionOnboarding ? '완료' :
-                record.pendingRetry && record.text === record.pendingRetry.text ? '자아쩜 반영 다시 시도' : '저장';
+            save.textContent = record.saving ? '저장 중…' :
+                record.pendingRetry && record.text === record.pendingRetry.text ? '자아쩜 반영 다시 시도' :
+                consoleApp.introductionOnboarding ? '완료' : '저장';
         }
         if (reload) reload.disabled = record.loading || record.saving || !identified(consoleApp, record) || !isCurrent(consoleApp, record);
         if (retry) {
@@ -208,6 +210,7 @@
     }
     function open(consoleApp, onboarding = false) {
         const record = currentRecord(consoleApp);
+        if (record.saving) return;
         consoleApp.introductionOnboarding = onboarding ? {} : null;
         consoleApp.modalReturnFocus = consoleApp.getFocusReference(onboarding ? document.getElementById('introductionBtn') : document.activeElement);
         consoleApp.modalMode = 'introduction';
@@ -254,12 +257,26 @@
         refresh(consoleApp, record);
     }
     function canFinishWithoutSave(consoleApp, record) {
-        return !!consoleApp.introductionOnboarding && !record.dirty && !record.draftWarning;
+        return !!consoleApp.introductionOnboarding && !record.dirty && !record.draftWarning && !record.pendingRetry;
+    }
+    function preparationDialog() {
+        // The console replaces #app while the list loads. Keep the modal in the browser's top layer.
+        const dialog = document.createElement('dialog');
+        dialog.className = 'haema-dialog introduction-preparation';
+        dialog.textContent = '해마 준비 중💧💧';
+        dialog.setAttribute('aria-label', dialog.textContent);
+        dialog.setAttribute('aria-modal', 'true');
+        dialog.setAttribute('closedby', 'none');
+        dialog.addEventListener('cancel', event => event.preventDefault());
+        dialog.addEventListener('keydown', event => {
+            if (['Escape', 'Enter', ' ', 'Tab'].includes(event.key)) event.preventDefault();
+        });
+        return dialog;
     }
     async function save(consoleApp, retrySaved = false) {
         const record = consoleApp.modalData;
         const onboarding = consoleApp.introductionOnboarding;
-        if (!record || !isCurrent(consoleApp, record) || record.saving) return;
+        if (!record || !isOpen(consoleApp, record) || !isCurrent(consoleApp, record) || record.saving) return;
         if (canFinishWithoutSave(consoleApp, record) && !retrySaved) {
             consoleApp.closeModal();
             return;
@@ -271,43 +288,95 @@
         const text = retry ? pending.text : record.text;
         const revision = retry ? pending.revision : record.revision;
         if (!text.trim()) return;
+        const dialog = preparationDialog();
+        const returnFocus = consoleApp.modalReturnFocus;
+        const epoch = consoleApp.conversationScopeEpoch;
+        const current = () => epoch === consoleApp.conversationScopeEpoch && isCurrent(consoleApp, record);
+        let timeout, scopeCheck, finishForeground, saved = false;
+        const interrupted = new Promise((_, reject) => {
+            timeout = setTimeout(() => reject({ code: 'INTRODUCTION_TIMEOUT' }), 120000);
+            scopeCheck = setInterval(() => {
+                if (!current()) reject({ code: 'INTRODUCTION_STALE' });
+            }, 250);
+        });
+        // Race each step separately so a late response cannot start the next step or overwrite a retry.
+        const wait = async operation => {
+            const result = await Promise.race([operation, interrupted]);
+            if (!current()) throw { code: 'INTRODUCTION_STALE' };
+            return result;
+        };
         record.saving = true;
-        record.error = '';
+        record.error = record.notice = '';
         preserveDraft(record);
-        refresh(consoleApp, record);
         try {
-            await consoleApp.verifyConversationScope(record.scope);
-            const result = await client().save(record.scope, text, revision);
-            await consoleApp.verifyConversationScope(record.scope);
+            consoleApp.closeModal();
+            document.body.append(dialog);
+            dialog.showModal();
+            await wait(consoleApp.verifyConversationScope(record.scope));
+            const result = await wait(client().save(record.scope, text, revision));
+            await wait(consoleApp.verifyConversationScope(record.scope));
             if (result.introductionUsage !== undefined) consoleApp.receiveIntroductionUsage?.(record.scope, result.introductionUsage);
             if (!result.ok && !result.introductionSaved) throw result;
             acceptSaved(record, result);
+            saved = true;
             record.dirty = record.text !== record.serverText;
-            record.notice = record.dirty ? '작성 중인 입력은 유지했어요.' :
-                record.pendingRetry ? '' : result.userSelfJJum?.contentSynced === true
-                    ? '소개 속 다른 주제는 호스트 대화에서 따로 처리해요.'
-                    : '';
-            preserveDraft(record, !record.dirty);
-            if (result.ok && result.userSelfJJum?.status === 'synced') {
-                record.listNeedsRefresh = true;
-                consoleApp.refreshSelfReview?.(record.scope, true);
+            if (record.dirty) record.notice = '작성 중인 입력은 유지했어요.';
+            if (record.pendingRetry) return;
+            if (record.binding?.status !== 'synced') {
+                record.error = '자기소개를 저장했어요. 자아쩜 반영 상태는 확인하지 못했어요.';
+                return;
             }
-            await refreshSavedJJum(consoleApp, record);
-            if (onboarding && onboarding === consoleApp.introductionOnboarding && isOpen(consoleApp, record) &&
-                isCurrent(consoleApp, record) && !record.dirty && !retrySaved) {
-                if (record.pendingRetry) consoleApp.statusText = '자기소개를 저장했어요. 자아쩜 반영 상태는 자기소개에서 확인할 수 있어요.';
-                consoleApp.closeModal();
+            record.listNeedsRefresh = true;
+            const foregroundDone = new Promise(resolve => { finishForeground = resolve; });
+            const review = await wait(consoleApp.refreshSelfReview?.(record.scope, true, foregroundDone));
+            if (review === 'stale') throw { code: 'INTRODUCTION_STALE' };
+            await wait(consoleApp.loadLocalServerData());
+            record.listNeedsRefresh = consoleApp.memoryListStatus !== 'ready' ||
+                !consoleApp.allJJums?.some(item => item.jjumId === record.binding.jjumId);
+            if (record.listNeedsRefresh) {
+                record.error = '자기소개를 저장했어요. 목록에서 자아쩜을 찾지 못했어요. 저장된 소개를 다시 확인해 주세요.';
+            } else if (review === 'failed') {
+                record.error = '자기소개를 저장했어요. 자아쩜 추가 검토는 완료하지 못했어요.';
+            } else if (review === 'pending') {
+                record.notice = '자아쩜 추가 검토가 아직 끝나지 않았어요.';
+                consoleApp.statusText = '자기소개 검토 대기';
+            } else if (!record.dirty && selfStatus(consoleApp, record)?.confirmed) {
+                record.notice = '소개 속 다른 주제는 호스트 대화에서 따로 처리해요.';
             }
         } catch (error) {
-            record.error = error.code === 'INTRODUCTION_CONFLICT'
-                ? '저장된 소개가 바뀌었어요. 입력은 유지했으니 저장된 소개를 다시 확인한 뒤 저장해 주세요.'
-                : error.code === 'INTRODUCTION_NOT_READY'
-                    ? '자기소개 저장 기능을 준비 중이에요. 입력은 이 탭에 보관해요.'
-                    : error.error || error.message || '저장 완료를 확인하지 못했어요. 입력은 유지했어요.';
-            if (error.code === 'INTRODUCTION_CONFLICT' || error.code === 'INTRODUCTION_NOT_READY') record.loaded = false;
+            if (!current() || error.code === 'INTRODUCTION_STALE') {
+                record.loaded = false;
+                record.error = '연결이 바뀌었어요. 저장된 소개를 다시 확인해 주세요.';
+            } else if (saved) {
+                record.error = '자기소개를 저장했어요. 쩜 목록 반영은 확인하지 못했어요. 저장된 소개를 다시 확인해 주세요.';
+            } else if (error.code === 'INTRODUCTION_TIMEOUT') {
+                record.loaded = false;
+                record.error = '응답이 늦어 저장 여부를 확인하지 못했어요. 입력은 유지했으니 저장된 소개를 다시 확인해 주세요.';
+            } else {
+                record.error = error.code === 'INTRODUCTION_CONFLICT'
+                    ? '저장된 소개가 바뀌었어요. 입력은 유지했으니 저장된 소개를 다시 확인한 뒤 저장해 주세요.'
+                    : error.code === 'INTRODUCTION_NOT_READY'
+                        ? '자기소개 저장 기능을 준비 중이에요. 입력은 이 탭에 보관해요.'
+                        : error.error || error.message || '저장 완료를 확인하지 못했어요. 입력은 유지했어요.';
+                if (error.code === 'INTRODUCTION_CONFLICT' || error.code === 'INTRODUCTION_NOT_READY') record.loaded = false;
+            }
         } finally {
+            finishForeground?.();
+            clearTimeout(timeout);
+            clearInterval(scopeCheck);
+            if (dialog.open) dialog.close();
+            dialog.remove();
             record.saving = false;
-            notify(consoleApp, record);
+            if (!current()) return;
+            if (saved && !record.dirty) preserveDraft(record, true);
+            const restore = onboarding === consoleApp.introductionOnboarding && !consoleApp.modalMode && !document.querySelector('dialog[open], .modal-overlay.active');
+            if (restore && (record.error || record.pendingRetry || record.dirty || record.draftWarning)) {
+                consoleApp.modalReturnFocus = returnFocus;
+                consoleApp.modalMode = 'introduction';
+                consoleApp.modalData = record;
+            }
+            consoleApp.render();
+            if (restore && !consoleApp.modalMode) consoleApp.findFocusTarget(returnFocus)?.focus({ preventScroll: true });
         }
     }
     function hasSaved(consoleApp) {
