@@ -300,7 +300,6 @@ function renderApiKeyModalContent(data = {}) {
         <section class="form-group" aria-label="현재 쩜통의 API 설정">
             <strong class="form-label">현재 쩜통의 API 설정</strong>
             <div class="form-hint" id="currentApiSettings" role="status">저장된 설정 확인 중…</div>
-            <button class="btn btn-primary" type="button" id="apiOnboardingNext" hidden>다음 · ③ 자기소개</button>
             <button class="btn btn-ghost" type="button" id="apiDisconnect" hidden>API 연결 해제</button>
         </section>
         <form id="modalApiForm" autocomplete="off" method="dialog" novalidate>

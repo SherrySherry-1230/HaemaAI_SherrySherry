@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-27
 // @editedBy YAONG1230 2026-12-27
 // @editedBy YAONG1230 2026-12-23
@@ -3585,6 +3586,7 @@ HAEMA_CONSOLE.renderModal = function() {
         '<div class="modal-footer">' +
         '<button class="btn btn-secondary" id="modalCancel">' + (this.modalMode === 'introduction' ? '닫기' : '취소') + '</button>' +
         '<button class="btn btn-primary" id="modalSave" disabled>' + saveText + '</button>' +
+        (this.modalMode === 'apiKey' ? '<button class="btn btn-primary" type="button" id="apiOnboardingNext" hidden>다음 · ③ 자기소개</button>' : '') +
         '</div>' +
         '</div>' +
         '</div>';
