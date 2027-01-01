@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-20
@@ -336,11 +337,10 @@ async function renderSavedKeysList() {
         const state = savedProfileState(item);
         const stored = storedProfile(item);
         const receipt = stored?.maskedKey || (state === "active" && confirmedProfile()?.maskedKey) || browserKeyHint(item);
-        const otherStore = item.scope && !sameStorageScope(item.scope, currentStorageScope());
-        const maskedKey = otherStore ? "다른 쩜통의 설정" : receipt ? keyHint(receipt) + " · 저장된 키" : state === "matching" ? "현재 서버 설정과 일치" :
+        const maskedKey = receipt ? keyHint(receipt) + " · 저장된 키" :
             item.requiresKey ? "키 입력 필요" : isLocalProvider(item.provider) ? "키 없이 연결" : "";
         const isSelected = state === "active" || (!item.requiresKey && item.keyId === activeId());
-        const useLabel = state === "active" ? "선택됨" : state === "matching" ? "현재 설정 유지" : "사용";
+        const useLabel = state === "active" ? "선택됨" : "사용";
         return `
             <div class="saved-key-item ${isSelected ? "selected" : ""}" data-key-id="${escapeAttr(item.keyId)}">
                 <button type="button" class="saved-key-main edit-key-btn" data-key-id="${escapeAttr(item.keyId)}">
@@ -406,8 +406,7 @@ function matchesKeyReceipt(key, receipt) {
 // 여러 키를 목록 형태로 저장/불러오기/삭제/전환할 수 있게 한다.
 // 암호화된 ConsoleConfigStore를 사용한다.
 
-// New browser profiles store only display/connection metadata. Previously saved
-// profiles remain readable with their original key until explicitly edited.
+// Preserve other stores and unassigned profiles on disk. Only show confirmed matches.
 const profilesKey = 'haema_api_profile_metadata_v1';
 function readProfileMetadata() {
     const parsed = JSON.parse(localStorage.getItem(profilesKey) ?? '[]');
@@ -418,9 +417,18 @@ function readProfileMetadata() {
     }
     return parsed;
 }
+function matchesProfile(keyId, scope) {
+    return item => item?.keyId === keyId && sameStorageScope(item?.scope, scope);
+}
+
 async function getSavedKeys() {
-    const profiles = new Map((await getLegacyKeys()).map(item => [item.keyId, item]));
-    for (const item of readProfileMetadata()) profiles.set(item.keyId, item);
+    const scope = currentStorageScope();
+    if (!scope) return [];
+    const profiles = await getLegacyKeys(scope);
+    if (!sameStorageScope(scope, currentStorageScope())) return [];
+    for (const item of readProfileMetadata()) {
+        if (sameStorageScope(item.scope, scope)) profiles.set(item.keyId, item);
+    }
     const store = profileStore();
     for (const row of store?.rows || []) {
         const existing = profiles.get(row.keyId);
@@ -458,17 +466,20 @@ function storedProfile(item) {
     return sameStorageScope(store?.scope, item?.scope) &&
         store.rows.find(row => row.keyId === item.keyId && sameConnection(row, item));
 }
-async function getLegacyKeys() {
+async function getLegacyKeys(scope) {
     const encrypted = localStorage.getItem('haema.console.config.v1');
     let current;
     if (encrypted) {
         try { current = (await loadEncryptedConfig(encrypted)).config.sets; }
-        catch { return []; }
+        catch { return new Map(); }
     }
     let previous = [];
     try { previous = readPlainProfiles(localStorage.getItem('haema_api_keys')); }
     catch { /* Encrypted profiles are independent of the older list. */ }
-    return [...new Map([...previous, ...(current || [])].map(item => [item.keyId, item])).values()];
+    // Filter before merging by ID. Different stores can reuse the same ID.
+    return new Map([...previous, ...(current || [])]
+        .filter(item => sameStorageScope(item?.scope, scope))
+        .map(item => [item.keyId, item]));
 }
 function readPlainProfiles(raw) {
     if (!raw) return [];
@@ -498,10 +509,11 @@ async function loadEncryptedConfig(raw = localStorage.getItem('haema.console.con
 function persistProfileMetadata(keyItem, isNew, scope) {
     const { keyId, name, provider, model, baseURL, updatedAt } = keyItem;
     const profiles = readProfileMetadata();
-    const previous = profiles.find(item => item.keyId === keyId);
+    const matches = matchesProfile(keyId, scope);
+    const previous = profiles.find(matches);
     const metadataOnly = isNew || previous?.metadataOnly === true ||
         (!localStorage.getItem('haema.console.config.v1') && !localStorage.getItem('haema_api_keys'));
-    const next = profiles.filter(item => item.keyId !== keyId);
+    const next = profiles.filter(item => !matches(item));
     next.push({ keyId, name, provider, model, baseURL, updatedAt, requiresKey: !!keyItem.apiKey || !!keyItem.savedKeyStorageId, metadataOnly, ...(scope && { scope }) });
     localStorage.setItem(profilesKey, JSON.stringify(next));
 }
@@ -600,12 +612,9 @@ async function readBackSettings(item, scope) {
     }
 }
 
-// Older rows have no store identity. They can keep the server's current settings,
-// but matching a provider and model cannot establish which credential was used.
 function savedProfileState(item) {
     const profile = confirmedProfile();
     if (!item?.requiresKey || !item.keyId || item.keyId !== activeId() || !sameConnection(item, profile)) return "";
-    if (item.scope === undefined) return "matching";
     return sameStorageScope(item.scope, profile.scope) ? "active" : "";
 }
 
@@ -1074,30 +1083,35 @@ async function deleteKey(keyId) {
         }
     }
     try {
-        const metadata = readProfileMetadata().find(item => item.keyId === keyId);
+        const scope = currentStorageScope();
+        if (!scope) return false;
+        const matches = matchesProfile(keyId, scope);
+        const metadata = readProfileMetadata().find(matches);
         const legacyKey = 'haema.console.config.v1';
-        const stored = profileStore()?.rows.find(item => item.keyId === keyId);
+        const store = profileStore();
+        const stored = store?.rows.find(item => item.keyId === keyId);
         const skipLegacy = metadata?.metadataOnly === true || (!metadata && !!stored);
         const raw = skipLegacy ? null : localStorage.getItem(legacyKey);
         const legacy = raw ? await loadEncryptedConfig(raw) : null;
         const plainRaw = skipLegacy ? null : localStorage.getItem('haema_api_keys');
         const plain = readPlainProfiles(plainRaw);
-        const plainTarget = plain.find(item => item?.keyId === keyId);
-        const legacyTarget = legacy?.config.sets.find(item => item?.keyId === keyId);
-        const target = stored ? { ...stored, scope: profileStore().scope } : metadata || legacyTarget || plainTarget;
+        const plainTarget = plain.find(matches);
+        const legacyTarget = legacy?.config.sets.find(matches);
+        const target = stored ? { ...stored, scope } : metadata || legacyTarget || plainTarget;
         if (!target) {
             await refreshConsoleAfterProfileAction("삭제할 API 키를 찾을 수 없습니다.");
             return false;
         }
-        const activeLegacy = legacy?.config.apiKeySet?.keyId === keyId;
+        const activeLegacy = matches(legacy?.config.apiKeySet);
         let nextEncrypted;
         if (legacyTarget || activeLegacy) {
-            const next = { ...legacy.config, sets: legacy.config.sets.filter(item => item?.keyId !== keyId) };
+            const next = { ...legacy.config, sets: legacy.config.sets.filter(item => !matches(item)) };
             if (activeLegacy) next.apiKeySet = null;
             nextEncrypted = JSON.stringify(await legacy.cipher.encrypt(next));
         }
         function verifyProfileSnapshot() {
-            const current = readProfileMetadata().find(item => item.keyId === keyId);
+            checkProfileActionScope(scope);
+            const current = readProfileMetadata().find(matches);
             if (JSON.stringify(current) !== JSON.stringify(metadata) || (!skipLegacy &&
                 (localStorage.getItem(legacyKey) !== raw || localStorage.getItem('haema_api_keys') !== plainRaw))) {
                 throw safeError('다른 탭에서 API 프로필이 변경됐어요. 목록을 확인한 뒤 다시 시도해 주세요.');
@@ -1119,9 +1133,9 @@ async function deleteKey(keyId) {
         serverConfigCleared = deletingActiveKey;
         verifyProfileSnapshot();
         if (nextEncrypted) localStorage.setItem(legacyKey, nextEncrypted);
-        if (plainTarget) localStorage.setItem('haema_api_keys', JSON.stringify(plain.filter(item => item?.keyId !== keyId)));
+        if (plainTarget) localStorage.setItem('haema_api_keys', JSON.stringify(plain.filter(item => !matches(item))));
         if (metadata) {
-            localStorage.setItem(profilesKey, JSON.stringify(readProfileMetadata().filter(item => item.keyId !== keyId)));
+            localStorage.setItem(profilesKey, JSON.stringify(readProfileMetadata().filter(item => !matches(item))));
         }
         if (deletingActiveKey) forgetClearedSettings();
         else if (selected && getCurrentKeyId() === keyId) setCurrentKeyId("");
@@ -1223,7 +1237,7 @@ function syncOpenForm() {
 function verifiedActiveId() {
     if (profileStore()?.activeId) return profileStore().activeId;
     try {
-        const row = readProfileMetadata().find(item => item.keyId === getCurrentKeyId());
+        const row = readProfileMetadata().find(matchesProfile(getCurrentKeyId(), currentStorageScope()));
         if (savedProfileState(row) === "active") return row.keyId;
     } catch { /* The active setting may be available without a browser row. */ }
     return "";
@@ -1248,7 +1262,7 @@ function keyReference(provider, baseUrl) {
 function hasLegacyKey(provider, baseUrl) {
     const draft = consoleRef?.modalData;
     return !!draft?.legacy && draft.keyId === editingKeyId && sameEndpoint(draft, provider, baseUrl) &&
-        (!draft.scope || sameStorageScope(draft.scope, currentStorageScope()));
+        sameStorageScope(draft.scope, currentStorageScope());
 }
 
 // Only older profiles may already have credentials in this browser. Never copy the
@@ -1257,19 +1271,18 @@ async function existingBrowserKey(provider, baseUrl, scope) {
     if (!sameStorageScope(scope, currentStorageScope())) return "";
     try {
         if (hasLegacyKey(provider, baseUrl)) {
-            const key = (await getLegacyKeys()).find(item => item.keyId === editingKeyId);
-            return sameEndpoint(key, provider, baseUrl) && (!key.scope || sameStorageScope(key.scope, scope)) &&
+            const key = (await getLegacyKeys(scope)).get(editingKeyId);
+            return sameEndpoint(key, provider, baseUrl) &&
                 sameStorageScope(scope, currentStorageScope()) ? key.apiKey || "" : "";
         }
         if (!keyReference(provider, baseUrl)) return "";
         const id = getCurrentKeyId();
         if (!id || editingKeyId && id !== editingKeyId) return "";
-        const row = readProfileMetadata().find(item => item.keyId === id);
-        if (!sameStorageScope(row?.scope, scope) || !savedProfileState(row)) return "";
-        const key = (await getLegacyKeys()).find(item => item.keyId === id);
+        const row = readProfileMetadata().find(matchesProfile(id, scope));
+        if (!savedProfileState(row)) return "";
+        const key = (await getLegacyKeys(scope)).get(id);
         const profile = confirmedProfile();
         if (!sameStorageScope(scope, profile?.scope) || !key?.apiKey || !keyReference(provider, baseUrl) ||
-            (key.scope !== undefined || row.metadataOnly) && !sameStorageScope(key.scope, scope) ||
             key.provider !== provider || (key.baseURL || getDefaultBaseUrl(provider)) !== (baseUrl || getDefaultBaseUrl(provider)) ||
             !matchesKeyReceipt(key.apiKey, profile.maskedKey)) return "";
         return key.apiKey;
@@ -1300,7 +1313,7 @@ function refreshKeyHint() {
     if (hint.textContent !== message) hint.textContent = message;
     const list = document.getElementById("savedKeysList");
     if (list && listUpdates.has(list)) {
-        const signature = JSON.stringify([profile, profileStore(), getCurrentKeyId()]);
+        const signature = JSON.stringify([currentStorageScope(), profile, profileStore(), getCurrentKeyId()]);
         if (listSignatures.get(list) !== signature) {
             listSignatures.set(list, signature);
             void updateSavedList(list);
@@ -1310,8 +1323,12 @@ function refreshKeyHint() {
 
 async function updateSavedList(list) {
     const request = Symbol();
+    const scope = currentStorageScope();
     listUpdates.set(list, request);
-    const current = () => listUpdates.get(list) === request && document.getElementById("savedKeysList") === list;
+    list.textContent = "";
+    if (!scope) return;
+    const current = () => listUpdates.get(list) === request && document.getElementById("savedKeysList") === list &&
+        sameStorageScope(scope, currentStorageScope());
     try {
         const html = await renderSavedKeysList();
         if (current()) {
@@ -1379,7 +1396,7 @@ async function bindEvents() {
             }
         });
 
-        listSignatures.set(savedKeysList, JSON.stringify([confirmedProfile(), profileStore(), getCurrentKeyId()]));
+        listSignatures.set(savedKeysList, JSON.stringify([scope, confirmedProfile(), profileStore(), getCurrentKeyId()]));
         savedListUpdate = updateSavedList(savedKeysList);
     }
 

@@ -313,7 +313,11 @@ window.HAEMA_STORAGE_MODAL = (function () {
             if (stopTarget && suffix && suffix !== stopTarget) setStopTarget("");
             if (!sameStore || !wasReady || !hasIdentity) {
                 // A provider or a late status response from another store cannot unlock this one.
-                if (typeof HAEMA_API_KEY_MODAL !== "undefined") HAEMA_API_KEY_MODAL.invalidateAiConnection();
+                if (typeof HAEMA_API_KEY_MODAL !== "undefined") {
+                    HAEMA_API_KEY_MODAL.invalidateAiConnection();
+                    if (!sameStore && hasIdentity) HAEMA_API_KEY_MODAL.resetConnectionForm?.();
+                }
+                consoleRef.apiProfileStore = null;
                 consoleRef.apiStatusRequest = (consoleRef.apiStatusRequest || 0) + 1;
                 consoleRef.confirmedApiProfile = null;
                 consoleRef.apiConfigured = false;

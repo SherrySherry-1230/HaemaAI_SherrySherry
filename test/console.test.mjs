@@ -143,6 +143,42 @@ test('solo mode separates confirmed writes, skipped candidates and sanitized fai
   assert.match(app.renderSoloGuide(saved), /자리표시자 \(가이드 전달용\)/);
 });
 
+test('saved API profiles stay inside the connected store, including duplicate IDs and delayed reads', async () => {
+  const source = await readFile(new URL('../web-console/haema-api-key-modal.js', import.meta.url), 'utf8');
+  const a = { ownerId: 'sample', storageRoot: '/first', storageId: 'one' };
+  const b = { ...a, storageRoot: '/second', storageId: 'two' };
+  const row = (name, scope, keyId = 'same') => ({
+    name, scope, keyId, provider: 'openai', model: 'test', requiresKey: false, metadataOnly: true,
+  });
+  const metadata = 'haema_api_profile_metadata_v1';
+  const storage = new Map([
+    [metadata, JSON.stringify([row('One', a), row('Two', b), row('Unknown'), row('Only first', a, 'unique')])],
+    ['haema_api_keys', JSON.stringify([row('Legacy first', a, 'old'), row('Legacy unknown', undefined, 'orphan')])],
+  ]);
+  const modal = runInNewContext(source + '\nHAEMA_API_KEY_MODAL;', {
+    URL, document: { readyState: 'complete', getElementById: () => null, querySelectorAll: () => [] },
+    localStorage: { getItem: id => storage.get(id), setItem: (id, value) => storage.set(id, value) },
+  });
+  let scope = a;
+  const app = { isStorageReady: () => !!scope, getConversationScope: () => scope };
+  modal.setConsole(app);
+  const names = async () => Array.from(await modal.getSavedKeys(), item => item.name).sort();
+  assert.deepEqual(await names(), ['Legacy first', 'One', 'Only first']);
+  const pending = names();
+  scope = b;
+  assert.deepEqual(await pending, []);
+  assert.deepEqual(await names(), ['Two']);
+  assert.equal(await modal.deleteKey('unique'), false);
+  assert.equal(await modal.deleteKey('same'), true);
+  assert.deepEqual(await names(), []);
+  for (scope of [null, { ...a, storageRoot: '/new' }, { ...a, storageId: 'new' }, { ...a, ownerId: 'new' }]) {
+    assert.deepEqual(await names(), []);
+  }
+  scope = a;
+  assert.deepEqual(await names(), ['Legacy first', 'One', 'Only first']);
+  assert.ok(JSON.parse(storage.get(metadata)).some(item => item.name === 'Unknown'));
+});
+
 test('selecting a saved profile uses its local reference and keeps the credential out of the form', async () => {
   const source = await readFile(new URL('../web-console/haema-api-key-modal.js', import.meta.url), 'utf8');
   const storage = new Map();
