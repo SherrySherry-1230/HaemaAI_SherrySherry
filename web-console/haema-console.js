@@ -191,6 +191,8 @@ HAEMA_CONSOLE.holdCompositionClick = function(event) {
 
 HAEMA_CONSOLE.render = function() {
     if (globalThis.HAEMA_CONNECTION_PANEL?.show(document.getElementById('app'), HAEMA_LOCAL_CONNECTION.status())) {
+        this.conversationScroll?.observer?.disconnect();
+        this.conversationScroll = null;
         this.closeTopicSession();
         return;
     }
@@ -214,7 +216,8 @@ HAEMA_CONSOLE.render = function() {
     const activeElementId = document.activeElement?.id || "";
     const activeFocus = this.getFocusReference(document.activeElement);
     const selection = userInput ? [userInput.selectionStart, userInput.selectionEnd, userInput.selectionDirection] : null;
-    const scrollPositions = [...document.querySelectorAll('[data-scroll-key]')].map(node => [node.dataset.scrollKey, node.scrollTop, node.scrollLeft]);
+    this.conversationScroll?.save();
+    const scrollPositions = [...document.querySelectorAll('[data-scroll-key]:not(.conversation-history)')].map(node => [node.dataset.scrollKey, node.scrollTop, node.scrollLeft]);
     const previewGuide = document.getElementById('previewGuideContent');
     if (previewGuide && !previewGuide.hidden && this.previewGuideState) this.previewGuideState.scrollTop = previewGuide.scrollTop;
     const previewUsageDetails = document.getElementById('previewUsageDetails');
@@ -266,11 +269,6 @@ HAEMA_CONSOLE.render = function() {
     });
     const restoredGuide = document.getElementById('previewGuideContent');
     if (restoredGuide && !restoredGuide.hidden && this.previewGuideState) restoredGuide.scrollTop = this.previewGuideState.scrollTop;
-    if (this.pendingConversationScroll) {
-        const history = document.querySelector('.conversation-history');
-        if (history) history.scrollTop = history.scrollHeight;
-        this.pendingConversationScroll = false;
-    }
     modalDrafts.forEach(([id, value, start, end, direction]) => {
         const node = document.getElementById(id);
         if (node) {
@@ -284,6 +282,7 @@ HAEMA_CONSOLE.render = function() {
     this.syncTopicSession();
     this.paintTopics();
     this.attachEventListeners(liveModal);
+    this.bindConversationScroll();
     this.observeSeonLayout();
     if (liveModal && typeof HAEMA_API_KEY_MODAL !== 'undefined') {
         HAEMA_API_KEY_MODAL.syncOpenForm?.();
@@ -316,6 +315,59 @@ HAEMA_CONSOLE.render = function() {
         } else if (focusTarget) {
             focusTarget.focus({ preventScroll: true });
         }
+    }
+};
+
+HAEMA_CONSOLE.bindConversationScroll = function() {
+    const history = document.querySelector('.conversation-history');
+    const button = document.getElementById('conversationLatest');
+    const previous = this.conversationScroll;
+    previous?.observer?.disconnect();
+    if (!history || !button) return;
+
+    // A reply can arrive in multiple bubbles under the same turn ID.
+    const editor = this.chatEditorKey();
+    const turns = this.selectedTestHost ? globalThis.HAEMA_TEST_HOST.state.turns : [];
+    const index = turns.findLastIndex(turn => turn.role === 'assistant');
+    const reply = turns[index];
+    const newReply = reply && (index !== previous?.index || reply.turnId !== previous?.turnId || reply.content !== previous?.content);
+    const follow = this.pendingConversationScroll || editor !== previous?.editor || newReply;
+    const state = this.conversationScroll = {
+        editor, index, turnId: reply?.turnId, content: reply?.content, top: follow ? null : previous.top
+    };
+    this.pendingConversationScroll = false;
+
+    // A null position follows the bottom. Keep the last visible position while the mobile tab is hidden.
+    state.save = () => {
+        if (!history.clientHeight) return;
+        const atBottom = history.scrollHeight - history.clientHeight - history.scrollTop <= 1;
+        state.top = atBottom ? null : history.scrollTop;
+        button.hidden = atBottom;
+    };
+    let width, height;
+    const layout = () => {
+        if (history.clientHeight !== height || history.clientWidth !== width) {
+            height = history.clientHeight;
+            width = history.clientWidth;
+            if (height) history.scrollTop = state.top ?? history.scrollHeight;
+        }
+        state.save();
+    };
+    history.addEventListener('scroll', state.save, { passive: true });
+    history.addEventListener('toggle', state.save, true);
+    button.addEventListener('pointerdown', event => {
+        if (event.button === 0 && document.activeElement?.id === 'userInput') event.preventDefault();
+    });
+    button.addEventListener('click', () => {
+        const input = document.getElementById('userInput');
+        if (document.activeElement === button && input && !input.readOnly) input.focus({ preventScroll: true });
+        history.scrollTop = history.scrollHeight;
+        state.save();
+    });
+    layout();
+    if (typeof ResizeObserver !== 'undefined') {
+        state.observer = new ResizeObserver(layout);
+        state.observer.observe(history);
     }
 };
 
@@ -2314,7 +2366,7 @@ HAEMA_CONSOLE.syncIncrementalConversation = function(scope) {
                 this.conversationHistory = this.conversationHistory.filter(item =>
                     item.conversationId !== archive.conversationId || !HAEMA_CONVERSATION_SESSION.sameScope(item.scope, archive.scope) ||
                     !(item.incremental && ids.has(item.inputId) || item.solo && ids.has(item.utteranceId)));
-                this.pendingConversationScroll = true;
+                if (!this.selectedTestHost) this.pendingConversationScroll = true;
             }
         },
         onChange: state => Promise.resolve().then(() => {
@@ -3557,7 +3609,8 @@ HAEMA_CONSOLE.renderLeftPanel = function() {
         (test ? this.renderTestHostHistory() : this.renderHaemaHistory()) + '</div>' +
         '<div class="conversation-topics" id="conversationTopics" hidden></div>' +
         '<div class="typing-indicator' + (this.typingEditor === editor ? ' is-visible' : '') + '" id="typingIndicator" aria-live="polite"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span>입력 중</span></div>' +
-        '<div class="input-area"><span class="user-avatar-frame" title="테스터"><img class="user-avatar" src="Resources/haema-design/12-user-avatar.png" width="82" height="88" alt="테스터 프로필"></span><img class="user-bubble-art" src="Resources/haema-design/15-user-bubble-shape.svg" width="646" height="47.37" alt="" aria-hidden="true"><textarea class="user-input" id="userInput" rows="1" data-editor="' + editor + '" placeholder="' + placeholder + '" aria-label="메시지 입력"' + (isInputDisabled ? ' readonly' : '') + '>' + this.escapeHtml(inputValue) + '</textarea>' +
+        '<div class="input-area"><button type="button" id="conversationLatest" class="conversation-latest" aria-label="최신 대화로 이동" title="최신 대화로 이동" hidden>⬇️</button>' +
+        '<span class="user-avatar-frame" title="테스터"><img class="user-avatar" src="Resources/haema-design/12-user-avatar.png" width="82" height="88" alt="테스터 프로필"></span><img class="user-bubble-art" src="Resources/haema-design/15-user-bubble-shape.svg" width="646" height="47.37" alt="" aria-hidden="true"><textarea class="user-input" id="userInput" rows="1" data-editor="' + editor + '" placeholder="' + placeholder + '" aria-label="메시지 입력"' + (isInputDisabled ? ' readonly' : '') + '>' + this.escapeHtml(inputValue) + '</textarea>' +
         '<button class="send-button' + (this.sendPressed ? ' is-pressed' : '') + '" id="sendBtn" type="button" aria-label="보내기" ' + (isInputDisabled || this.sending ? 'disabled' : '') + '><img src="Resources/haema-design/08-send-button.svg" width="61" height="45" alt=""><span aria-hidden="true">↵</span></button></div></div></div></section>';
 };
 

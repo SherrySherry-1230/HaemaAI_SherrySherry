@@ -263,7 +263,12 @@
         // The console replaces #app while the list loads. Keep the modal in the browser's top layer.
         const dialog = document.createElement('dialog');
         dialog.className = 'haema-dialog introduction-preparation';
-        dialog.textContent = '해마 준비 중💧💧';
+        const emblem = document.createElement('span');
+        emblem.className = 'preparation-emblem';
+        emblem.setAttribute('aria-hidden', 'true');
+        const label = document.createElement('span');
+        label.textContent = '해마 준비 중💧💧';
+        dialog.append(emblem, label);
         dialog.setAttribute('aria-label', dialog.textContent);
         dialog.setAttribute('aria-modal', 'true');
         dialog.setAttribute('closedby', 'none');
