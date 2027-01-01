@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-27
 // @editedBy YAONG1230 2026-12-27
 // @editedBy SherrySherry 2026-12-24
@@ -13,6 +14,7 @@ import { createContext, runInContext, runInNewContext } from 'node:vm';
 import {
   detectDownloadPlatform,
   launcherHandles,
+  loadConsoleInstallers,
   loadDownloads,
   parseInstallerRelease,
   windowsLauncherHandles,
@@ -207,6 +209,24 @@ test('selecting a saved profile uses its local reference and keeps the credentia
   }]]);
   assert.doesNotMatch(modal.renderApiKeyModalContent({ apiKey: 'synthetic-value' }), /synthetic-value/);
   assert.doesNotMatch(JSON.stringify([...storage]), /abcd|wxyz|Js4A|••|\*\*\*\*/);
+});
+
+test('the console offers one restricted full installer per desktop platform', () => {
+  const { state, downloads } = loadConsoleInstallers();
+  assert.equal(state, 'available');
+  assert.deepEqual(Object.keys(downloads).sort(), ['macos', 'windows']);
+  assert.notEqual(downloads.windows.url, downloads.macos.url);
+  for (const [os, name, extension] of [['windows', 'windows-x64', 'cmd'], ['macos', 'macos', 'command']]) {
+    const asset = downloads[os];
+    assert.equal(asset.restricted, true);
+    assert.ok(asset.fileName.startsWith('haema-ai-' + name + '-'));
+    assert.match(asset.fileName, /-\d{8}-[0-9a-f]+\.zip$/);
+    assert.doesNotMatch(asset.fileName, /update|patch/i);
+    assert.match(asset.sha256, /^[a-f0-9]{64}$/);
+    assert.match(asset.url, /^https:\/\/drive\.google\.com\/uc\?export=download&id=[\w-]+$/);
+    assert.equal(asset.registrationFile, '🪣쩜통🪣_연결🖇️.' + extension);
+    assert.ok(asset.readyMessage);
+  }
 });
 
 test('an unreachable or malformed release never produces a download link', async () => {

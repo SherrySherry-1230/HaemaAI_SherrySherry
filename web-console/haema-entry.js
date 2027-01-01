@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-21
@@ -30,7 +31,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20261227-update";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-full";
         document.body.append(entry);
     }, { once: true });
 })();

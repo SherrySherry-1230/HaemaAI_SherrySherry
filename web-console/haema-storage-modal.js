@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-27
 // @editedBy YAONG1230 2026-12-27
 // @editedBy YAONG1230 2026-12-23
@@ -518,7 +519,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
         const downloads = globalThis.HAEMA_STORAGE_DOWNLOADS;
         let release = { state: "loading" };
         const reset = overlay.querySelector('#storageResetAction');
-        installPlatform ||= downloads?.detectPlatform?.() || "";
+        // The user can select a platform before the connected panel's toggle event fires.
+        installPlatform = platform.value || installPlatform || downloads?.detectPlatform?.() || "";
         platform.value = installPlatform;
 
         function renderStep() {
@@ -568,14 +570,14 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 state?.rememberNoticeCode === "REMEMBERED_CONNECTION_STORE_UNAVAILABLE";
             retry.textContent = state?.connection === "awaiting-permission" ? "웹 연결 허용" : "연결 다시 확인";
             instructions.textContent = "";
-            link.textContent = asset?.restricted ? "Windows 테스트용 쩜통 다운로드" : "설치 파일 다운로드";
+            link.textContent = "설치 파일 다운로드";
             link.removeAttribute("download");
             if (asset) {
                 link.href = asset.url;
                 link.setAttribute("aria-disabled", "false");
                 if (!asset.restricted) link.download = asset.fileName;
-                notice.textContent = asset.restricted ? "공유받은 Google 계정으로 다운로드해 주세요." :
-                    "다운로드 파일 · " + asset.fileName;
+                notice.textContent = "다운로드 파일 · " + asset.fileName +
+                    (asset.restricted ? " · 권한이 있는 Google 계정으로 받아 주세요." : "");
             } else {
                 link.removeAttribute("href");
                 link.setAttribute("aria-disabled", "true");
@@ -1093,21 +1095,6 @@ window.HAEMA_STORAGE_MODAL = (function () {
         const platform = globalThis.HAEMA_STORAGE_DOWNLOADS?.detectPlatform?.();
         const showControls = supportsLauncher(platform);
         const pathPlaceholder = { windows: "C:\\Users\\yourname\\Documents\\해마", macos: "/Users/yourname/Documents/해마" }[platform] || "저장할 폴더의 전체 경로";
-        const updates = globalThis.HAEMA_STORAGE_DOWNLOADS?.updateDownloads;
-        const updateControls = updates ? [
-            '      <div class="form-group" id="storageUpdateDownloads">',
-            '        <div class="form-label">기존 실행기 업데이트 · 2026.12.27</div>',
-            '        <div class="input-group">',
-            '          <a class="btn" id="storageUpdateWindows" target="_blank" rel="noopener noreferrer" aria-describedby="storagePatchHint">Windows 업데이트 ZIP</a>',
-            '          <a class="btn" id="storageUpdateMac" target="_blank" rel="noopener noreferrer" aria-describedby="storagePatchHint">macOS 업데이트 ZIP</a>',
-            '        </div>',
-            '        <p class="form-hint" id="storagePatchHint">테스트 권한이 있는 Google 계정으로 받아 주세요. 실행기를 끄고 별도 폴더에 압축을 푼 뒤 기존 설치 폴더의 두 파일만 교체하세요.</p>',
-            '        <details><summary>교체할 파일과 순서</summary>',
-            '          <p>기존 실행 창에서 Ctrl+C를 눌러 종료하세요. 기존 설치 폴더에서 manifest.json과 common 폴더 안의 connect.mjs를 백업한 뒤, 압축을 푼 두 파일을 같은 위치에 각각 복사하세요.</p>',
-            '          <p>폴더 전체를 바꾸지 마세요. 기존 연결 파일로 다시 실행하고 쩜통 경로와 쩜 개수를 확인하세요.</p>',
-            '        </details>',
-            '      </div>',
-        ].join("\n") : "";
         const downloadControls = [
             '        <h3 class="form-label" id="storageInstallTitle" tabindex="-1"></h3>',
             '        <div id="storageDownloadChoice">',
@@ -1118,7 +1105,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '          <option value="windows">Windows (x64)</option>',
             '          <option value="macos">macOS</option>',
             '        </select>',
-            '        <a class="btn" id="storageDownloadLink" role="link" tabindex="0" target="_blank" rel="noopener noreferrer" aria-disabled="true" aria-describedby="storageDownloadNotice">쩜통 다운로드</a>',
+            '        <a class="btn" id="storageDownloadLink" role="link" tabindex="0" target="_blank" rel="noopener noreferrer" aria-disabled="true" aria-describedby="storageDownloadNotice">설치 파일 다운로드</a>',
             '        </div>',
             '        <p class="form-hint" id="storageDownloadNotice" role="status"><img src="Resources/haema-design/crying-haema.png" width="32" height="32" alt=""><span id="storageDownloadReason"></span></p>',
             '        </div>',
@@ -1196,7 +1183,6 @@ window.HAEMA_STORAGE_MODAL = (function () {
 
             '    <div class="modal-body">',
             renderConnectionFeedback(),
-            updateControls,
             body,
             renderLauncherFiles(),
             showControls ? renderStorageControls() : '',
@@ -1210,10 +1196,6 @@ window.HAEMA_STORAGE_MODAL = (function () {
         const overlay = document.getElementById("storageModalOverlay");
         const closeBtn = document.getElementById("storageModalClose");
         if (!overlay || !closeBtn) return;
-        if (updates) {
-            overlay.querySelector("#storageUpdateWindows").href = updates.windows;
-            overlay.querySelector("#storageUpdateMac").href = updates.macos;
-        }
         overlay.classList.add("active");
         const state = { returnFocus, draft: previous?.draft };
         modalFocus.set(overlay, state);

@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-20
@@ -11,11 +12,6 @@ const repository = 'SherrySherry-1230/HaemaAI_SherrySherry';
 const tag = 'console-installers';
 const releaseApi = 'https://api.github.com/repos/' + repository + '/releases/tags/' + tag;
 const downloadBase = 'https://github.com/' + repository + '/releases/download/' + tag + '/';
-// An update is never a fallback for a missing full installer.
-export const updateDownloads = Object.freeze({
-    windows: 'https://drive.google.com/uc?export=download&id=1RYNzrHqvqZA0h5n4T80d-oeon5hrhbQk',
-    macos: 'https://drive.google.com/uc?export=download&id=1LcCTg0v9_ALEAxP1161R08oaOa5207kV',
-});
 
 // Published assets are pinned by name and SHA-256.
 const installers = Object.freeze({
@@ -32,6 +28,31 @@ const installers = Object.freeze({
         readyMessage: '해마.ai 연결 준비가 끝났어요.',
     },
 });
+
+// The console uses complete, access-controlled builds. Public release checks stay independent.
+export function loadConsoleInstallers() {
+    return {
+        state: 'available',
+        downloads: {
+            windows: {
+                fileName: 'haema-ai-windows-x64-20261227-8034f627.zip',
+                sha256: '49399ba7de5cb440a6ed0bda10a13b1a56cb4d818e765f1370d6f2e9f9d52576',
+                url: 'https://drive.google.com/uc?export=download&id=1h2cFclZEBPtkSEa0Yc-fUcq5cHOYsc1q',
+                restricted: true,
+                registrationFile: installers.windows.registrationFile,
+                readyMessage: installers.windows.readyMessage,
+            },
+            macos: {
+                fileName: 'haema-ai-macos-20261227-8034f627.zip',
+                sha256: 'e3a59f308c82d8feda2e6d033d82347a62e7302e75bac3b9e0c94373fa4d4693',
+                url: 'https://drive.google.com/uc?export=download&id=1C3umeGBBrfw5U4E9fvJXXCBj8VJDVaR-',
+                restricted: true,
+                registrationFile: installers.macos.registrationFile,
+                readyMessage: installers.macos.readyMessage,
+            },
+        },
+    };
+}
 
 // Unpaired setup uses these handles. Paired controls also pin the active store and launcher.
 export const launcherHandles = Object.freeze({
