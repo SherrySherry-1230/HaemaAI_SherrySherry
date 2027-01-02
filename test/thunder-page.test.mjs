@@ -480,6 +480,7 @@ test('both OS setup guides show the restricted download and actual ZIP entry wit
     next.listeners.click();
     assert.equal(context.guideStep(), 'run');
     assert.ok(element('#storageInstallInstructions').textContent.includes(downloads[os].registrationFile));
+    assert.match(element('#storageInstallInstructions').textContent, /새 쩜통.*다음 업데이트.*웹콘솔.*자동/);
     assert.equal(next.disabled, false);
     next.listeners.click();
     assert.equal(context.guideStep(), 'verify');
@@ -666,4 +667,25 @@ test('closing one interrupted schedule request requires local confirmation in th
     if (approved && !switchHost) expected.push(['host.conversation.closeUnverified', { ...scope, turnId: 'old', token: 'local', approved: true }], 'loadHosts', 'checkHostReady');
     assert.deepEqual(calls, expected);
   }
+});
+
+test('Windows offers the full installer once and uses web updates on restart-capable launchers', async () => {
+  const raw = await readFile(join(repositoryRoot, 'web-console/haema-storage-modal.js'), 'utf8');
+  const source = transformInstallerConsole('haema-storage-modal.js', raw, validateTestInstallers(syntheticInstallers));
+  const routing = source.slice(source.indexOf('function launcherVersion('), source.indexOf('async function requestUpdate('));
+  const context = {
+    consoleRef: { storageIdentity: {} },
+    HAEMA_STORAGE_DOWNLOADS: { edition: 'thunder', detectPlatform: () => 'windows' },
+    currentLauncher: () => false,
+    requestUpdate: (target, operation) => { target.phase = operation; },
+  };
+  vm.runInNewContext(`let maintenance;
+    ${routing}
+    globalThis.route = status => { syncMaintenance({ connected: true, ...status }); return maintenance.phase; };
+  `, context);
+  const launcher = { edition: 'thunder', maintenance: true };
+  assert.equal(context.route({}), 'full-install');
+  assert.equal(context.route(launcher), 'full-install');
+  assert.equal(context.route({ ...launcher, managedRestart: true }), 'update.check');
+  assert.equal(context.route({ ...launcher, edition: 'official' }), 'mismatch');
 });

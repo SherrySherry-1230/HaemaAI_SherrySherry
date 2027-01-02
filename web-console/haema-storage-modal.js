@@ -597,7 +597,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
             } else if (unpack) {
                 instructions.textContent = "테스트 ZIP 파일을 새 폴더에 모두 풀어 주세요. 기존 쩜통이나 설치 폴더에 덮어쓰지 마세요.";
             } else if (run && entry) {
-                instructions.textContent = "압축을 푼 폴더에서 " + entry + " 파일을 여세요. 이 설치본의 테스트 쩜통과 웹콘솔이 열려요. 다음에도 같은 파일을 열어 주세요.";
+                instructions.textContent = "압축을 푼 폴더에서 " + entry + " 파일을 열면 새 쩜통과 웹콘솔이 열려요. " +
+                    "실행 창을 열어 두면 다음 업데이트는 웹콘솔에서 진행하고 자동으로 다시 연결해요.";
             } else if (run) {
                 instructions.textContent = notice.textContent;
             }
@@ -1122,8 +1123,9 @@ window.HAEMA_STORAGE_MODAL = (function () {
         if (currentLauncher(maintenance) && maintenance.version === version &&
             maintenance.supported === supported && maintenance.edition === status.edition) return;
         const target = maintenance = { ...consoleRef.storageIdentity, version, supported, edition: status.edition, owner: consoleRef.conversationOwnerId };
-        const needsHelper = catalog.detectPlatform?.() === "windows" && status.managedRestart !== true;
-        if ((!supported || needsHelper) && (!target.edition || target.edition === catalog.edition)) target.phase = "legacy";
+        const windows = catalog.detectPlatform?.() === "windows";
+        if ((!supported || (windows && status.managedRestart !== true)) &&
+            (!target.edition || target.edition === catalog.edition)) target.phase = windows ? "full-install" : "legacy";
         else if (!catalog.edition || catalog.edition !== target.edition) target.phase = "mismatch";
         else void requestUpdate(target, "update.check");
     }
@@ -1162,7 +1164,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             target.phase = operation === "maintenance.login" && extra.code ? "signing-in" : "failed";
             target.note = target.phase === "signing-in" ? "인증을 확인하지 못했어요. 새 코드를 받아 다시 입력해 주세요." :
                 operation === "update.apply" || operation === "update.status" ?
-                    "업데이트 결과를 확인하지 못했어요. 같은 설치 폴더에서 다시 연결해 버전을 확인해 주세요." :
+                    "업데이트 결과를 확인하지 못했어요. 새로 열린 웹콘솔에서 실행기 버전을 확인해 주세요." :
                     "실행기와 인터넷 연결을 확인하고 다시 시도해 주세요.";
         } finally {
             target.busy = false;
@@ -1196,6 +1198,21 @@ window.HAEMA_STORAGE_MODAL = (function () {
             text.textContent = "연결한 실행기와 이 웹콘솔의 종류가 달라요. 기존 설치 폴더의 쩜통 연결 파일로 열어 주세요.";
             return;
         }
+        if (phase === "full-install") {
+            text.textContent = "이번에는 전체 ZIP을 새 폴더에 풀고 쩜통 연결 파일을 한 번 열어 주세요. " +
+                "이전 쩜은 원래 폴더에 남아요. 다음 업데이트부터는 여기서 바로 진행해요.";
+            // Reuse the regular installer and its platform picker. Repeated status checks must leave the current step intact.
+            const options = panel.closest(".modal-overlay").querySelector("#storageDownloadOptions");
+            if (options && !options.dataset.fullInstall) {
+                options.dataset.fullInstall = "true";
+                panel.closest("#storageMaintenance").after(options);
+                if (!options.open) {
+                    options.querySelector("#storageDownloadPlatform").value = "windows";
+                    options.open = true;
+                }
+            }
+            return;
+        }
         if (phase === "legacy") {
             const helper = catalog.getUpdateHelper?.(catalog.detectPlatform?.());
             if (!helper?.url) {
@@ -1203,11 +1220,9 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 return;
             }
             if (launcherVersion(helper.version)) versions.append(" · 최신 " + helper.version);
-            const windows = catalog.detectPlatform() === "windows";
-            const file = windows ? "해마.ai_업데이트.cmd" : "해마.ai_업데이트.command";
             text.textContent = "이번 한 번은 업데이트 도구가 필요해요. ZIP을 별도 폴더에 풀고 기존 실행기를 종료하세요. " +
-                file + "를 열어 쩜통 연결 파일이 있는 기존 설치 폴더를 선택하세요. " +
-                (windows ? "업데이트 후 같은 폴더에서 자동으로 다시 연결해요." : "업데이트 후 원래 폴더에서 다시 연결해 주세요.");
+                "해마.ai_업데이트.command를 열어 쩜통 연결 파일이 있는 기존 설치 폴더를 선택하세요. " +
+                "업데이트 후 원래 폴더에서 다시 연결해 주세요.";
             const link = maintenanceNode(actions, "a", "업데이트 도구 받기", "btn btn-create");
             link.href = helper.url;
             link.target = "_blank";
@@ -1217,11 +1232,11 @@ window.HAEMA_STORAGE_MODAL = (function () {
         if (next && ["current", "available", "updating", "restarting"].includes(phase)) versions.append(" · 최신 " + next);
         const messages = {
             "current": "최신 버전을 사용하고 있어요.",
-            "available": "기존 쩜통을 유지하고 달라진 파일만 업데이트해요.",
+            "available": "기존 쩜통을 유지하고 달라진 파일만 업데이트한 뒤 자동으로 다시 연결해요.",
             "checking": "새 버전을 확인하고 있어요.",
             "updating": "업데이트 중이에요. 실행 창을 열어 두세요.",
             "delayed": "확인이 지연되고 있어요. 실행 창을 열어 둔 채 진행 상황을 다시 확인해 주세요.",
-            "restarting": "실행기를 다시 시작하고 있어요. 연결 후 버전을 확인해 주세요.",
+            "restarting": "자동으로 다시 연결하고 있어요. 새로 열리는 웹콘솔에서 계속해 주세요.",
             "auth-required": "테스터 Google 계정으로 인증하면 업데이트를 확인하고, 이후 변경된 쩜의 암호화 사본과 처리 기록을 최대 90일간 보관해요.",
             "login": "Google 인증을 확인하고 있어요.",
             "signing-in": "열린 브라우저에서 Google 인증을 마친 뒤 일회용 코드를 입력해 주세요.",
@@ -1234,7 +1249,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             meter.setAttribute("aria-label", "업데이트 진행률");
             maintenanceNode(actions, "span", progress + "%");
         }
-        if (target.busy || phase === "updating" || phase === "checking") return;
+        if (target.busy || phase === "updating" || phase === "checking" || phase === "restarting") return;
         if (phase === "delayed") {
             maintenanceButton(actions, "진행 상황 확인", () => {
                 target.started = Date.now();
@@ -1266,7 +1281,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             return;
         }
         if (phase === "available") maintenanceButton(actions, "최신 버전으로 업데이트", async () => {
-            if (await HAEMA_DIALOG.confirm("기존 쩜통을 유지하고 실행기 파일을 업데이트해요. 업데이트 후 실행기가 다시 시작될 수 있어요.", {
+            if (await HAEMA_DIALOG.confirm("기존 쩜통을 유지하고 실행기 파일을 업데이트해요. 실행 창을 열어 두면 웹콘솔이 자동으로 다시 열려요.", {
                 title: next + " 버전으로 업데이트할까요?", confirmText: "업데이트", cancelText: "취소"
             }) && panel.isConnected && target.phase === "available" && target.next === next) {
                 await requestUpdate(target, "update.apply", { version: next });
