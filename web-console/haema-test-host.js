@@ -56,12 +56,24 @@ window.HAEMA_TEST_HOST = (() => {
         HOST_RESPONSE_INVALID: '호스트 응답 형식을 확인하지 못했어요. 대화 상태 확인으로 다시 확인해 주세요.',
         HOST_HTTP_NOT_FOUND: '호스트 연결 기능을 찾지 못했어요. 실행 프로그램을 확인한 뒤 대화 상태 확인을 눌러 주세요.',
         SESSION_UNAVAILABLE: '실행기에서 현재 세션을 확인하지 못했어요. 대화 상태 확인을 눌러 주세요.',
+        SESSION_CONFLICT: '대화나 연결 상태가 바뀌었어요. 대화 상태를 다시 확인해 주세요.',
+        SERVICE_UNAVAILABLE: '지금은 서비스를 이용할 수 없어요. 잠시 후 다시 시도해 주세요.',
+        ACCESS_DENIED: '요청 권한을 확인하지 못했어요. 쩜통 연결과 API 설정을 확인해 주세요.',
+        MODEL_KEY_REQUIRED: '연결된 AI의 API 키를 확인하지 못했어요. API 설정을 확인해 주세요.',
+        AI_PAUSED: 'AI가 일시 정지되어 있어요. AI를 시작한 뒤 다시 시도해 주세요.',
+        INVALID_INPUT: '실행기가 요청 형식을 확인하지 못했어요.',
+        CONNECTION_UNAVAILABLE: '실행기와 연결하지 못했어요. 쩜통 연결을 확인해 주세요.',
+        CONNECTION_EXPIRED: '실행기와의 연결이 만료됐어요. 쩜통을 다시 연결해 주세요.',
+        CONNECTION_CLOSED: '실행기와의 연결이 끊겼어요. 쩜통을 다시 연결해 주세요.',
+        CONNECTION_ABORTED: '실행기 응답을 기다리던 중 요청이 중단됐어요.',
         LOCAL_WEB_ACCESS_UNAVAILABLE: '로컬 실행기 연결을 확인해 주세요.',
         UNAVAILABLE: '호스트 대화 준비를 확인하지 못했어요. 연결 상태를 다시 확인해 주세요.',
         SERVICE_PREPARATION_UNAVAILABLE: ['windows', 'macos'].includes(globalThis.HAEMA_STORAGE_DOWNLOADS?.detectPlatform?.())
             ? '대화 서비스에 연결하지 못했어요. 상단의 🤖AI🤖시작하기▶️ 버튼을 누르고 실행기에서 쩜통을 확인한 뒤 다시 시도해 주세요.'
             : '대화 서비스에 연결하지 못했어요. 이 컴퓨터의 해마.ai 실행 프로그램에서 대화 모드를 확인한 뒤 다시 시도해 주세요.',
         INTRODUCTION_ANALYSIS_FAILED: '저장된 자기소개를 반영하지 못했어요.',
+        INTRODUCTION_CONFLICT: '자기소개나 쩜통이 바뀌었어요. 저장된 소개를 다시 확인해 주세요.',
+        INTRODUCTION_STORAGE: '쩜통에서 자기소개를 처리하지 못했어요. 쩜통 연결과 저장 공간을 확인해 주세요.',
         INTRODUCTION_TOO_LONG: '저장된 자기소개가 길어 분석하지 못했어요. ③ 자기소개에서 내용을 줄여 주세요.',
         INTRODUCTION_USER_JJUM_PENDING: '자기소개가 사용자 쩜에 반영되기를 기다리고 있어요. ③ 자기소개에서 저장 상태를 확인해 주세요.',
         HOST_MEMORY_PROCESSING_FAILED: '이 메시지의 기억 처리를 완료하지 못했어요. 대화 기록은 쩜통에 남아 있어요.',
@@ -94,6 +106,13 @@ window.HAEMA_TEST_HOST = (() => {
     const message = code => code === 'AI_SETUP_REQUIRED'
         ? globalThis.HAEMA_CONSOLE.setupModeNotice()
         : errors[knownCode(code)] || '처리 상태를 확인하지 못했어요. 기록을 보존했으니 상태를 다시 확인해 주세요.';
+    function preparationFailure(code, status) {
+        if (knownCode(code) !== 'UNKNOWN') return message(code);
+        if (status === 429) return message('LIMIT_UNCLASSIFIED');
+        if (status === 408 || status === 504) return message('TIMEOUT');
+        const http = Number.isInteger(status) && status >= 400 && status <= 599 ? ' (HTTP ' + status + ')' : '';
+        return '실행기에서 원인을 확인하지 못했어요.' + http;
+    }
     function deliveryInfo(session, turnId, journalCode) {
         const send = session.delivery?.turnId === turnId ? session.delivery : null;
         const parts = [];
@@ -281,7 +300,7 @@ window.HAEMA_TEST_HOST = (() => {
             }
             if (session.greeting || result.turns.length) {
                 session.greetingError = '';
-                session.retryProfile = session.profileAnalysisFailed = false;
+                session.profileAnalysisFailed = false;
             }
             for (const turn of result.turns) {
                 if (Array.isArray(turn.fragments) && turn.fragments.length <= 24 && turn.fragments.every(x => typeof x?.text === 'string') &&
@@ -382,7 +401,7 @@ window.HAEMA_TEST_HOST = (() => {
     async function checkHostReady(session) {
         session.hostReady = false;
         const awaitingSetup = session.scope.hostId === 'friend' && globalThis.HAEMA_CONSOLE?.isConversationReady?.() === false;
-        session.refreshWhenReady = false;
+        session.refreshWhenReady = awaitingSetup;
         session.readinessNotice = '호스트 대화 준비를 확인하고 있어요.';
         try {
             const { storageId, ownerId, hostId } = session.scope;
@@ -400,20 +419,25 @@ window.HAEMA_TEST_HOST = (() => {
             session.readinessNotice = '';
             return true;
         } catch (error) {
-            session.refreshWhenReady = awaitingSetup;
             session.readinessNotice = message(error.code);
             if (error.code !== 'AI_SETUP_REQUIRED') session.readinessNotice += ' 대화 상태 확인을 눌러 다시 확인해 주세요.';
             return false;
         } finally { updateReady(session); }
     }
-    async function greet() {
+    async function greet(retry = false) {
         const session = active;
         const app = globalThis.HAEMA_CONSOLE;
         const epoch = app?.conversationScopeEpoch;
         const current = () => active === session && app.selectedTestHost === 'friend' &&
             epoch === app.conversationScopeEpoch && app.isConversationReady() &&
             globalThis.HAEMA_CONVERSATION_SESSION.sameScope(session.storageScope, app.getConversationScope());
-        if (!session?.needsGreeting || session.greetingBusy || session.greetingError || session.refreshing || !current()) return;
+        if (!session?.needsGreeting || session.greetingBusy || session.refreshing || !current()) return;
+        if (session.greetingError) {
+            // The reply may already be in the journal. Keep the error until a deliberate retry confirms it is absent.
+            if (!retry || !await refresh(session) || !current() || !session.needsGreeting || session.greetingBusy ||
+                app.modalMode || document.querySelector('dialog[open], .modal-overlay.active')) return;
+            session.greetingError = '';
+        }
         session.greetingBusy = true;
         const controller = new AbortController();
         let dialog, timeout, scopeCheck;
@@ -428,21 +452,23 @@ window.HAEMA_TEST_HOST = (() => {
                     if (!current()) reject({ code: 'HOST_STORAGE_CHANGED' });
                 }, 250);
             });
-            const input = session.retryProfile ? { ...session.scope, retryProfile: true } : session.scope;
-            session.retryProfile = false;
+            const review = app.selfReviewRequest;
+            const failedReview = review?.state === 'failed' && !review.tooLong &&
+                globalThis.HAEMA_CONVERSATION_SESSION.sameScope(session.storageScope, review.scope);
+            const input = retry && (session.profileAnalysisFailed || failedReview)
+                ? { ...session.scope, retryProfile: true } : session.scope;
             const result = await Promise.race([
                 request('host.conversation.greet', input, false, controller.signal), interrupted
             ]);
-            if (!current()) return;
+            if (!current()) throw { code: 'HOST_STORAGE_CHANGED' };
             if (!result.greeting && !result.turns?.length) throw { code: 'HOST_RESPONSE_INVALID' };
             accept(session, result);
             schedulePoll(session);
             void globalThis.HAEMA_INTRODUCTION_MODAL.refreshSavedName?.(app);
         } catch (error) {
-            if (current()) {
-                session.profileAnalysisFailed = error.code === 'INTRODUCTION_ANALYSIS_FAILED';
-                session.greetingError = '첫 인사를 준비하지 못했어요. ' + message(error.code);
-            }
+            // A disconnect can race the request. Re-entering this session may read history but must not resubmit.
+            session.profileAnalysisFailed = error?.code === 'INTRODUCTION_ANALYSIS_FAILED';
+            session.greetingError = '첫 인사를 준비하지 못했어요. ' + preparationFailure(error?.code, error?.status);
         } finally {
             clearTimeout(timeout);
             clearInterval(scopeCheck);
@@ -1021,6 +1047,6 @@ window.HAEMA_TEST_HOST = (() => {
         finally { session.calendarBusy = false; changed(session); }
     }
     return { hosts, get state() { return active || idle; }, loadHosts, activate, greet, reset, leaveForSolo, isFinishing, send, retry, fragments, resumeQueue: () => active && drain(active, true), refresh, setDraft, observeComposition: text => observe(text, 'composing'), memoryResultText,
-        pendingDiagnostic: () => active?.uncertain && active.pending ? deliveryInfo(active, active.pending.turnId) : '',
+        preparationFailure, pendingDiagnostic: () => active?.uncertain && active.pending ? deliveryInfo(active, active.pending.turnId) : '',
         calendarRequest, toggleCalendarSettings, restoreCalendarRequest, calendarStatus, connectCalendar, disconnectCalendar };
 })();

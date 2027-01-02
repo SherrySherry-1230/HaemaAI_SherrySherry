@@ -324,7 +324,7 @@ HAEMA_CONSOLE.syncFriendGreeting = function() {
     clearTimeout(this.greetingTimer);
     if (this.selectedTestHost !== 'friend' || this.mounting || !this.isConversationReady()) return;
     const host = globalThis.HAEMA_TEST_HOST.state;
-    if (host.refreshing || host.greetingBusy || host.greetingError || (!host.needsGreeting && !host.refreshWhenReady)) return;
+    if (host.refreshing || host.greetingBusy || (!host.refreshWhenReady && (!host.needsGreeting || host.greetingError))) return;
     // Setup dialogs can close without redrawing the chat. Let the next setup step open first.
     const blocked = () => this.modalMode || this.isComposing || document.querySelector('dialog[open], .modal-overlay.active');
     this.greetingTimer = setTimeout(() => {
@@ -807,7 +807,8 @@ HAEMA_CONSOLE.renderTestHostControls = function() {
             (!host.ready || host.refreshing ? ' disabled' : '') + '>' + action + ' (' + host.queue.length + ')</button>';
     }
     if (host.needsGreeting && host.greetingError) {
-        controls += '<button type="button" class="conversation-retry" id="retryGreeting">첫 인사 다시 시도</button>' +
+        controls += '<button type="button" class="conversation-retry" id="retryGreeting"' +
+            (host.refreshing ? ' disabled' : '') + '>첫 인사 다시 시도</button>' +
             '<button type="button" class="conversation-retry" id="exitGreeting">해마.ai만 사용</button>';
     }
     if (host.uncertain) controls += '<button type="button" class="conversation-retry" id="testHostRetry">같은 요청 다시 확인·전송</button>';
@@ -955,12 +956,13 @@ HAEMA_CONSOLE.renderTransmissionStatus = function() {
         const host = globalThis.HAEMA_TEST_HOST.state;
         const failed = host.records?.at(-1)?.state === 'failed';
         const collecting = host.collectTurns && host.queue.length && !host.queuePaused;
-        const busy = host.loading || host.refreshing || host.sending || collecting;
+        const busy = host.loading || host.refreshing || host.greetingBusy || host.sending || collecting;
         const checking = host.loading || host.refreshing;
         const blocked = !this.isConversationReady() || !host.ready;
         status = host.uncertain ? 'error' : busy ? 'working' :
             blocked || failed || !!host.status ? 'error' : 'resting';
         label = host.uncertain ? '전송 확인 필요' : checking ? '상태 확인 중' : host.sending ? '응답 확인 중' :
+            host.greetingBusy ? '첫 인사 준비 중' : host.needsGreeting && host.greetingError ? '첫 인사 확인 필요' :
             blocked ? (this.isConversationReady() ? '호스트 준비 필요' : this.runtimeReadinessLabel()) :
             collecting ? '이어 쓰기 대기' :
             failed ? '직전 답변 실패' : status === 'error' ? '연결 확인 필요' : '호스트 연결';
@@ -1798,12 +1800,7 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
     });
     document.getElementById('retryGreeting')?.addEventListener('click', () => {
         if (!this.isConversationReady()) return this.handleInputAreaClick();
-        const host = globalThis.HAEMA_TEST_HOST;
-        if (host.state.refreshing || !host.state.needsGreeting) return;
-        host.state.retryProfile = host.state.profileAnalysisFailed === true;
-        host.state.greetingError = '';
-        // A previous response may have been lost after the greeting was saved.
-        void host.refresh();
+        void globalThis.HAEMA_TEST_HOST.greet(true);
     });
     document.getElementById('exitGreeting')?.addEventListener('click', () => this.switchChatHost(''));
     document.getElementById('testHostResume')?.addEventListener('click', () => {
@@ -2019,40 +2016,59 @@ HAEMA_CONSOLE.refreshSelfReview = async function(scope, force = false, foregroun
     if (!this.selfReviewSupported || !this.hasStorageId(scope) || !this.isStorageReady()) return 'skipped';
     const key = JSON.stringify([scope.ownerId, scope.storageRoot, scope.storageId]);
     if (this.selfReviewRequest?.key === key && !force) return 'skipped';
-    const request = { key };
+    const request = { key, scope, state: 'pending' };
     this.selfReviewRequest = request;
-    const current = () => this.selfReviewRequest === request && this.selfReviewSupported &&
+    const epoch = this.conversationScopeEpoch;
+    const current = () => this.selfReviewRequest === request && this.selfReviewSupported && epoch === this.conversationScopeEpoch &&
         HAEMA_CONVERSATION_SESSION.sameScope(scope, this.getConversationScope());
+    const failed = (code, status) => {
+        request.tooLong = code === 'INTRODUCTION_TOO_LONG';
+        request.detail = globalThis.HAEMA_TEST_HOST?.preparationFailure?.(code, status);
+        return 'failed';
+    };
     let background = !force;
-    const review = (async () => {
-        while (current()) {
-            const response = await HAEMA_LOCAL_CONNECTION.request('introduction.review', { ownerId: scope.ownerId, storageId: scope.storageId });
-            if (!response.ok) return 'failed';
-            const result = await response.json();
+    // Limit the entire review, including follow-up reads after the save dialog has closed.
+    const signal = globalThis.AbortSignal?.timeout(120000);
+    const expired = new Promise(resolve => signal?.addEventListener('abort', () => resolve('timeout'), { once: true }));
+    const poll = async () => {
+        while (current() && !signal?.aborted) {
+            const response = await HAEMA_LOCAL_CONNECTION.request('introduction.review',
+                { ownerId: scope.ownerId, storageId: scope.storageId }, { signal });
+            const result = await response.json().catch(() => null);
+            if (signal?.aborted) return 'timeout';
             if (!current()) return 'stale';
+            if (!response.ok || !result || result.success === false || result.state === 'failed') {
+                return failed(result?.reason || result?.error?.code || result?.code, response.status);
+            }
             if (!result.inProgress) {
                 if (result.state === 'reviewed' && Number.isSafeInteger(result.reviewedRevision)) {
                     request.reviewedRevision = result.reviewedRevision;
                     request.jjumId = result.jjumId;
                 }
-                request.tooLong = result.state === 'failed' && result.code === 'INTRODUCTION_TOO_LONG';
-                return ['reviewed', 'failed', 'pending'].includes(result.state) ? result.state : 'skipped';
+                request.waitingForSetup = result.state === 'pending';
+                return ['reviewed', 'pending'].includes(result.state) ? result.state : 'skipped';
             }
             await new Promise(resolve => setTimeout(resolve, 1000));
         }
         return 'stale';
-    })().catch(() => 'failed').then(async state => {
+    };
+    const review = Promise.race([poll(), expired]).catch(error =>
+        failed(signal?.aborted ? 'TIMEOUT' : error?.code, error?.status)).then(async state => {
         if (!current()) return 'stale';
+        if (state === 'timeout') state = failed('TIMEOUT');
+        request.state = state;
         // The foreground save reloads the list itself. A later review must refresh it separately.
-        if (background && (state === 'reviewed' || state === 'failed')) {
+        if (background && (state === 'reviewed' || state === 'failed' || request.waitingForSetup)) {
             // A late review must not supersede the save's list read or its pending notice.
             if (foregroundDone) await foregroundDone;
             if (!current()) return 'stale';
             if (this.statusText === '자기소개 검토 대기') {
                 this.statusText = request.tooLong ? '자기소개가 길어 쩜 반영을 완료하지 못했어요.' :
-                    state === 'reviewed' ? '자기소개 검토 완료' : '자기소개 검토 확인 필요';
+                    state === 'reviewed' ? '자기소개 검토 완료' : request.waitingForSetup ? '자기소개 검토 · AI 설정 확인 필요' :
+                    request.detail || '자기소개 검토 확인 필요';
             }
             try { await this.loadLocalServerData(); } catch { return 'failed'; }
+            if (state === 'reviewed' && current()) await globalThis.HAEMA_INTRODUCTION_MODAL?.refreshSavedName?.(this);
         }
         return state;
     });
