@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-14
 import assert from 'node:assert/strict';
@@ -9,7 +10,7 @@ import test from 'node:test';
 import { conversationHints, createJJum, ensureEvidenceLink } from '../src/index.ts';
 import { preserveStoredV4Extensions } from '../src/adapters/preserveV4Extensions.ts';
 import {
-  conversationRows, conversationStage, notifyTopic, planMemoryActions, scheduleTopics,
+  conversationRows, topicRowCount, conversationStage, notifyTopic, planMemoryActions, scheduleTopics,
 } from '../web-console/haema-conversation-session.js';
 
 const scope = { ownerId: 'fixture', hostId: 'friend' };
@@ -33,6 +34,18 @@ test('only eligible, unambiguous rows affect the threshold', () => {
     row('duplicate'), { ...row('duplicate'), schemaVersion: 5, memoryAccess: { scope: 'private' } }];
   assert.equal(conversationRows(all, scope.ownerId, scope.hostId).length, 36);
   assert.equal(conversationRows(all, scope.ownerId, 'schedule').length, 37);
+});
+
+test('active projected rows count toward initiative without blocking early updates', () => {
+  const created = { ...row('added'), sourceService: 'haema-console-host:friend',
+    context: { hostAccess: { version: 1, conversationCreated: true } } };
+  const existing = [...rows.slice(0, 35), created, { ...row('resting'), status: 'resting' },
+    { ...row('self'), type: '사용자 자아쩜' }, { ...row('no-access'), memoryAccess: undefined },
+    { ...row('local'), sourceService: 'haema-console-host:haema-only', memoryAccess: { scope: 'private' } }];
+  assert.equal(topicRowCount(existing, scope.ownerId, 'friend'), 36);
+  assert.equal(topicRowCount(existing, scope.ownerId, ''), 37);
+  assert.deepEqual(planMemoryActions(existing, scope, [{ evidenceConfirmed: true, schemaVersion: 4, targetId: '1' }]), ['update']);
+  assert.equal(conversationStage(topicRowCount([...existing, row('extra')], scope.ownerId, 'friend')).canSuggest, true);
 });
 
 test('optional creation slows at 101 without discarding requests, updates or independent v4 items', () => {

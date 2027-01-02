@@ -664,3 +664,83 @@ test('a standalone draft accepts a short wait marker and isolates stale assessme
   session.storageId = 'different';
   assert.equal((await read()).code, 'INCREMENTAL_SCOPE_MISMATCH');
 });
+
+test('editing samples the latest revision every half second and reads pending IDs before the next sample', async () => {
+  let time = 0, handle = 0, stored = null;
+  const timers = new Map(), calls = [], browser = {};
+  const advance = async target => {
+    for (;;) {
+      const [id, timer] = [...timers].sort((a, b) => a[1].at - b[1].at)[0] || [];
+      if (!timer || timer.at > target) break;
+      timers.delete(id);
+      time = timer.at;
+      await timer.run();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    time = target;
+  };
+  const source = await readFile(new URL('../web-console/haema-incremental-controller.js', import.meta.url), 'utf8');
+  runInNewContext(source, { window: browser });
+  const scope = { storageId: 'fixture', storageRoot: '/fixture', ownerId: 'one' };
+  const view = { ...scope, sessionId: 'session', conversationId: 'chat', nextSequence: 1,
+    analysisGeneration: 0, processGeneration: 0, submissions: [], retrievedIds: [] };
+  const reply = () => ({ ok: true, session: structuredClone(view) });
+  const client = {
+    open: reply,
+    snapshot(_scope, _chat, input) {
+      calls.push([time, input.text]);
+      view.draft = input;
+      view.recallScores = { status: 'pending', generation: ++view.analysisGeneration, revision: input.revision, inputId: input.inputId };
+      return reply();
+    },
+    read() {
+      view.recallScores = { ...view.recallScores, status: 'ready', values: [] };
+      view.retrievedIds = ['first'];
+      return reply();
+    },
+  };
+  const controller = browser.HAEMA_INCREMENTAL_CONTROLLER.create({ client, scope, conversationId: 'chat',
+    now: () => time, uuid: () => 'draft', storage: { getItem: () => stored, setItem: (_, data) => { stored = data; } },
+    setTimeout(run, delay) { timers.set(++handle, { run, at: time + delay }); return handle; },
+    clearTimeout(id) { timers.delete(id); } });
+  try {
+    assert.ok((await controller.start()).ok);
+    for (const [at, text] of [[0, '가'], [220, '가나'], [480, '가나다'], [590, '가나다라'], [840, '가나다라마']]) {
+      await advance(at);
+      if (at === 590) assert.deepEqual([...controller.getState().session.retrievedIds], ['first']);
+      controller.sample(text);
+    }
+    await advance(1800);
+    assert.deepEqual(calls, [[500, '가나다'], [1000, '가나다라마']]);
+    assert.equal(controller.getState().entries.length, 0);
+  } finally { controller.stop(); }
+});
+
+test('local candidate counts are independent of scores and disappear on edits and storage switches', async () => {
+  const field = {}, editor = { value: '가나다' };
+  const scope = { ownerId: 'one', storageId: 'fixture' };
+  const document = { querySelector: () => field, getElementById: () => editor };
+  const host = { scope: { ...scope, hostId: 'friend' }, observer: { text: editor.value, matchIds: ['one', 'one', 'two'] } };
+  const source = await readFile(new URL('../web-console/haema-console.js', import.meta.url), 'utf8');
+  const app = runInNewContext(source + '\nHAEMA_CONSOLE;', { document, HAEMA_TEST_HOST: { state: host } });
+  const draft = { inputId: 'test', revision: 2, text: editor.value, sequence: 1 };
+  const session = { draft, analysisGeneration: 2, retrievedIds: ['one'],
+    recallScores: { status: 'ready', inputId: draft.inputId, revision: 2, generation: 2, values: [] } };
+  Object.assign(app, { getConversationScope: () => scope, isConversationReady: () => true, selectedTestHost: '',
+    incrementalState: { scope, draft, session } });
+  app.paintDraftJJums();
+  assert.match(field.textContent, /1개/);
+  session.recallScores.revision--;
+  app.paintDraftJJums();
+  assert.equal(field.textContent, '');
+  app.selectedTestHost = 'friend';
+  app.paintDraftJJums();
+  assert.match(field.textContent, /2개/);
+  editor.value = '다른 입력';
+  app.paintDraftJJums();
+  assert.equal(field.textContent, '');
+  editor.value = draft.text;
+  host.scope.storageId = 'another';
+  app.paintDraftJJums();
+  assert.equal(field.textContent, '');
+});

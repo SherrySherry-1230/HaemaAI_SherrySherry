@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-14
 // @editedBy YAONG1230 2026-10-18
@@ -180,7 +181,7 @@ function permits(grant, hostId) {
         && grant.hostIds.includes(hostId);
 }
 
-export function conversationRows(rows, ownerId, hostId) {
+function uniqueRows(rows, ownerId, hostId) {
     if (!validKey(ownerId) || (hostId !== '' && !validKey(hostId))) return [];
     const unique = new Map();
     for (const row of rows) {
@@ -189,7 +190,11 @@ export function conversationRows(rows, ownerId, hostId) {
         if (unique.has(row.jjumId)) { unique.set(row.jjumId, null); continue; }
         unique.set(row.jjumId, row);
     }
-    return [...unique.values()].filter(row => {
+    return [...unique.values()];
+}
+
+export function conversationRows(rows, ownerId, hostId) {
+    return uniqueRows(rows, ownerId, hostId).filter(row => {
         if (!row || ![4, 5].includes(row.schemaVersion) || !['active', 'resting'].includes(row.status)) return false;
         if (row.sourceService === 'haema-console-host:schedule' && row.context?.scheduleHostTopic !== 'ordinary'
             && hostId !== 'schedule') return false;
@@ -199,6 +204,29 @@ export function conversationRows(rows, ownerId, hostId) {
             .filter(access => access !== undefined);
         return grants.length > 0 && grants.every(grant => permits(grant, hostId));
     });
+}
+
+// The console receives projected storage rows. Count them without granting access to
+// names, changing write permissions or treating a count as permission to read a row.
+export function topicRowCount(rows, ownerId, hostId) {
+    return uniqueRows(rows, ownerId, hostId).filter(row => {
+        if (!row || ![4, 5].includes(row.schemaVersion) || row.status !== 'active' ||
+            row.type === '사용자 자아쩜' ||
+            row.context?.userSelfIntroduction !== undefined) return false;
+        if (row.sourceService !== undefined && row.sourceService !== 'haema-console' &&
+            !/^haema-console-host:(haema-only|friend|schedule|mindfulness|diet|creative|pet)$/.test(row.sourceService)) return false;
+        if (row.sourceService === 'haema-console-host:schedule' && row.context?.scheduleHostTopic !== 'ordinary'
+            && hostId !== 'schedule') return false;
+        // The local list supplies the effective grant and omits the legacy visibility field.
+        const access = row.context?.hostAccess;
+        if (access !== undefined && access?.version !== 1) return false;
+        const recipient = hostId || 'haema-only';
+        const solo = recipient === 'haema-only' && row.sourceService === 'haema-console-host:haema-only';
+        const grants = [row.memoryAccess, row.schemaVersion === 5 ? row.visibility : access?.visibility]
+            .filter(grant => grant !== undefined);
+        return grants.length > 0 && grants.every(grant => permits(grant, recipient) ||
+            (solo && grant?.scope === 'private' && Object.keys(grant).length === 1)) && typeof row.jjumName === 'string';
+    }).length;
 }
 
 export function conversationStage(count) {
@@ -266,7 +294,7 @@ export async function notifyTopic(stillAllowed, browser = globalThis) {
     else send();
 }
 
-export const conversationSession = Object.freeze({ ...session, conversationRows, conversationStage, prompts, scheduleTopics, notifyTopic });
+export const conversationSession = Object.freeze({ ...session, conversationRows, topicRowCount, conversationStage, prompts, scheduleTopics, notifyTopic });
 
 // An explicit, disconnected walkthrough. This path never starts the launcher or an AI request.
 export function previewConversation(root, edition) {

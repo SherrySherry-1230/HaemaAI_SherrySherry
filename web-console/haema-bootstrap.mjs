@@ -67,9 +67,9 @@ globalThis.HAEMA_RECONNECT_LOCAL = () => {
     });
     return pending;
 };
-import { conversationSession } from "./haema-conversation-session.js?v=20270102-thunder-memory";
+import { conversationSession } from "./haema-conversation-session.js?v=20270102-thunder-recall-preview";
 globalThis.HAEMA_CONVERSATION_SESSION = conversationSession;
-const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20270102-thunder-api-form", "web-console/haema-incremental-client.js?v=20270102-thunder-memory", "web-console/haema-incremental-controller.js?v=20270102-thunder-memory", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20270102-thunder-restart-a10b5e63", "web-console/haema-test-host.js?v=20270102-thunder-restart-a10b5e63", "web-console/haema-seon.js?v=20270102-thunder-memory", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20270102-thunder-restart-a10b5e63", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20270102-thunder-full-a10b5e63"];
+const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20270102-thunder-api-form", "web-console/haema-incremental-client.js?v=20270102-thunder-memory", "web-console/haema-incremental-controller.js?v=20270102-thunder-recall-preview", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20270102-thunder-restart-a10b5e63", "web-console/haema-test-host.js?v=20270102-thunder-recall-preview", "web-console/haema-seon.js?v=20270102-thunder-memory", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20270102-thunder-recall-preview", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20270102-thunder-full-a10b5e63"];
 for (const source of scripts) {
     await new Promise((resolve, reject) => {
         const script = document.createElement('script');
