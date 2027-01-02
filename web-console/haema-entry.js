@@ -31,7 +31,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-thunder-intro-cad4a5a6";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-thunder-maintenance-17941deb";
         document.body.append(entry);
     }, { once: true });
 })();

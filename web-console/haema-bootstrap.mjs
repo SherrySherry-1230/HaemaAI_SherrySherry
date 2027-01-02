@@ -13,11 +13,27 @@
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-23: load current launcher and chat controls
 // @editedBy SherrySherry 2026-11-22
-import { connection } from './haema-local-connection.mjs?v=20270102-thunder-greeting';
+import { connection } from './haema-local-connection.mjs?v=20270102-thunder-maintenance-17941deb';
 import { createConnectionPanel } from './haema-connection-panel.mjs?v=20270102-thunder-memory';
 globalThis.HAEMA_CONNECTION_PANEL = createConnectionPanel(connection);
-import { detectDownloadPlatform, loadDownloads, launcherHandles } from './storage-downloads.mjs?v=20270102-thunder-intro-cad4a5a6';
-globalThis.HAEMA_STORAGE_DOWNLOADS = Object.freeze({ detectPlatform: detectDownloadPlatform, load: loadDownloads, launcherHandles, windowsLauncherHandles: launcherHandles });
+import { detectDownloadPlatform, loadDownloads, launcherHandles } from './storage-downloads.mjs?v=20270102-thunder-maintenance-17941deb';
+const maintenanceDownloads = {
+    "windows": {
+        "fileName": "haema-ai-update-thunder-windows-x64-thunder-20270102-17941deb.zip",
+        "url": "https://drive.google.com/uc?export=download&id=1YJcQ9mIl8-g8Hkwlz4s8zGdhEWQtqaM8",
+        "version": "thunder-20270102-17941deb"
+    },
+    "macos": {
+        "fileName": "haema-ai-update-thunder-macos-thunder-20270102-17941deb.zip",
+        "url": "https://drive.google.com/uc?export=download&id=1mWkxVu2TnT-z2niUypRsnqqw1ZQaujpi",
+        "version": "thunder-20270102-17941deb"
+    }
+};
+globalThis.HAEMA_STORAGE_DOWNLOADS = Object.freeze({ edition: 'thunder',
+    getUpdateHelper(platform) {
+        if (platform === 'windows' || platform === 'macos') return { ...maintenanceDownloads[platform] };
+    },
+    detectPlatform: detectDownloadPlatform, load: loadDownloads, launcherHandles, windowsLauncherHandles: launcherHandles });
 const connectionStarted = connection.start();
 // Refresh the open installation guide when setup finishes in another console tab.
 const consoleRoot = new URL('../', import.meta.url);
@@ -53,7 +69,7 @@ globalThis.HAEMA_RECONNECT_LOCAL = () => {
 };
 import { conversationSession } from "./haema-conversation-session.js?v=20270102-thunder-memory";
 globalThis.HAEMA_CONVERSATION_SESSION = conversationSession;
-const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20270102-thunder-api-form", "web-console/haema-incremental-client.js?v=20270102-thunder-memory", "web-console/haema-incremental-controller.js?v=20270102-thunder-memory", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20270102-thunder-intro-cad4a5a6", "web-console/haema-test-host.js?v=20270102-thunder-intro-cad4a5a6", "web-console/haema-seon.js?v=20270102-thunder-memory", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20270102-thunder-intro-cad4a5a6", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20270102-thunder-folders"];
+const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20270102-thunder-api-form", "web-console/haema-incremental-client.js?v=20270102-thunder-memory", "web-console/haema-incremental-controller.js?v=20270102-thunder-memory", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20270102-thunder-maintenance-17941deb", "web-console/haema-test-host.js?v=20270102-thunder-maintenance-17941deb", "web-console/haema-seon.js?v=20270102-thunder-memory", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20270102-thunder-maintenance-17941deb", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20270102-thunder-maintenance-17941deb"];
 for (const source of scripts) {
     await new Promise((resolve, reject) => {
         const script = document.createElement('script');

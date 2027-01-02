@@ -134,7 +134,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
             copy.setAttribute("aria-live", inChat && modal ? "off" : "polite");
             setText(copy.querySelector("strong"), view.title);
             setText(copy.querySelector("span"), slow ? "응답이 늦어지고 있어요. 실행 창과 브라우저의 권한 요청을 확인해 주세요." : view.detail);
-            if (inChat) setText(box.querySelector("button"), view.action);
+            if (inChat) setText(box.querySelector("button"), view.tone === "ready" && currentLauncher(maintenance) &&
+                maintenance.phase === "available" ? "실행기 업데이트" : view.action);
         }
         if (modal) {
             modalFocus.get(overlay)?.syncCreate?.();
@@ -340,6 +341,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             }
         }
         const overlay = document.getElementById("storageModalOverlay");
+        if (globalThis.HAEMA_STORAGE_DOWNLOADS) syncMaintenance(status);
         if (isOpen(overlay)) modalFocus.get(overlay)?.showStatus?.(status);
         refreshFeedback();
         if (readSettings) await consoleRef.refreshApiStatus?.();
@@ -1082,6 +1084,454 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '<p class="form-hint" id="storageWindowsHint" role="status">' + launcherTarget().hint + '</p></div>';
     }
 
+    // Keep verification and checks tied to the connected launcher, never to the last saved folder.
+    let maintenance;
+    function maintenanceNode(parent, tag, content, style) {
+        const node = document.createElement(tag);
+        if (content !== undefined) node.textContent = content;
+        if (style) node.className = style;
+        parent.append(node);
+        return node;
+    }
+
+    function maintenanceButton(parent, label, run, primary = false) {
+        const button = maintenanceNode(parent, "button", label, primary ? "btn btn-create" : "btn");
+        button.type = "button";
+        button.addEventListener("click", run);
+        return button;
+    }
+
+    function currentLauncher(target) {
+        const identity = consoleRef?.storageIdentity;
+        const state = globalThis.HAEMA_LOCAL_CONNECTION?.status?.();
+        return maintenance === target && target && !reloadRequired && !state?.recovering &&
+            state?.connection === "connected" && !state.connectionOnly && consoleRef?.isStorageReady?.() &&
+            target.storageId === identity?.storageId && target.launcherId === identity?.launcherId &&
+            target.storageRoot === identity?.storageRoot && target.owner === consoleRef.conversationOwnerId;
+    }
+
+    function launcherVersion(value) {
+        return typeof value === "string" && /^[\w.-]{1,64}$/.test(value) ? value : "";
+    }
+
+    function syncMaintenance(status) {
+        const supported = status.maintenance === true;
+        const version = launcherVersion(status.launcherVersion);
+        const catalog = globalThis.HAEMA_STORAGE_DOWNLOADS;
+        if (!status.connected || !consoleRef?.storageIdentity || !catalog) { maintenance = null; return; }
+        if (currentLauncher(maintenance) && maintenance.version === version &&
+            maintenance.supported === supported && maintenance.edition === status.edition) return;
+        const target = maintenance = { ...consoleRef.storageIdentity, version, supported, edition: status.edition, owner: consoleRef.conversationOwnerId };
+        if (!supported && (!target.edition || target.edition === catalog.edition)) target.phase = "legacy";
+        else if (!catalog.edition || catalog.edition !== target.edition) target.phase = "mismatch";
+        else void requestUpdate(target, "update.check");
+    }
+
+    async function requestUpdate(target, operation, extra = {}) {
+        if (!currentLauncher(target) || target.busy) return;
+        target.busy = true;
+        if (operation !== "update.status") target.started = Date.now();
+        target.phase = operation === "update.apply" ? "updating" :
+            operation === "maintenance.login" ? "login" : operation === "update.check" ? "checking" : target.phase;
+        target.note = "";
+        target.progress = undefined;
+        renderUpdate(target);
+        try {
+            const response = await requestLocal(operation, { storageId: target.storageId, ...extra });
+            const result = await response.json();
+            if (!currentLauncher(target)) return;
+            if (result?.code === "UPDATE_AUTH_REQUIRED" || result?.status === "auth-required") {
+                target.phase = "auth-required";
+                if (extra.code) target.note = "인증하지 못했어요. 등록된 Google 계정으로 새 코드를 받아 주세요.";
+            } else if (result?.code === "UPDATE_BUSY") target.phase = "updating";
+            else if (!response.ok || result?.success !== true) throw new Error();
+            else {
+                const phase = result.status;
+                const nextVersion = launcherVersion(result.version);
+                if (nextVersion) target.next = nextVersion;
+                if (phase === "available" && !nextVersion) throw new Error();
+                if (Number.isFinite(result.progress)) target.progress = Math.round(Math.max(0, Math.min(100, result.progress)));
+                if (!["current", "available", "updating", "restarting", "checking", "ready", "signing-in"].includes(phase)) throw new Error();
+                target.phase = phase;
+            }
+            if (["updating", "checking"].includes(target.phase) && Date.now() - target.started > 15 * 60 * 1000) {
+                target.phase = "delayed";
+            }
+        } catch {
+            target.phase = operation === "maintenance.login" && extra.code ? "signing-in" : "failed";
+            target.note = target.phase === "signing-in" ? "인증을 확인하지 못했어요. 새 코드를 받아 다시 입력해 주세요." :
+                operation === "update.apply" || operation === "update.status" ?
+                    "업데이트 결과를 확인하지 못했어요. 같은 설치 폴더에서 다시 연결해 버전을 확인해 주세요." :
+                    "실행기와 인터넷 연결을 확인하고 다시 시도해 주세요.";
+        } finally {
+            target.busy = false;
+            if (currentLauncher(target)) {
+                renderUpdate(target);
+                refreshFeedback();
+                if (target.phase === "ready" && operation === "maintenance.login") void requestUpdate(target, "update.check");
+                else if (["updating", "checking"].includes(target.phase)) {
+                    clearTimeout(target.timer);
+                    target.timer = setTimeout(() => requestUpdate(target, "update.status"), 1600);
+                }
+            }
+        }
+    }
+
+    function renderUpdate(target) {
+        const panel = document.getElementById("storageUpdate");
+        if (!panel || !currentLauncher(target) || !isOpen(panel.closest(".modal-overlay"))) return;
+        const catalog = globalThis.HAEMA_STORAGE_DOWNLOADS;
+        const { phase, version, next, progress } = target;
+        panel.replaceChildren();
+        panel.hidden = false;
+        const header = maintenanceNode(panel, "div", undefined, "maintenance-row");
+        maintenanceNode(header, "strong", "실행기 업데이트");
+        const versions = maintenanceNode(header, "span", "현재 " + (version || "버전 미확인"), "maintenance-meta");
+        const text = maintenanceNode(panel, "p");
+        text.setAttribute("role", "status");
+        const actions = maintenanceNode(panel, "div", undefined, "maintenance-row");
+        const check = () => requestUpdate(target, "update.check");
+        if (phase === "mismatch") {
+            text.textContent = "연결한 실행기와 이 웹콘솔의 종류가 달라요. 기존 설치 폴더의 쩜통 연결 파일로 열어 주세요.";
+            return;
+        }
+        if (phase === "legacy") {
+            const helper = catalog.getUpdateHelper?.(catalog.detectPlatform?.());
+            if (!helper?.url) {
+                text.textContent = "현재 컴퓨터용 업데이트 도구를 확인하지 못했어요. 설치한 컴퓨터에서 이 창을 다시 열어 주세요.";
+                return;
+            }
+            if (launcherVersion(helper.version)) versions.append(" · 최신 " + helper.version);
+            const file = catalog.detectPlatform() === "windows" ? "해마.ai_업데이트.cmd" : "해마.ai_업데이트.command";
+            text.textContent = "처음 한 번만 업데이트 도구가 필요해요. ZIP을 별도 폴더에 풀고 실행 중인 실행기를 종료하세요. " +
+                file + " 파일을 열어 쩜통 연결 파일이 있는 기존 설치 폴더를 선택하세요. 업데이트 후 원래 폴더에서 다시 연결해 주세요.";
+            const link = maintenanceNode(actions, "a", "업데이트 도구 받기", "btn btn-create");
+            link.href = helper.url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            return;
+        }
+        if (next && ["current", "available", "updating", "restarting"].includes(phase)) versions.append(" · 최신 " + next);
+        const messages = {
+            "current": "최신 버전을 사용하고 있어요.",
+            "available": "기존 쩜통을 유지하고 달라진 파일만 업데이트해요.",
+            "checking": "새 버전을 확인하고 있어요.",
+            "updating": "업데이트 중이에요. 실행 창을 열어 두세요.",
+            "delayed": "확인이 지연되고 있어요. 실행 창을 열어 둔 채 진행 상황을 다시 확인해 주세요.",
+            "restarting": "실행기를 다시 시작하고 있어요. 연결 후 버전을 확인해 주세요.",
+            "auth-required": "테스터 Google 계정으로 인증하면 업데이트를 확인하고, 이후 변경된 쩜의 암호화 사본과 처리 기록을 최대 90일간 보관해요.",
+            "login": "Google 인증을 확인하고 있어요.",
+            "signing-in": "열린 브라우저에서 Google 인증을 마친 뒤 일회용 코드를 입력해 주세요.",
+        };
+        text.textContent = target.note || messages[phase] || "버전을 다시 확인해 주세요.";
+        if (phase === "updating" && progress !== undefined) {
+            const meter = maintenanceNode(actions, "progress");
+            meter.max = 100;
+            meter.value = progress;
+            meter.setAttribute("aria-label", "업데이트 진행률");
+            maintenanceNode(actions, "span", progress + "%");
+        }
+        if (target.busy || phase === "updating" || phase === "checking") return;
+        if (phase === "delayed") {
+            maintenanceButton(actions, "진행 상황 확인", () => {
+                target.started = Date.now();
+                void requestUpdate(target, "update.status");
+            });
+            return;
+        }
+        if (phase === "auth-required" || phase === "signing-in") {
+            if (phase === "signing-in") {
+                const field = maintenanceNode(actions, "input", undefined, "form-input");
+                field.type = "password";
+                field.autocomplete = "off";
+                field.inputMode = "numeric";
+                field.placeholder = "일회용 코드 12자리";
+                field.setAttribute("aria-label", field.placeholder);
+                const submit = maintenanceButton(actions, "인증 확인", () => {
+                    const code = field.value.trim();
+                    field.value = "";
+                    if (/^\d{12}$/.test(code)) void requestUpdate(target, "maintenance.login", { code });
+                    else { text.textContent = "숫자 12자리를 입력해 주세요."; field.focus(); }
+                }, true);
+                field.addEventListener("keydown", event => {
+                    if (event.key === "Enter" && !event.isComposing) submit.click();
+                });
+                field.focus();
+            }
+            maintenanceButton(actions, phase === "signing-in" ? "코드 다시 받기" : "Google로 인증", () =>
+                requestUpdate(target, "maintenance.login"), phase === "auth-required");
+            return;
+        }
+        if (phase === "available") maintenanceButton(actions, "최신 버전으로 업데이트", async () => {
+            if (await HAEMA_DIALOG.confirm("기존 쩜통을 유지하고 실행기 파일을 업데이트해요. 업데이트 후 실행기가 다시 시작될 수 있어요.", {
+                title: next + " 버전으로 업데이트할까요?", confirmText: "업데이트", cancelText: "취소"
+            }) && panel.isConnected && target.phase === "available" && target.next === next) {
+                await requestUpdate(target, "update.apply", { version: next });
+            }
+        }, true);
+        maintenanceButton(actions, "버전 다시 확인", check);
+    }
+
+    function diagnosticTime(value) {
+        const date = new Date(value);
+        return Number.isFinite(value) && !Number.isNaN(+date) ? date.toLocaleString("ko-KR") : "시간 미확인";
+    }
+
+    function diagnosticComparison(parent, entries, complete = false) {
+        const names = {
+            jjumName: "쩜 이름", summary: "요약", aliases: "별칭", facts: "사실", events: "사건", seons: "연결된 쩜",
+            schemaVersion: "형식 버전", mentionCount: "언급 횟수", recallCount: "회상 횟수", edits: "수정 횟수",
+        };
+        for (const { before, after } of entries) {
+            const row = maintenanceNode(parent, "div", undefined, "maintenance-comparison");
+            const fields = [...new Set([...Object.keys(before || {}), ...Object.keys(after || {})])];
+            const changed = fields.filter(key => complete || key === "jjumName" ||
+                JSON.stringify(before?.[key]) !== JSON.stringify(after?.[key]));
+            for (const [label, value] of [["변경 전", before], ["변경 후", after]]) {
+                const cell = maintenanceNode(row, "div");
+                maintenanceNode(cell, "strong", label);
+                if (!value) maintenanceNode(cell, "p", "쩜 없음");
+                else for (const key of changed) {
+                    const content = Array.isArray(value[key]) ? value[key].join(", ") : value[key];
+                    maintenanceNode(cell, "p", (names[key] || key) + " · " + (content === "" || content == null ? "없음" : content));
+                }
+            }
+        }
+    }
+
+    function openDiagnostics(panel, target) {
+        const root = panel.querySelector(".maintenance-body");
+        root.replaceChildren();
+        if (!panel.open || !currentLauncher(target)) return;
+        const status = maintenanceNode(root, "p", undefined, "maintenance-meta");
+        status.setAttribute("role", "status");
+        const content = maintenanceNode(root, "div");
+        const valid = () => currentLauncher(target) && panel.open && status.isConnected &&
+            isOpen(panel.closest(".modal-overlay"));
+        let busy = false;
+        function failure(code) {
+            const text = {
+                DIAGNOSTIC_AUTH_REQUIRED: "테스터 인증이 필요해요. 위의 실행기 업데이트에서 Google 인증 후 다시 시도해 주세요.",
+                DIAGNOSTIC_OFFLINE: "인터넷 연결을 확인한 뒤 공유 상태를 다시 확인해 주세요.",
+                DIAGNOSTIC_PASSWORD_REQUIRED: "비밀번호는 앞뒤 공백을 제외하고 12자 이상 입력해 주세요.",
+                DIAGNOSTIC_KEY_REQUIRED: "복구 파일과 비밀번호로 진단 기록을 복구해 주세요.",
+                DIAGNOSTIC_KEY_UNAVAILABLE: "이 컴퓨터의 잠금을 풀고 다시 시도해 주세요.",
+                DIAGNOSTIC_RECOVERY_FAILED: "복구 파일과 비밀번호가 맞는지 확인해 주세요.",
+                DIAGNOSTIC_RECOVERY_INCOMPLETE: "모든 진단 기록을 열 수 있는 최신 복구 파일을 선택해 주세요.",
+                DIAGNOSTIC_OWNER_MISMATCH: "이 쩜통에서 저장한 복구 파일을 선택해 주세요.",
+                DIAGNOSTIC_PREVIEW_REQUIRED: "공유할 내용을 다시 미리 확인해 주세요.",
+                DIAGNOSTIC_EXPIRED: "기록이 만료됐어요. 목록을 새로고침해 주세요.",
+                DIAGNOSTIC_STORAGE_UNAVAILABLE: "저장 폴더에 접근할 수 있는지 확인해 주세요.",
+            }[code];
+            if (code === "DIAGNOSTIC_AUTH_REQUIRED" && !target.busy && !["checking", "updating", "restarting", "signing-in"].includes(target.phase)) {
+                target.phase = "auth-required";
+                target.note = "";
+                renderUpdate(target);
+            }
+            status.textContent = text || "처리 결과를 확인하지 못했어요. 연결을 확인한 뒤 목록을 새로고침해 주세요.";
+            status.dataset.error = "true";
+            status.scrollIntoView({ block: "nearest" });
+        }
+
+        async function run(task) {
+            if (busy || !valid()) return;
+            busy = true;
+            status.textContent = "확인 중이에요…";
+            delete status.dataset.error;
+            const controls = [...root.querySelectorAll("input:enabled,button:enabled,select:enabled")];
+            for (const control of controls) control.disabled = true;
+            try {
+                const message = await task();
+                if (valid()) {
+                    status.textContent = message || "";
+                    if (message) status.scrollIntoView({ block: "nearest" });
+                }
+            } catch (error) {
+                if (valid()) failure(error?.code);
+            } finally {
+                busy = false;
+                for (const control of controls) control.disabled = false;
+            }
+        }
+
+        async function request(action, data = {}) {
+            if (!valid()) throw new Error();
+            const response = await requestLocal("diagnostics", { storageId: target.storageId, action, ...data });
+            const result = await response.json();
+            if (!valid() || !response.ok || result?.ok !== true) throw { code: result?.error };
+            return result;
+        }
+
+        async function read(record, view) {
+            view.replaceChildren();
+            if (!record) return;
+            const { id } = record;
+            if (record.shared || record.revokePending) {
+                maintenanceNode(view, "p", record.revokePending ? "공유 취소 확인 대기 중이에요." :
+                    "공유 중 · " + diagnosticTime(record.shareExpiresAt) + "까지");
+                maintenanceButton(view, "공유 취소", () => run(async () => {
+                    if (!await HAEMA_DIALOG.confirm("이 기록의 공유를 지금 중단할까요?", {
+                        title: "공유 취소", confirmText: "공유 중단", cancelText: "유지"
+                    })) return;
+                    await request("revoke", { id, confirmed: true });
+                    await refresh(id);
+                    return "공유를 취소했어요.";
+                }));
+            }
+            const { record: masked, choices } = await request("read", { id, masked: true });
+            if (masked?.id !== id || !Array.isArray(masked.entries) || !Array.isArray(choices)) throw new Error();
+            maintenanceNode(view, "p", "같은 번호는 같은 내용을 가리켜요. 바뀐 항목을 나란히 표시해요.", "maintenance-meta");
+            diagnosticComparison(view, masked.entries);
+            const original = document.createElement("div");
+            const preview = document.createElement("div");
+            function hideOriginal() {
+                original.replaceChildren();
+                local.textContent = "이 컴퓨터에서 원문 보기";
+                local.setAttribute("aria-expanded", "false");
+            }
+            const local = maintenanceButton(view, "이 컴퓨터에서 원문 보기", () => run(async () => {
+                if (original.hasChildNodes()) return hideOriginal();
+                preview.replaceChildren();
+                const { record: item } = await request("read", { id, masked: false });
+                if (item?.id !== id || !Array.isArray(item.entries) || !Array.isArray(item.evidence)) throw new Error();
+                maintenanceNode(original, "strong", "원문 · 공유 대상에서 제외");
+                for (const { before, after } of item.entries) {
+                    for (const [title, value] of [["변경 전", before], ["변경 후", after]]) {
+                        maintenanceNode(original, "p", title);
+                        maintenanceNode(original, "pre", value ? JSON.stringify(value, null, 2) : "쩜 없음");
+                    }
+                }
+                item.evidence.forEach(({ role, text }, i) => maintenanceNode(original, "p",
+                    (i + 1) + ". " + (role === "assistant" ? "AI" : "사용자") + " · " + text));
+                local.textContent = "원문 닫기";
+                local.setAttribute("aria-expanded", "true");
+            }));
+            local.setAttribute("aria-expanded", "false");
+            view.append(original);
+            if (record.shared || record.revokePending) return;
+            const evidence = maintenanceNode(view, "fieldset");
+            maintenanceNode(evidence, "legend", "함께 보낼 근거 발화 · 선택 사항");
+            if (!choices.length) maintenanceNode(evidence, "p", "이 기록에 연결된 발화가 없어요.");
+            const checks = choices.map(({ role, text }, i) => {
+                const label = maintenanceNode(evidence, "label");
+                const check = maintenanceNode(label, "input");
+                check.type = "checkbox";
+                check.autocomplete = "off";
+                label.append((i + 1) + ". " + (role === "assistant" ? "AI" : "사용자") + " · " + text);
+                return check;
+            });
+            evidence.addEventListener("change", () => preview.replaceChildren());
+            maintenanceButton(view, "공유할 내용 미리보기", () => run(async () => {
+                hideOriginal();
+                preview.replaceChildren();
+                const evidenceIndexes = checks.flatMap((box, index) => box.checked ? [index] : []);
+                if (evidenceIndexes.length > 128) return "근거 발화는 128개까지 선택할 수 있어요.";
+                const result = await request("preview", { id, evidenceIndexes });
+                if (!result.previewToken || !Array.isArray(result.preview?.entries) || !Array.isArray(result.preview?.evidence) ||
+                    result.preview.evidence.length !== evidenceIndexes.length) throw new Error();
+                maintenanceNode(preview, "strong", "공유 미리보기 · 근거 발화 " + evidenceIndexes.length + "개");
+                diagnosticComparison(preview, result.preview.entries, true);
+                for (const { role, text } of result.preview.evidence) {
+                    maintenanceNode(preview, "p", (role === "assistant" ? "AI" : "사용자") + " · " + text);
+                }
+                const exact = maintenanceNode(preview, "details");
+                maintenanceNode(exact, "summary", "전송할 전체 데이터 보기");
+                maintenanceNode(exact, "pre", JSON.stringify(result.preview, null, 2));
+                maintenanceNode(preview, "p", "공유하면 개발팀이 위 내용을 최대 24시간 동안 볼 수 있어요. 5분이 지나면 미리보기를 다시 열어 주세요.");
+                maintenanceButton(preview, "24시간 공유", () => run(async () => {
+                    const selected = checks.flatMap((box, index) => box.checked ? [index] : []);
+                    if (String(selected) !== String(evidenceIndexes) || !preview.isConnected || !preview.hasChildNodes()) throw new Error();
+                    await request("share", { id, previewToken: result.previewToken, confirmed: true });
+                    preview.replaceChildren();
+                    await refresh(id);
+                    return "공유를 시작했어요. 이 기록에서 언제든지 취소할 수 있어요.";
+                }), true);
+                preview.scrollIntoView({ block: "start" });
+            }));
+            view.append(preview);
+        }
+
+        async function refresh(selectedId) {
+            const result = await request("status");
+            if (!Array.isArray(result.records)) throw new Error();
+            content.replaceChildren();
+            if (result.issue === "DIAGNOSTIC_TOO_LARGE") maintenanceNode(content, "p", "크기 제한을 넘긴 기록은 전송할 수 없어요.");
+            else if (!result.available) maintenanceNode(content, "p", "진단 기록을 열 수 없어요. 이 컴퓨터의 잠금을 풀거나 복구 파일을 사용해 주세요.");
+            if (result.online === false) maintenanceNode(content, "p", "이 컴퓨터에 있는 기록만 표시해요. 연결을 복구한 뒤 공유 상태를 다시 확인해 주세요.");
+            if (result.pending > 0) {
+                maintenanceNode(content, "p", "전송 대기 중 · " + result.pending + "건");
+                maintenanceButton(content, "대기 중인 전송 다시 시도", () => run(async () => {
+                    await request("flush");
+                    await refresh();
+                }));
+            }
+            if (!result.records.length) {
+                if (result.available) maintenanceNode(content, "p", "아직 쩜 변경 기록이 없어요.");
+                return;
+            }
+            const list = maintenanceNode(content, "select", undefined, "form-input");
+            list.setAttribute("aria-label", "진단 기록 선택");
+            for (const entry of result.records) {
+                const option = maintenanceNode(list, "option", diagnosticTime(entry.createdAt) +
+                    (Number.isSafeInteger(entry.changeCount) ? " · 쩜 " + entry.changeCount + "개" : "") +
+                    (entry.revokePending ? " · 공유 취소 대기" : entry.shared ? " · 공유 중" : ""));
+                option.value = entry.id;
+            }
+            if (result.records.some(item => item.id === selectedId)) list.value = selectedId;
+            const view = maintenanceNode(content, "div");
+            const show = () => read(result.records[list.selectedIndex], view);
+            list.addEventListener("change", () => run(show));
+            await show();
+        }
+
+        maintenanceButton(root, "목록 새로고침", () => run(() => refresh()));
+        const recovery = maintenanceNode(root, "details");
+        maintenanceNode(recovery, "summary", "진단 기록 복구 파일");
+        maintenanceNode(recovery, "p", "진단 기록을 다시 열 때 필요한 파일이에요. 비밀번호는 12자 이상으로 정하고 파일과 따로 보관해 주세요.");
+        const password = maintenanceNode(recovery, "input", undefined, "form-input");
+        password.type = "password";
+        password.autocomplete = "new-password";
+        password.placeholder = "복구 파일 비밀번호 · 12자 이상";
+        password.setAttribute("aria-label", password.placeholder);
+        password.maxLength = 1024;
+        const file = document.createElement("input");
+        file.type = "file";
+        file.accept = ".json";
+        file.setAttribute("aria-label", "불러올 진단 복구 파일");
+        recovery.addEventListener("toggle", () => {
+            if (!recovery.open) { password.value = ""; file.value = ""; }
+        });
+        const actions = maintenanceNode(recovery, "div", undefined, "maintenance-row");
+        function consumePassword() {
+            const value = password.value;
+            password.value = "";
+            if (value.trim().length < 12) throw { code: "DIAGNOSTIC_PASSWORD_REQUIRED" };
+            return value;
+        }
+        maintenanceButton(actions, "복구 파일 저장", () => run(async () => {
+            const result = await request("export", { password: consumePassword(), confirmed: true });
+            if (typeof result.file !== "string" || !result.file) throw new Error();
+            const link = document.createElement("a");
+            link.download = "haema-diagnostic-recovery.json";
+            link.href = URL.createObjectURL(new Blob([result.file], { type: "application/json" }));
+            try { link.click(); } finally { setTimeout(() => URL.revokeObjectURL(link.href), 30000); }
+            return "브라우저의 다운로드 목록에서 복구 파일을 확인해 주세요.";
+        }));
+        recovery.append(file);
+        maintenanceButton(recovery, "선택한 파일로 복구", () => run(async () => {
+            const selected = file.files[0];
+            if (!selected || selected.size > 65536 || !selected.size) throw { code: "DIAGNOSTIC_RECOVERY_FAILED" };
+            if (!await HAEMA_DIALOG.confirm("이 쩜통의 진단 기록을 열 수 있도록 선택한 복구 파일을 적용할까요?", {
+                title: "진단 기록 복구", confirmText: "복구", cancelText: "취소"
+            })) return;
+            await request("import", { file: await selected.text(), password: consumePassword(), confirmed: true });
+            file.value = "";
+            await refresh();
+            return "복구 파일을 적용했어요.";
+        }));
+        void run(() => refresh());
+    }
+
     function renderStorageDetails(confirmed, status) {
         const group = (parent, tag, style, text) => {
             const el = document.createElement(tag);
@@ -1204,6 +1654,13 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '      <div id="storageConfirmedPath" role="group" aria-label="저장소 정보"></div>',
             '      <p id="storageContinueAction" hidden><button class="btn btn-create" id="storageNextApi" type="button">다음 · ② API 연결</button></p>',
             '      <p id="storageRetryAction" hidden><button class="btn" id="storageRetryStatus" type="button">연결 다시 확인</button></p>',
+            '      <section id="storageMaintenance" aria-label="실행기와 처리 진단" hidden>',
+            '        <div id="storageUpdate" hidden></div>',
+            '        <details id="storageDiagnostics" hidden><summary>처리 진단 · 쩜 변경 기록</summary>',
+            '          <p>최근 90일간 바뀐 쩜을 확인해요. 개발팀에 공유할 때는 내용을 가린 미리보기만 보내요.</p>',
+            '          <div class="maintenance-body"></div>',
+            '        </details>',
+            '      </section>',
             '      <details id="storageManageOptions">',
             '        <summary id="storageManageSummary">저장 폴더 설정</summary>',
             '      <div class="form-group">',
@@ -1367,12 +1824,26 @@ window.HAEMA_STORAGE_MODAL = (function () {
             syncCreate();
             state.draft = { value: pathInput.value, hint: folderHint.textContent };
         }
+        const tools = overlay.querySelector("#storageMaintenance");
+        const diagnostics = overlay.querySelector("#storageDiagnostics");
+        diagnostics.addEventListener("toggle", () => openDiagnostics(diagnostics, maintenance));
         state.showStatus = status => {
             const ready = status?.connected === true && !!consoleRef?.isStorageReady?.() && !!consoleRef.storageIdentity &&
                 status.storageRoot === consoleRef.storageIdentity.storageRoot && status.storageId === consoleRef.storageIdentity.storageId;
             continueAction.hidden = !ready || !status.bucketPath;
             retryAction.hidden = !["reload-required", "unavailable"].includes(status?.state);
             overlay.querySelector("#storageRetryStatus").textContent = reloadRequired ? "쩜통 다시 불러오기" : "저장 폴더 연결 다시 확인";
+            tools.hidden = !ready || !currentLauncher(maintenance);
+            if (tools.hidden || state.target !== maintenance) {
+                diagnostics.open = false;
+                diagnostics.querySelector(".maintenance-body").replaceChildren();
+                tools.querySelector("#storageUpdate").replaceChildren();
+            }
+            state.target = maintenance;
+            if (!tools.hidden) {
+                diagnostics.hidden = !maintenance.supported || maintenance.phase === "mismatch";
+                renderUpdate(maintenance);
+            }
             confirmed.hidden = !ready;
             confirmed.replaceChildren();
             if (ready) {
@@ -1649,6 +2120,6 @@ window.HAEMA_STORAGE_MODAL = (function () {
         resumeOnboarding,
         getPath: getStoredPath,
         autoConnect: autoConnectStorage,
-        invalidateChecks() { storageRequestGeneration += 1; folderPhase = "idle"; },
+        invalidateChecks() { storageRequestGeneration += 1; folderPhase = "idle"; maintenance = null; },
     };
 })();

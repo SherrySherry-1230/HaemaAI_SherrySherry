@@ -7,8 +7,8 @@
 // @editedBy YAONG1230 2026-11-30
 // @editedBy SherrySherry 2026-11-24
 // @editedBy SherrySherry 2026-11-19
-import { consumeConnectionFragment, createLocalConnectionClient, createRememberedKey, LocalConnectionError } from './local-connection-client.mjs?v=20270102-thunder-memory';
-import { createRememberedConnectionStore } from './remembered-connection-store.mjs?v=20270102-thunder-memory';
+import { consumeConnectionFragment, createLocalConnectionClient, createRememberedKey, LocalConnectionError } from './local-connection-client.mjs?v=20270102-thunder-maintenance-17941deb';
+import { createRememberedConnectionStore } from './remembered-connection-store.mjs?v=20270102-thunder-maintenance-17941deb';
 
 const connectionFailures = new Set(['CONNECTION_REQUIRED', 'CONNECTION_EXPIRED', 'CONNECTION_CLOSED', 'CONNECTION_REJECTED',
   'CONNECTION_UNAVAILABLE', 'CONNECTION_TRANSPORT_UNAVAILABLE', 'INVALID_CONNECTION_RESPONSE']);

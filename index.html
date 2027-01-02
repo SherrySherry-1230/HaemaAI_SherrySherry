@@ -22,7 +22,7 @@
     <meta name="theme-color" content="#F7F3EA">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' http://127.0.0.1:* https://api.github.com; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'">
-    <script src="web-console/haema-entry.js?v=20270102-thunder-intro-cad4a5a6"></script>
+    <script src="web-console/haema-entry.js?v=20270102-thunder-maintenance-17941deb"></script>
     <title>해마.ai | 기억 관리 웹 콘솔</title>
     <meta name="description" content="해마.ai 웹 콘솔. AI의 기억을 저장하고 연결하며 필요한 순간 회상하는 기억 관리 도구입니다.">
     <link rel="icon" href="Resources/favicon.ico?v=20261005" sizes="16x16 32x32 48x48 64x64">
@@ -852,6 +852,33 @@
             .haema-preview-controls .token-meter-heading { min-height: 10px; font-size: 8px; line-height: 10px; }
             .haema-preview-controls :is(.token-meter-unit, .token-meter-value, .token-meter-value.is-long) { font-size: 8px; line-height: 10px; }
         }
+        #storageMaintenance {
+            margin-block: 14px;
+            border: 1px solid #e8e2df;
+            border-radius: 15px;
+            background: #fff;
+            color: #343039;
+            font: 400 13px/1.55 Pretendard, "Malgun Gothic", sans-serif;
+            overflow-wrap: anywhere;
+        }
+        #storageMaintenance :is(#storageUpdate, #storageDiagnostics) { padding: 13px 16px; }
+        #storageMaintenance #storageDiagnostics { border-top: 1px solid #e8e2df; }
+        #storageMaintenance summary { font-weight: 700; cursor: pointer; }
+        #storageMaintenance p { margin: 6px 0; white-space: pre-wrap; }
+        #storageMaintenance .maintenance-meta { font-size: 12px; color: #65616c; }
+        #storageMaintenance .maintenance-meta[data-error] { color: #9b2848; font-weight: 600; }
+        #storageMaintenance .maintenance-row { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; }
+        #storageMaintenance .maintenance-row strong { margin-right: auto; }
+        #storageMaintenance .form-input { margin: 5px 0; min-width: 0; width: 100%; font-size: 13px; }
+        #storageMaintenance input[type="file"] { display: block; max-width: 100%; margin: 9px 0; }
+        #storageMaintenance input[type="checkbox"] { margin: 3px 6px 0 0; accent-color: #8b3855; flex: none; }
+        #storageMaintenance .maintenance-comparison { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); margin: 10px 0; }
+        #storageMaintenance .maintenance-comparison > div { min-width: 0; padding: 10px 12px; border-radius: 11px; background: #f7f4f2; }
+        #storageMaintenance .maintenance-comparison > div + div { background: #edf8f0; }
+        #storageMaintenance fieldset { min-width: 0; margin: 10px 0 0; border: 1px solid #e8e2df; border-radius: 10px; padding: 6px 10px; }
+        #storageMaintenance label { display: flex; align-items: start; cursor: pointer; padding: 5px 0; white-space: pre-wrap; }
+        #storageMaintenance pre { max-height: 35vh; overflow: auto; background: #fcf8f6; white-space: pre-wrap; padding: 12px; border-radius: 10px; font-size: 12px; }
+        #storageMaintenance details details { margin-top: 10px; border-top: 1px solid #e8e2df; padding-top: 12px; }
     </style>
     <link rel="stylesheet" href="web-console/haema-toolbar.css?v=20270102-thunder-memory">
     <link rel="stylesheet" href="web-console/haema-brand.css?v=20261130-guided-setup">
