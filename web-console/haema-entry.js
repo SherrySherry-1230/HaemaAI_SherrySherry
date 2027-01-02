@@ -31,7 +31,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-thunder-release-c2a846d7";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-thunder-api-form";
         document.body.append(entry);
     }, { once: true });
 })();

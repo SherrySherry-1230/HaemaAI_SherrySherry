@@ -22,7 +22,7 @@
     <meta name="theme-color" content="#F7F3EA">
     <meta name="referrer" content="no-referrer">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self'; connect-src 'self' http://127.0.0.1:* https://api.github.com; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'">
-    <script src="web-console/haema-entry.js?v=20270102-thunder-release-c2a846d7"></script>
+    <script src="web-console/haema-entry.js?v=20270102-thunder-api-form"></script>
     <title>해마.ai | 기억 관리 웹 콘솔</title>
     <meta name="description" content="해마.ai 웹 콘솔. AI의 기억을 저장하고 연결하며 필요한 순간 회상하는 기억 관리 도구입니다.">
     <link rel="icon" href="Resources/favicon.ico?v=20261005" sizes="16x16 32x32 48x48 64x64">
@@ -499,6 +499,13 @@
         .saved-key-model { grid-column: 1 / -1; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
         .saved-key-value { grid-column: 2; color: var(--muted); font-size: 11px; }
         .saved-key-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+        .saved-key-status { color: #93425a; font-weight: 650; margin-right: 8px; }
+        .saved-key-actions #apiDisconnect { margin-right: auto; background: #fff3f6; color: #853850; border-color: #efbac9; }
+        .saved-key-actions #apiDisconnect:hover:not(:disabled) { background: #ffe3eb; }
+        #modalSave[aria-busy="true"] { position: relative; color: transparent; cursor: wait; opacity: 1; }
+        #modalSave[aria-busy="true"]::after { content: ""; position: absolute; inset: 0; margin: auto; width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fff9; border-top-color: #743044; animation: api-save-spin .75s linear infinite; }
+        @keyframes api-save-spin { to { transform: rotate(1turn); } }
+        @media (prefers-reduced-motion: reduce) { #modalSave[aria-busy="true"]::after { animation: none; } }
         .folder-list { display: flex; flex-direction: column; gap: 7px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
         .folder-item { overflow-wrap: anywhere; font-size: 11px; line-height: 1.5; }
         .tag-input-wrapper { min-height: 42px; padding: 7px; display: flex; flex-wrap: wrap; gap: 6px; border: 1px solid #d8d0c9; border-radius: 11px; background: #fffdfa; }
