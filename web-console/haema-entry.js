@@ -31,7 +31,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-thunder-recall-preview";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-thunder-total-count";
         document.body.append(entry);
     }, { once: true });
 })();

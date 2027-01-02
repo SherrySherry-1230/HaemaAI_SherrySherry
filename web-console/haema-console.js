@@ -1098,17 +1098,15 @@ HAEMA_CONSOLE.renderTopicGuide = function(host) {
     let label = loading ? '쩜 수 확인 중' : '쩜 수 확인 전';
     if (this.memoryListStatus === 'unavailable' || host?.memoryNotice) label = '쩜 수 확인 필요';
     else if (!loading && this.memoryListStatus === 'ready' && scope?.ownerId && this.isStorageReady()) {
-        const view = this.topicView;
         const api = HAEMA_CONVERSATION_SESSION;
-        const count = view?.rows === this.allJJums && view.read === this.memoryListReadId && view.key === this.currentJJumWriteScope()
-            ? view.count : api.topicRowCount(this.allJJums, scope.ownerId, this.selectedTestHost || '');
+        const count = this.allJJums.length;
         label = api.conversationStage(count).canSuggest
             ? '쩜 ' + count + '개 · 먼저 꺼내는 회상 가능'
             : '쩜 ' + count + '/37개 · 먼저 꺼내는 회상은 대기 중';
     }
     return '<div class="haema-topic-guide" id="topicGuide" tabindex="0" aria-describedby="topicGuideHelp">' +
         '<span id="topicGuideLabel" role="status">' + label + '</span><span data-draft-jjum-status></span>' +
-        '<span id="topicGuideHelp" role="tooltip">이 대화에서 쓸 수 있는 쩜이 37개 이상이면 해마.ai가 먼저 화제를 꺼낼 수 있어요. 그전에도 입력 중 관련 쩜을 찾고 전송 후 기존 쩜을 갱신해요.</span></div>';
+        '<span id="topicGuideHelp" role="tooltip">쩜통 전체에 쩜이 37개 이상 쌓이면 먼저 화제를 꺼낼 수 있어요. 이 대화에 허용된 쩜만 사용해요. 그전에도 입력 중 관련 쩜을 찾고 전송 후 기존 쩜을 갱신해요.</span></div>';
 };
 
 HAEMA_CONSOLE.soloFailure = function(processing) {
@@ -3668,11 +3666,16 @@ HAEMA_CONSOLE.syncTopicSession = function() {
     const view = this.topicView ??= { key, next: 0, message: '', notify: false, notice: '' };
     if (this.memoryListStatus === 'loading') return;
     if (this.memoryListStatus !== 'ready') { this.closeTopicSession(); return; }
-    if (view.rows !== this.allJJums || view.read !== this.memoryListReadId) {
+    if (view.rows !== this.allJJums || view.read !== this.memoryListReadId || view.count !== this.allJJums.length) {
         view.rows = this.allJJums;
         view.read = this.memoryListReadId;
-        view.count = api.topicRowCount(view.rows, scope.ownerId, scope.hostId);
-        view.stage = api.conversationStage(view.count);
+        // Generic topic prompts follow the storage total. Keep update preference scoped to permitted rows.
+        view.count = view.rows.length;
+        const eligible = api.topicRowCount(view.rows, scope.ownerId, scope.hostId);
+        view.stage = {
+            canSuggest: api.conversationStage(view.count).canSuggest,
+            preferUpdates: api.conversationStage(eligible).preferUpdates,
+        };
     }
     if (!view.stage.canSuggest) {
         view.stop?.();
