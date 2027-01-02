@@ -236,7 +236,7 @@ jobs:
       - name: Read the exact console UI reviewed for this main release
         uses: actions/checkout@v6
         with:
-          ref: 578215b134ccbc7f2d421b9b09a74876df2309c0
+          ref: ce7134fa4051493640e2e3d8584c499a2c23fdd9
           path: .reviewed-test-ui
           persist-credentials: false
       - name: Verify both manifests and assemble the console pages
