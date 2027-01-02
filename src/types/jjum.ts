@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 /** Public fields of a schema v4 쩜. Timestamps use Unix milliseconds. */
 export type JJumId = string;
 
@@ -90,7 +91,7 @@ export interface JJumMentionChunk {
   [key: string]: unknown;
 }
 
-export const SCHEMA_VERSION = 4;
+export { JJUM_V5_SCHEMA_VERSION as SCHEMA_VERSION } from './jjumV5.ts';
 
 export interface JJum {
   memoryAccess?: import('./jjumV5.ts').JJumMemoryAccess;

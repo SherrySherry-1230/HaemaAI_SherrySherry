@@ -31,7 +31,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-total-count";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-schema-five";
         document.body.append(entry);
     }, { once: true });
 })();

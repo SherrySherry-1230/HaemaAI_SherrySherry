@@ -841,3 +841,129 @@ test('the guide and generic topic prompts follow the storage total without expan
   app.memoryListStatus = 'unavailable';
   assert.match(app.renderTopicGuide(), /쩜 수 확인 필요/);
 });
+
+async function upgradeFixture() {
+  const scope = { storageRoot: '/fixture', storageId: 'local-a', ownerId: 'person-a' };
+  const state = {
+    rows: [{ jjumId: 'a' }, { jjumId: 'b' }], calls: [], reads: 0,
+    api: { profile: { scope }, revision: 1 }, confirm: () => true,
+    result: () => ({ success: false, code: 'UPGRADE_FAILED' })
+  };
+  const source = await readFile(new URL('../web-console/haema-console.js', import.meta.url), 'utf8');
+  const app = runInNewContext(source + '\nHAEMA_CONSOLE;', {
+    HAEMA_CONVERSATION_SESSION: { sameScope: (a, b) => ['ownerId', 'storageId', 'storageRoot'].every(k => a?.[k] === b?.[k]) },
+    HAEMA_API_KEY_MODAL: { captureAiConnection: () => state.api },
+    HAEMA_DIALOG: { confirm: message => state.confirm(message) },
+    HAEMA_LOCAL_CONNECTION: {
+      status: () => ({ connection: 'connected' }),
+      request: async (op, params) => {
+        const response = data => ({ ok: true, json: async () => data });
+        if (op === 'storage.status') return response({ ...scope, connected: true });
+        if (op === 'memory.list') {
+          state.reads++;
+          if (state.offline) throw Error('offline');
+          return response({ jjums: state.rows, upgradeCount: state.count });
+        }
+        state.calls.push({ op, ...params });
+        return response(await state.result());
+      }
+    }
+  });
+  Object.assign(app, { storageConnected: true, storageIdentity: scope, conversationOwnerId: scope.ownerId, render() {} });
+  return { app, state };
+}
+
+test('manual upgrade requires an offer and explicit consent for the same store and API', async () => {
+  const { app, state } = await upgradeFixture();
+  for (const value of [undefined, null, 0, -1, 0.5, '1']) {
+    state.count = value;
+    await app.loadLocalServerData();
+    assert.equal(app.renderMemoryUpgrade(), '');
+    await app.upgradeJJums();
+  }
+  state.count = 2;
+  await app.loadLocalServerData();
+  assert.match(app.renderMemoryUpgrade(), /쩜 2개 평가하고 옮기기/);
+  let notice;
+  state.confirm = message => { notice = message; return false; };
+  await app.upgradeJJums();
+  assert.match(notice, /API.*비용.*쩜 이름.*유형.*요약.*쩜 정보.*사건.*언급 횟수.*연결 횟수.*백업/);
+  state.confirm = () => { state.api = { ...state.api, revision: 2 }; return true; };
+  await app.upgradeJJums();
+  state.confirm = () => { app.storageIdentity = { ...app.storageIdentity, storageId: 'local-b' }; return true; };
+  await app.upgradeJJums();
+  assert.equal(app.renderMemoryUpgrade(), '');
+  assert.equal(state.calls.length, 0);
+});
+
+test('manual upgrade locks repeated clicks, reloads partial results and retries only on request', async () => {
+  const { app, state } = await upgradeFixture();
+  state.count = 2;
+  await app.loadLocalServerData();
+  const started = app.upgradeJJums();
+  assert.match(app.renderMemoryUpgrade(), /disabled/);
+  await Promise.all([started, app.upgradeJJums()]);
+  assert.deepEqual(state.calls, [{ op: 'memory.upgrade', ownerId: 'person-a', storageId: 'local-a', confirmed: true }]);
+  assert.equal(state.reads, 2);
+  assert.equal(app.allJJums.length, 2);
+  assert.match(app.renderMemoryUpgrade(), /원본 그대로/);
+  state.result = () => ({ success: true, converted: 1, held: --state.count });
+  await app.upgradeJJums();
+  assert.match(app.renderMemoryUpgrade(), /보류한 1개.*쩜 1개 평가하고 옮기기/);
+  await app.upgradeJJums();
+  assert.match(app.renderMemoryUpgrade(), /쩜 1개를 옮겼어요/);
+  assert.doesNotMatch(app.renderMemoryUpgrade(), /<button/);
+  assert.equal(state.calls.length, 3);
+  assert.equal(state.reads, 4);
+});
+
+test('manual upgrade checks the list after a lost receipt without sending a second payment', async () => {
+  const { app, state } = await upgradeFixture();
+  state.count = 1;
+  await app.loadLocalServerData();
+  state.api = null;
+  await app.upgradeJJums();
+  assert.match(app.renderMemoryUpgrade(), /API 연결/);
+  assert.equal(state.calls.length, 0);
+  state.api = { profile: { scope: app.getConversationScope() }, revision: 2 };
+  state.result = () => { state.offline = true; throw Error('connection interrupted'); };
+  await app.upgradeJJums();
+  assert.match(app.renderMemoryUpgrade(), /목록 다시 확인/);
+  state.offline = false;
+  state.count = 0;
+  await app.upgradeJJums();
+  assert.equal(state.calls.length, 1);
+  assert.doesNotMatch(app.renderMemoryUpgrade(), /<button/);
+});
+
+test('owner edit changes only the summary and keeps grouped and unclassified relations', async () => {
+  const source = await readFile(new URL('../web-console/haema-console.js', import.meta.url), 'utf8');
+  const scope = { ownerId: 'owner', storageRoot: '/test', storageId: 'test' };
+  const values = { modalType: 'a, b', modalSummary: 'changed', modalJJumName: 'sample', modalFacts: 'fact' };
+  const requests = [];
+  const context = {
+    document: { getElementById: key => ({ value: values[key] || '' }) },
+    HAEMA_CONVERSATION_SESSION: { sameScope: (a, b) => a === b },
+    HAEMA_LOCAL_CONNECTION: { request: async (operation, input) => {
+      requests.push({ operation, input: JSON.parse(JSON.stringify(input)) });
+      return { ok: true, json: async () => ({}) };
+    }}
+  };
+  const app = runInNewContext(source + '\nHAEMA_CONSOLE;', context);
+  const row = { jjumId: 'item', jjumName: 'sample', type: ['a', 'b'], schemaVersion: 5, canEditV5: true,
+    facts: [{ text: 'fact', source: 'conversation' }], summary: 'before',
+    seons: { general: [{ targetId: 'x', weight: 3 }] }, archivedSeons: [{ targetId: 'y', weight: 4 }] };
+  Object.assign(app, { modalMode: 'edit', modalData: row, allJJums: [row], memoryFormScope: scope,
+    isStorageReady: () => true, getConversationScope: () => scope, verifyConversationScope: async () => {},
+    syncMemoryForm: () => {}, closeModal: () => {}, loadLocalServerData: async () => {} });
+  assert.equal(app.canEditRecord({ schemaVersion: 5 }), false);
+  assert.equal(app.canEditRecord({ schemaVersion: 4, canEditV5: false }), false);
+  assert.deepEqual(Array.from(app.displayRelations(row), e => e.weight), [3, 4]);
+  assert.match(app.renderModalContent(), /id="modalSeons"[^>]*readonly/);
+  await app.saveModal();
+  assert.deepEqual(requests, [{ operation: 'memory.update',
+    input: { ownerId: 'owner', jjumId: 'item', value: { summary: 'changed' } } }]);
+  app.allJJums = [{ ...row, canEditV5: false }];
+  await app.saveModal();
+  assert.equal(requests.length, 1);
+});

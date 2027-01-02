@@ -1,3 +1,5 @@
+// @editedBy SherrySherry 2027-01-02
+import type { JJumV5 } from '../types/jjumV5.ts';
 import type { JJum, JJumId, JJumStatus, LayaTag } from '../types/jjum.ts';
 
 export type JJumSortKey = 'mentionCount' | 'lastMentioned' | 'firstSeen' | 'recallCount';
@@ -12,6 +14,7 @@ export interface JJumQuery {
   limit?: number;
 }
 
+export type StoredJJum = JJum | JJumV5;
 export interface StorageAdapter {
   readonly coordinationScope?: object;
 
@@ -25,19 +28,19 @@ export interface StorageAdapter {
     newTag: LayaTag,
   ): Promise<boolean>;
 
-  getJJum(ownerId: string, jjumId: JJumId): Promise<JJum | null>;
+  getJJum(ownerId: string, jjumId: JJumId): Promise<StoredJJum | null>;
 
-  putJJum(ownerId: string, jjum: JJum): Promise<void>;
+  putJJum(ownerId: string, jjum: StoredJJum): Promise<void>;
 
-  putJJums(ownerId: string, jjums: JJum[]): Promise<void>;
+  putJJums(ownerId: string, jjums: StoredJJum[]): Promise<void>;
 
-  patchJJum(ownerId: string, jjumId: JJumId, partial: Partial<JJum>): Promise<void>;
+  patchJJum(ownerId: string, jjumId: JJumId, partial: Partial<StoredJJum>): Promise<void>;
 
   deleteJJum(ownerId: string, jjumId: JJumId): Promise<void>;
 
-  listJJums(ownerId: string, query?: JJumQuery): Promise<JJum[]>;
+  listJJums(ownerId: string, query?: JJumQuery): Promise<StoredJJum[]>;
 
-  findByName(ownerId: string, name: string): Promise<JJum[]>;
+  findByName(ownerId: string, name: string): Promise<StoredJJum[]>;
 
   countJJums(ownerId: string, status?: JJumStatus): Promise<number>;
 }

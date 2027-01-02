@@ -64,6 +64,8 @@ HAEMA_CONSOLE = {
     allJJums: [],
     memoryListStatus: 'unread',
     memoryListReadId: 0,
+    upgradeOffer: null,
+    upgradeState: null,
     cardShapeHistory: new Map(),
     streamingJJums: new Set(),
     selectedJJumId: null,
@@ -460,6 +462,7 @@ HAEMA_CONSOLE.renderRightPanel = function() {
         '<div><h1 class="panel-title">해마의 기억</h1><div class="panel-caption">저장된 쩜과 연결을 확인해요</div></div>' +
         '<div class="jjum-list-tools"><span class="jjum-list-count" title="최근 저장순">쩜통 전체 ' + count + (knownCount ? '개' : '') + listStatus + '</span><div class="create-btn-wrapper"><button class="btn btn-create" id="createJJumBtn">+ 새 쩜(JJum) 만들기</button></div></div>' +
         '</div><div class="panel-viewport haema-panel-viewport"><div class="haema-panel-scroll" data-scroll-key="haema-panel">' +
+        this.renderMemoryUpgrade() +
         '<div id="jjumLiveProgress" class="jjum-write-progress" role="status" aria-live="polite" aria-atomic="true" hidden></div>' +
         '<div class="haema-scroll" data-scroll-key="haema">' + this.renderHostPreview() + this.renderJJumListSection() + '</div></div></div></section>';
 };
@@ -1289,14 +1292,28 @@ HAEMA_CONSOLE.seonDisplay = function(weight) {
 
 HAEMA_CONSOLE.displayRelations = function(jjum, fallback = []) {
     const relations = jjum.seons ?? fallback;
-    if (jjum.schemaVersion !== 5 || !jjum.seons) return Array.isArray(relations) ? relations : [];
+    if (jjum.schemaVersion !== 5) return Array.isArray(relations) ? relations : [];
+    const saved = Array.isArray(jjum.archivedSeons) ? jjum.archivedSeons.filter(row => row && typeof row.targetId === 'string') : [];
+    if (!jjum.seons) return saved.length ? saved : Array.isArray(fallback) ? fallback : [];
     return ['general', 'parentChild', 'upperLower'].flatMap(kind => {
         const entries = relations[kind];
         return Array.isArray(entries) ? entries.filter(item => item && typeof item.targetId === 'string').map(item => ({
             targetId: item.targetId, label: item.label, kind,
             weight: kind === 'upperLower' ? item.receivedWeight : item.weight
         })) : [];
-    });
+    }).concat(saved);
+};
+
+HAEMA_CONSOLE.canEditRecord = function(record) {
+    if (!record) return false;
+    if (record.schemaVersion === 5) return record.canEditV5 === true;
+    return record.canEditV5 !== false;
+};
+
+HAEMA_CONSOLE.recordEditBlocked = function(existing) {
+    if (!existing) return false;
+    const current = this.allJJums.find(row => row.jjumId === existing.jjumId);
+    return !this.canEditRecord(existing) || !this.canEditRecord(current) || existing.schemaVersion !== current.schemaVersion;
 };
 
 HAEMA_CONSOLE.jjumDisplaySummary = function(jjum) {
@@ -1660,7 +1677,7 @@ HAEMA_CONSOLE.renderJJumListSection = function() {
         }).join('');
         const regionKey = Array.from(id, char => char.codePointAt(0).toString(16)).join('-');
         const detailsId = 'jjum-content-' + regionKey;
-        const actions = jjum.schemaVersion === 5 ? '' :
+        const actions = !this.canEditRecord(jjum) ? '' :
             '<div class="card-actions"><button class="card-action" type="button" data-action="edit">수정</button><button class="card-action" type="button" data-action="hide">목록에서 숨기기</button></div>';
         const detailsHtml = isExpanded ? '<div class="jjum-card-content"><div class="jjum-content-scroll" id="' + detailsId + '" tabindex="0" role="region" aria-label="' + escape(name) + ' 내용" data-scroll-key="jjum-body:' + escape(id) + '"><h3 class="detail-label">summary</h3><div class="jjum-content-summary">' + summary + '</div>' +
             this.renderJJumDetails(jjum) +
@@ -1916,7 +1933,9 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
         this.render();
     });
     // The server connection is shared: do not switch this tab's storage during a send.
-    if (storageBtn) storageBtn.disabled = this.sending;
+    const upgrading = this.upgradeState?.busy === true;
+    if (storageBtn) storageBtn.disabled = this.sending || upgrading;
+    document.getElementById('upgradeJJumsBtn')?.addEventListener('click', () => this.upgradeJJums());
     if (clearBtn) clearBtn.addEventListener("click", () => this.handleClear());
     if (createBtn) createBtn.addEventListener("click", () => this.openCreateModal());
     document.getElementById('previewUsageDetails')?.addEventListener('toggle', event => {
@@ -1924,13 +1943,16 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
     });
     document.querySelectorAll('[data-result-key]').forEach(button => button.addEventListener('click', () => this.selectHistoryResult(button.dataset.resultKey)));
     document.getElementById('previewLatestBtn')?.addEventListener('click', () => this.openLatestResult());
-    document.getElementById("storageSignalAction")?.addEventListener("click", () => HAEMA_STORAGE_MODAL.open());
+    const storageSignal = document.getElementById("storageSignalAction");
+    if (storageSignal && upgrading) storageSignal.disabled = true;
+    storageSignal?.addEventListener("click", () => HAEMA_STORAGE_MODAL.open());
     if (storageBtn) storageBtn.addEventListener("click", () => {
         if (typeof HAEMA_STORAGE_MODAL !== "undefined" && typeof HAEMA_STORAGE_MODAL.open === "function") {
             HAEMA_STORAGE_MODAL.open();
         }
     });
     const apiKeyBtn = document.getElementById("apiKeyBtn");
+    if (apiKeyBtn && upgrading) apiKeyBtn.disabled = true;
     if (apiKeyBtn) apiKeyBtn.addEventListener("click", () => this.openApiKeyModal());
     if (!liveModal) {
         if (modalOverlay) modalOverlay.addEventListener("click", (e) => {
@@ -3304,7 +3326,7 @@ HAEMA_CONSOLE.openApiKeyModal = function() {
 
 HAEMA_CONSOLE.openEditModal = function(jjumId) {
     const jjum = this.allJJums.find(j => j.jjumId === jjumId);
-    if (!jjum || jjum.schemaVersion === 5) return;
+    if (!this.canEditRecord(jjum)) return;
     this.modalReturnFocus = this.getFocusReference(document.activeElement);
     this.memoryFormScope = this.getConversationScope();
     this.modalMode = "edit";
@@ -3339,8 +3361,7 @@ HAEMA_CONSOLE.checkMemoryForm = function(now = Date.now()) {
         return { error: "쩜통 연결을 확인한 뒤 같은 쩜통에서 다시 열어 주세요." };
     }
     const existing = this.modalMode === "edit" ? this.modalData : null;
-    if (existing && (existing.schemaVersion === 5 ||
-        this.allJJums.some(item => item.jjumId === existing.jjumId && item.schemaVersion === 5))) {
+    if (this.recordEditBlocked(existing)) {
         return { error: "이 쩜은 이 창에서 수정할 수 없어요." };
     }
     if (!document.getElementById("modalJJumName")?.value.trim()) return { error: "쩜 이름을 입력해 주세요." };
@@ -3355,6 +3376,11 @@ HAEMA_CONSOLE.checkMemoryForm = function(now = Date.now()) {
         const facts = field("modalFacts").split("\n").map(line => line.trim()).filter(Boolean);
         if (!facts.length || facts.some(line => !valid(line) || line === label))
             return { error: "쩜 정보에 확인된 사실을 한 줄씩 입력해 주세요." };
+    }
+    if (existing?.schemaVersion === 5) {
+        if (!document.getElementById("modalType")?.value.trim()) return { error: "쩜 유형을 입력해 주세요." };
+        if (!document.getElementById("modalSummary")?.value.trim()) return { error: "한 줄 요약을 입력해 주세요." };
+        return { error: "" };
     }
     const originalSeons = (existing?.seons || []).map((seon, index) => ({ seon, line: this.formatSeonForEdit(seon, index), name: this.seonTargetForEdit(seon, index), used: false }));
     const seons = [];
@@ -3419,9 +3445,8 @@ HAEMA_CONSOLE.saveModal = async function() {
     const current = () => draft === this.modalData && this.isStorageReady() &&
         HAEMA_CONVERSATION_SESSION.sameScope(scope, this.getConversationScope());
     const existing = this.modalMode === "edit" ? draft : null;
-    const editingV5 = () => existing && (existing.schemaVersion === 5 ||
-        this.allJJums.some(item => item.jjumId === existing.jjumId && item.schemaVersion === 5));
-    if (editingV5()) return;
+    const editBlocked = () => this.recordEditBlocked(existing);
+    if (editBlocked()) return;
     const rawValue = id => document.getElementById(id)?.value || "";
     const value = id => rawValue(id).trim();
     const jjumName = value("modalJJumName");
@@ -3444,13 +3469,25 @@ HAEMA_CONSOLE.saveModal = async function() {
         jjtags,
         summary: value("modalSummary"), facts, seons,
     };
+    if (existing?.schemaVersion === 5) {
+        // Only send changed fields. A text box cannot represent grouped relations or their history.
+        delete payload.seons;
+        if (rawValue("modalFacts") === originalFactsDisplay) delete payload.facts;
+        if (rawValue("modalType") === singleLineDisplay(existing.type)) delete payload.type;
+        else payload.type = [...new Set(value("modalType").split(",").map(s => s.trim()).filter(Boolean))];
+        if (payload.jjumName === existing.jjumName) delete payload.jjumName;
+        if (rawValue("modalAliases") === singleLineDisplay(existing.aliases)) delete payload.aliases;
+        if (rawValue("modalTags") === singleLineDisplay(originalTags)) delete payload.jjtags;
+        if (payload.summary === existing.summary) delete payload.summary;
+        if (!Object.keys(payload).length) { this.closeModal(); return; }
+    }
     this.memorySaving = true;
     this.syncMemoryForm();
     let saved = false;
     try {
         await this.verifyConversationScope(scope);
         if (!current()) return;
-        if (editingV5()) { this.closeModal(); return; }
+        if (editBlocked()) { this.closeModal(); return; }
         const response = await HAEMA_LOCAL_CONNECTION.request(existing ? 'memory.update' : 'memory.create', {
             ownerId: scope.ownerId, ...(existing ? { jjumId: existing.jjumId } : {}), value: payload
         });
@@ -3860,7 +3897,7 @@ HAEMA_CONSOLE.renderModalContent = function() {
     const aliasesStr = (data.aliases || []).join(', ');
     const tagsStr = (data.jjtags || data.tags || []).join(', ');
     const factsStr = (data.facts || []).map(f => f.text).join('\n');
-    const seonsStr = (data.seons || []).map((seon, index) => this.formatSeonForEdit(seon, index)).join('\n');
+    const seonsStr = this.displayRelations(data).map((seon, index) => this.formatSeonForEdit(seon, index)).join('\n');
 
     return '<div class="form-group">' +
         '<label class="form-label" for="modalJJumName">쩜 이름 *</label>' +
@@ -3874,7 +3911,7 @@ HAEMA_CONSOLE.renderModalContent = function() {
         '</div>' +
         '<div class="form-group">' +
         '<label class="form-label" for="modalType">유형' + requiredMark + '</label>' +
-        '<input class="form-input" id="modalType" type="text" list="modalTypeSuggestions" value="' + this.escapeHtml(data.type || '') + '">' +
+        '<input class="form-input" id="modalType" type="text" list="modalTypeSuggestions" value="' + this.escapeHtml(Array.isArray(data.type) ? data.type.join(', ') : data.type || '') + '">' +
         '<datalist id="modalTypeSuggestions"><option value="인물"><option value="장소"><option value="조직"><option value="사건"><option value="개념"><option value="사물"><option value="기타"></datalist>' +
         '</div>' +
         '<div class="form-group">' +
@@ -3892,9 +3929,9 @@ HAEMA_CONSOLE.renderModalContent = function() {
         '<div class="form-hint">쩜에 대한 사실 정보를 한 줄에 하나씩 입력하세요.</div>' +
         '</div>' +
         '<div class="form-group">' +
-        '<label class="form-label" for="modalSeons">쩜선 (Seons) - 연결된 쩜 (한 줄에 하나씩, 형식: 대상이름 | 연결라벨 | 누적 점수)</label>' +
-        '<textarea class="form-textarea" id="modalSeons" rows="3" placeholder="예: 홍길동 | 친구 | 0.8&#10;김철수 | 동료 | 0.5">' + this.escapeHtml(seonsStr) + '</textarea>' +
-        '<div class="form-hint">쩜과 다른 쩜을 연결하는 선입니다. 한 줄에 하나씩, 파이프(|)로 구분하세요.</div>' +
+        '<label class="form-label" for="modalSeons">쩜선 (대상 이름 | 관계 | 두께)</label>' +
+        '<textarea class="form-textarea" id="modalSeons" rows="3" ' + (data.schemaVersion === 5 ? 'readonly ' : '') + 'placeholder="예: 홍길동 | 친구 | 0.8&#10;김철수 | 동료 | 0.5">' + this.escapeHtml(seonsStr) + '</textarea>' +
+        '<div class="form-hint">' + (data.schemaVersion === 5 ? '이 창에서는 쩜선과 변경 이력을 그대로 유지해요.' : '쩜과 다른 쩜을 연결하는 선이에요. 한 줄에 하나씩, 파이프(|)로 구분해 주세요.') + '</div>' +
         '</div>';
 };
 
@@ -3913,10 +3950,10 @@ HAEMA_CONSOLE.toggleJJum = function(jjumId) {
 // ===== 쩜 삭제 확인 =====
 HAEMA_CONSOLE.confirmDelete = async function(jjumId) {
     const jjum = this.allJJums.find(j => j.jjumId === jjumId);
-    if (!jjum || jjum.schemaVersion === 5) return;
+    if (!this.canEditRecord(jjum)) return;
 
     if (await HAEMA_DIALOG.confirm('"' + jjum.jjumName + '" 쩜을 현재 목록에서 숨깁니다.\n파일은 보존되며 새로고침하면 다시 보입니다.', { title: '이 쩜을 잠시 숨길까요?', confirmText: '숨기기' })) {
-        this.allJJums = this.allJJums.filter(j => j.jjumId !== jjumId || j.schemaVersion === 5);
+        this.allJJums = this.allJJums.filter(j => j.jjumId !== jjumId || !this.canEditRecord(j));
         if (this.selectedJJumId === jjumId) {
             this.selectedJJumId = null;
         }
@@ -3933,6 +3970,92 @@ HAEMA_CONSOLE.init = async function() {
 };
 
 // 선택한 서버 저장소의 쩜을 읽고, 완료 후 다음 처리를 진행한다.
+HAEMA_CONSOLE.upgradeMatchesStorage = function(entry) {
+    return !!entry && entry.epoch === this.conversationScopeEpoch && this.isStorageReady() &&
+        HAEMA_CONVERSATION_SESSION.sameScope(entry.scope, this.getConversationScope());
+};
+
+HAEMA_CONSOLE.renderMemoryUpgrade = function() {
+    const offer = this.upgradeMatchesStorage(this.upgradeOffer) && this.upgradeOffer;
+    const state = this.upgradeMatchesStorage(this.upgradeState) && this.upgradeState;
+    const retryRead = this.memoryListStatus === 'unavailable';
+    const label = retryRead ? '목록 다시 확인' : offer && '쩜 ' + offer.count + '개 평가하고 옮기기';
+    if (!offer && !state?.message) return '';
+    const disabled = this.upgradeState?.busy || (!retryRead && this.memoryListStatus !== 'ready');
+    const action = label ? '<button type="button" id="upgradeJJumsBtn"' + (disabled ? ' disabled' : '') + '>' + label + '</button>' : '';
+    const message = state?.message || (retryRead ? '목록을 다시 확인해 주세요.' : '이전 버전의 쩜이 있어요.');
+    return '<div class="jjum-upgrade"><span role="status" aria-live="polite">' +
+        this.escapeHtml(message) + '</span>' + action + '</div>';
+};
+
+// Consent applies to one verified store, API connection and list. Never retry a paid request automatically.
+HAEMA_CONSOLE.upgradeJJums = async function() {
+    if (this.upgradeState?.busy) return;
+    const offer = this.upgradeOffer;
+    if (this.memoryListStatus === 'unavailable') {
+        if (this.upgradeMatchesStorage(offer) || this.upgradeMatchesStorage(this.upgradeState))
+            await this.loadLocalServerData().catch(() => {});
+        return;
+    }
+    if (!this.upgradeMatchesStorage(offer) || this.memoryListStatus !== 'ready') return;
+    const { scope, count } = offer;
+    const state = this.upgradeState = { ...offer, busy: true, message: '이전할 쩜을 확인하고 있어요.' };
+    const current = () => this.upgradeMatchesStorage(state);
+    const api = HAEMA_API_KEY_MODAL.captureAiConnection();
+    let submitted = false;
+    this.render();
+    try {
+        if (!api || !HAEMA_CONVERSATION_SESSION.sameScope(api.profile.scope, scope)) {
+            state.message = '② API 연결을 확인한 뒤 다시 시도해 주세요.';
+            return;
+        }
+        const confirmed = await HAEMA_DIALOG.confirm(
+            '지금 연결한 쩜통의 API로 쩜 ' + count + '개를 평가하며 비용이 발생해요. ' +
+            '쩜 이름, 유형, 요약, 쩜 정보, 사건, 언급 횟수와 연결 횟수를 API로 보내요. ' +
+            '원본은 이 컴퓨터에 백업하고 평가를 마친 쩜만 옮겨요.',
+            { title: '쩜 ' + count + '개를 평가하고 옮길까요?', cancelText: '취소', confirmText: '평가하고 옮기기' }
+        );
+        if (!confirmed || !current()) {
+            state.message = '';
+            return;
+        }
+        await this.verifyConversationScope(scope);
+        const checked = HAEMA_API_KEY_MODAL.captureAiConnection();
+        if (!current() || offer !== this.upgradeOffer || this.memoryListStatus !== 'ready' ||
+            !checked || api.revision !== checked.revision || api.profile !== checked.profile) {
+            state.message = '목록이나 연결이 바뀌어 중단했어요. 다시 확인해 주세요.';
+            return;
+        }
+        state.message = '쩜 ' + count + '개를 평가하고 있어요. 잠시만 기다려 주세요.';
+        this.render();
+        submitted = true;
+        const response = await HAEMA_LOCAL_CONNECTION.request('memory.upgrade', {
+            ownerId: scope.ownerId, storageId: scope.storageId, confirmed: true
+        });
+        const result = await response.json();
+        if (response.ok && result?.success === true && Number.isSafeInteger(result.converted) && result.converted >= 0 &&
+            Number.isSafeInteger(result.held) && result.held >= 0) {
+            state.message = '쩜 ' + result.converted + '개를 옮겼어요.' +
+                (result.held ? ' 보류한 ' + result.held + '개는 원본 그대로예요. 다시 시도할 수 있어요.' : '');
+        } else {
+            const reasons = {
+                SETTINGS_REQUIRED: '② API 연결을 확인한 뒤 다시 시도해 주세요.',
+                UPGRADE_BUSY: '이미 다른 곳에서 옮기고 있어요. 완료 후 목록을 확인해 주세요.',
+                UPGRADE_FAILED: '옮기지 못한 쩜은 원본 그대로예요. 다시 시도해 주세요.',
+                STORAGE_CHANGED: '쩜통이 바뀌어 중단했어요. 연결을 다시 확인해 주세요.'
+            };
+            state.message = Object.hasOwn(reasons, result?.code) ? reasons[result.code] : '이전 결과를 확인하지 못했어요. 목록을 확인해 주세요.';
+        }
+    } catch {
+        state.message = submitted ? '결과를 확인하지 못했어요. 다시 시도하기 전에 목록을 확인해 주세요.' :
+            '쩜통 연결을 확인하지 못했어요. 연결 후 다시 시도해 주세요.';
+    } finally {
+        if (submitted && current()) await this.loadLocalServerData().catch(() => {});
+        state.busy = false;
+        this.render();
+    }
+};
+
 HAEMA_CONSOLE.loadLocalServerData = async function({ background = false } = {}) {
     const scope = this.getConversationScope();
     if (!scope) throw new Error('연결된 저장소를 확인해 주세요.');
@@ -3948,7 +4071,7 @@ HAEMA_CONSOLE.loadLocalServerData = async function({ background = false } = {}) 
         if (!Array.isArray(data?.jjums)) throw new Error('기억 목록을 확인하지 못했어요.');
         await this.verifyConversationScope(scope);
         if (epoch !== this.conversationScopeEpoch || !HAEMA_CONVERSATION_SESSION.sameScope(scope, this.getConversationScope())) throw new Error('저장소가 바뀌어 이전 목록은 적용하지 않았어요.');
-        if (readId === this.memoryListReadId) this.updateJJumList(data.jjums);
+        if (readId === this.memoryListReadId) this.updateJJumList(data.jjums, data.upgradeCount);
         return this.allJJums;
     } catch (error) {
         if (readId === this.memoryListReadId) {
@@ -3960,7 +4083,9 @@ HAEMA_CONSOLE.loadLocalServerData = async function({ background = false } = {}) 
 };
 
 // 쩜 목록 업데이트 함수
-HAEMA_CONSOLE.updateJJumList = function(jjums) {
+HAEMA_CONSOLE.updateJJumList = function(jjums, upgradeCount) {
+    this.upgradeOffer = Array.isArray(jjums) && Number.isSafeInteger(upgradeCount) && upgradeCount > 0
+        ? { scope: this.getConversationScope(), epoch: this.conversationScopeEpoch, count: upgradeCount } : null;
     this.memoryListReadId += 1;
     this.memoryListStatus = Array.isArray(jjums) ? 'ready' : 'unread';
     this.allJJums = jjums ?? [];
