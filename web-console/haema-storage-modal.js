@@ -1122,7 +1122,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
         if (currentLauncher(maintenance) && maintenance.version === version &&
             maintenance.supported === supported && maintenance.edition === status.edition) return;
         const target = maintenance = { ...consoleRef.storageIdentity, version, supported, edition: status.edition, owner: consoleRef.conversationOwnerId };
-        if (!supported && (!target.edition || target.edition === catalog.edition)) target.phase = "legacy";
+        const needsHelper = catalog.detectPlatform?.() === "windows" && status.managedRestart !== true;
+        if ((!supported || needsHelper) && (!target.edition || target.edition === catalog.edition)) target.phase = "legacy";
         else if (!catalog.edition || catalog.edition !== target.edition) target.phase = "mismatch";
         else void requestUpdate(target, "update.check");
     }
@@ -1202,9 +1203,11 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 return;
             }
             if (launcherVersion(helper.version)) versions.append(" · 최신 " + helper.version);
-            const file = catalog.detectPlatform() === "windows" ? "해마.ai_업데이트.cmd" : "해마.ai_업데이트.command";
-            text.textContent = "처음 한 번만 업데이트 도구가 필요해요. ZIP을 별도 폴더에 풀고 실행 중인 실행기를 종료하세요. " +
-                file + " 파일을 열어 쩜통 연결 파일이 있는 기존 설치 폴더를 선택하세요. 업데이트 후 원래 폴더에서 다시 연결해 주세요.";
+            const windows = catalog.detectPlatform() === "windows";
+            const file = windows ? "해마.ai_업데이트.cmd" : "해마.ai_업데이트.command";
+            text.textContent = "이번 한 번은 업데이트 도구가 필요해요. ZIP을 별도 폴더에 풀고 기존 실행기를 종료하세요. " +
+                file + "를 열어 쩜통 연결 파일이 있는 기존 설치 폴더를 선택하세요. " +
+                (windows ? "업데이트 후 같은 폴더에서 자동으로 다시 연결해요." : "업데이트 후 원래 폴더에서 다시 연결해 주세요.");
             const link = maintenanceNode(actions, "a", "업데이트 도구 받기", "btn btn-create");
             link.href = helper.url;
             link.target = "_blank";

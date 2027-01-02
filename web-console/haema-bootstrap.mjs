@@ -13,20 +13,20 @@
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-23: load current launcher and chat controls
 // @editedBy SherrySherry 2026-11-22
-import { connection } from './haema-local-connection.mjs?v=20270102-thunder-flow-5669a77e';
+import { connection } from './haema-local-connection.mjs?v=20270102-thunder-restart-a10b5e63';
 import { createConnectionPanel } from './haema-connection-panel.mjs?v=20270102-thunder-memory';
 globalThis.HAEMA_CONNECTION_PANEL = createConnectionPanel(connection);
-import { detectDownloadPlatform, loadDownloads, launcherHandles } from './storage-downloads.mjs?v=20270102-thunder-flow-5669a77e';
+import { detectDownloadPlatform, loadDownloads, launcherHandles } from './storage-downloads.mjs?v=20270102-thunder-restart-a10b5e63';
 const maintenanceDownloads = {
-    "windows": {
-        "fileName": "haema-ai-update-thunder-windows-x64-thunder-20270102-5669a77e.zip",
-        "url": "https://drive.google.com/uc?export=download&id=1y_Gy3aLq7wph6nX-OzHvTTS61MTlik57",
-        "version": "thunder-20270102-5669a77e"
-    },
     "macos": {
-        "fileName": "haema-ai-update-thunder-macos-thunder-20270102-5669a77e.zip",
-        "url": "https://drive.google.com/uc?export=download&id=1AUhqEEkJYdea4Sf7unUBTFzju5XIEpSn",
-        "version": "thunder-20270102-5669a77e"
+        "fileName": "haema-ai-update-thunder-macos-thunder-20270102-a10b5e63.zip",
+        "url": "https://drive.google.com/uc?export=download&id=1eLE5q0gNFeeP7mcNC5Qygyvl7UMucVOj",
+        "version": "thunder-20270102-a10b5e63"
+    },
+    "windows": {
+        "fileName": "haema-ai-update-thunder-windows-x64-thunder-20270102-a10b5e63.zip",
+        "url": "https://drive.google.com/uc?export=download&id=1T2qWzOJrUNlIR72aOfmJHBK2e5NFw7S9",
+        "version": "thunder-20270102-a10b5e63"
     }
 };
 globalThis.HAEMA_STORAGE_DOWNLOADS = Object.freeze({ edition: 'thunder',
@@ -69,7 +69,7 @@ globalThis.HAEMA_RECONNECT_LOCAL = () => {
 };
 import { conversationSession } from "./haema-conversation-session.js?v=20270102-thunder-memory";
 globalThis.HAEMA_CONVERSATION_SESSION = conversationSession;
-const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20270102-thunder-api-form", "web-console/haema-incremental-client.js?v=20270102-thunder-memory", "web-console/haema-incremental-controller.js?v=20270102-thunder-memory", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20270102-thunder-flow-5669a77e", "web-console/haema-test-host.js?v=20270102-thunder-flow-5669a77e", "web-console/haema-seon.js?v=20270102-thunder-memory", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20270102-thunder-flow-5669a77e", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20270102-thunder-flow-5669a77e"];
+const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20270102-thunder-api-form", "web-console/haema-incremental-client.js?v=20270102-thunder-memory", "web-console/haema-incremental-controller.js?v=20270102-thunder-memory", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20270102-thunder-restart-a10b5e63", "web-console/haema-test-host.js?v=20270102-thunder-restart-a10b5e63", "web-console/haema-seon.js?v=20270102-thunder-memory", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20270102-thunder-restart-a10b5e63", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20270102-thunder-restart-a10b5e63"];
 for (const source of scripts) {
     await new Promise((resolve, reject) => {
         const script = document.createElement('script');
