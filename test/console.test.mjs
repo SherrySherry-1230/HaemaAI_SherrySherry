@@ -805,3 +805,39 @@ test('local candidate counts are independent of scores and disappear on edits an
   app.paintDraftJJums();
   assert.equal(field.textContent, '');
 });
+
+test('the guide and generic topic prompts follow the storage total without expanding host access', async () => {
+  const { conversationSession: session } = await import('../web-console/haema-conversation-session.js');
+  const source = await readFile(new URL('../web-console/haema-console.js', import.meta.url), 'utf8');
+  const app = runInNewContext(source + '\nHAEMA_CONSOLE;', {
+    HAEMA_CONVERSATION_SESSION: { ...session, scheduleTopics: () => () => {} },
+  });
+  const ownerId = 'fixture';
+  const rows = Array.from({ length: 37 }, (_, i) => ({
+    ownerId, jjumId: String(i), jjumName: 'fixture-' + i, schemaVersion: 4, status: 'active',
+    memoryAccess: { scope: i < 2 ? 'private' : 'public' },
+  }));
+  rows[0].type = '사용자 자아쩜';
+  rows[1].context = { userSelfIntroduction: true };
+  Object.assign(app, {
+    isStorageReady: () => true, getConversationScope: () => ({ ownerId }),
+    topicScope: () => app.selectedTestHost || 'solo', memoryListStatus: 'ready',
+  });
+  for (const host of ['', 'friend']) {
+    app.selectedTestHost = host;
+    app.allJJums = [];
+    for (const count of [0, 2, 36, 37, 36]) {
+      app.allJJums.splice(0, app.allJJums.length, ...rows.slice(0, count));
+      app.syncTopicSession();
+      const guide = app.renderTopicGuide();
+      assert.ok(guide.includes(count < 37 ? '쩜 ' + count + '/37개' : '쩜 37개 · 먼저 꺼내는 회상 가능'));
+      assert.equal(app.topicView.stage.canSuggest, count >= 37);
+      assert.doesNotMatch(guide, /fixture-/);
+    }
+  }
+  assert.equal(session.conversationRows(rows, ownerId, 'friend').length, 35);
+  app.memoryListStatus = 'loading';
+  assert.match(app.renderTopicGuide(), /쩜 수 확인 중/);
+  app.memoryListStatus = 'unavailable';
+  assert.match(app.renderTopicGuide(), /쩜 수 확인 필요/);
+});
