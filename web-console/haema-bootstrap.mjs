@@ -16,7 +16,7 @@
 import { connection } from './haema-local-connection.mjs?v=20261227-dialogue';
 import { createConnectionPanel } from './haema-connection-panel.mjs?v=20261224-recovery';
 globalThis.HAEMA_CONNECTION_PANEL = createConnectionPanel(connection);
-import { detectDownloadPlatform, loadConsoleInstallers, launcherHandles } from './storage-downloads.mjs?v=20270102-memory';
+import { detectDownloadPlatform, loadConsoleInstallers, launcherHandles } from './storage-downloads.mjs?v=20270102-layout';
 globalThis.HAEMA_STORAGE_DOWNLOADS = Object.freeze({ detectPlatform: detectDownloadPlatform, load: loadConsoleInstallers, launcherHandles, windowsLauncherHandles: launcherHandles });
 const connectionStarted = connection.start();
 // Refresh the open installation guide when setup finishes in another console tab.
