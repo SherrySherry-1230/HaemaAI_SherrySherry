@@ -42,6 +42,7 @@ export function createConsoleConnection(options = {}) {
   const now = options.now ?? options.clientOptions?.now ?? Date.now;
   const setTimer = options.setTimeout ?? globalThis.setTimeout, clearTimer = options.clearTimeout ?? globalThis.clearTimeout;
   const listeners = new Set(), calendarNavigations = new Set(), clients = new Set(), diagnosticEntries = [];
+  const progressListeners = new Set();
   let client = null, descriptor = null, generation = 0, starting = null, recovering = null, streamController = null;
   let pendingEnvelope = null, binding = null, failureError = null, permissionChecked = false, storeLoaded = false;
   let store, storeQueue = Promise.resolve(), renewalTimer = null, sessionExpiresAt = null, deferRenewalUntil = 0;
@@ -339,6 +340,20 @@ export function createConsoleConnection(options = {}) {
           publish({ events: 'connected' });
           let value;
           try { value = JSON.parse(event.data); } catch { continue; }
+          if (value?.event?.type === 'memory.progress' && value.status === 'streaming' && Number.isFinite(value.timestamp)) {
+            // Progress belongs to the live view only, never to connection state or diagnostics.
+            const progress = value.event;
+            if (['friend', 'haema-only'].includes(progress.hostId) &&
+                typeof progress.runId === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(progress.runId) &&
+                ['extracting', 'checking', 'saving', 'complete', 'failed'].includes(progress.stage) &&
+                Array.isArray(progress.names) && [progress.names, progress.saved, progress.held].every(list => list === undefined ||
+                  Array.isArray(list) && list.every(name => typeof name === 'string' && name.trim() && !/[\r\n\u0000]/u.test(name)))) {
+              for (const listener of progressListeners) {
+                try { listener(progress, value.timestamp); } catch { /* Keep the event stream available. */ }
+              }
+            }
+            continue;
+          }
           if (value?.status === 'streaming' && Number.isFinite(value.timestamp)) continue;
           if (value?.status === 'settings-changed' && Object.keys(value).length === 1) {
             if (!firstSettingsEvent || preparedProfile === null) {
@@ -709,6 +724,11 @@ export function createConsoleConnection(options = {}) {
     acceptsLocalNavigation: value => calendarNavigations.has(value) && isCurrentRuntimeUrl(value),
     status: () => state,
     diagnostics: () => Object.freeze(diagnosticEntries.slice()),
+    subscribeMemoryProgress(listener) {
+      if (typeof listener !== 'function') throw new TypeError('A progress listener is required.');
+      if (!closed) progressListeners.add(listener);
+      return () => progressListeners.delete(listener);
+    },
     subscribe(listener) {
       if (typeof listener !== 'function') throw new TypeError('A connection listener is required.');
       listeners.add(listener); listener(state); return () => listeners.delete(listener);
@@ -722,6 +742,7 @@ export function createConsoleConnection(options = {}) {
       for (const type of ['pointerdown', 'keydown']) document?.removeEventListener?.(type, onActivity, true);
       stopCurrent();
       for (const selected of clients) selected.close(); clients.clear();
+      progressListeners.clear();
       publish({ connection: 'disconnected', events: 'idle', recovering: false, noticeCode: 'CONNECTION_CLOSED' });
     },
   });

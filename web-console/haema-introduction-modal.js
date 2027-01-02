@@ -73,7 +73,9 @@
         const latest = Array.isArray(listed?.editHistory) &&
             listed.editHistory.filter(item => Number.isSafeInteger(item?.introductionRevision))
                 .at(-1)?.introductionRevision === record.revision;
-        const confirmed = synced && latest && fromIntro > 0;
+        const review = consoleApp.selfReviewRequest;
+        const reviewed = review?.key === record.key && review.reviewedRevision === record.revision && review.jjumId === bound?.jjumId;
+        const confirmed = synced && (latest || reviewed) && fromIntro > 0;
         const label = record.pendingRetry ? '사용자 쩜 반영 대기' :
             confirmed ? '자기소개에서 나온 사실 ' + fromIntro + '개 확인' :
             bound?.jjumId && !listed ? '목록에서 사용자 쩜 확인 필요' :
@@ -341,12 +343,12 @@
             if (record.listNeedsRefresh) {
                 record.error = '자기소개를 저장했어요. 목록에서 자아쩜을 찾지 못했어요. 저장된 소개를 다시 확인해 주세요.';
             } else if (review === 'failed') {
-                record.error = '자기소개를 저장했어요. 자아쩜 추가 검토는 완료하지 못했어요.';
+                record.error = consoleApp.selfReviewRequest?.tooLong
+                    ? '자기소개 원문을 저장했어요. 글이 길어 쩜 반영을 완료하지 못했어요. 내용을 줄여 다시 저장해 주세요.'
+                    : '자기소개를 저장했어요. 자아쩜 추가 검토는 완료하지 못했어요.';
             } else if (review === 'pending') {
                 record.notice = '자아쩜 추가 검토가 아직 끝나지 않았어요.';
                 consoleApp.statusText = '자기소개 검토 대기';
-            } else if (!record.dirty && selfStatus(consoleApp, record)?.confirmed) {
-                record.notice = '소개 속 다른 주제는 호스트 대화에서 따로 처리해요.';
             }
         } catch (error) {
             if (!current() || error.code === 'INTRODUCTION_STALE') {
@@ -401,5 +403,5 @@
             void load(consoleApp, record);
         }
     }
-    global.HAEMA_INTRODUCTION_MODAL = { button, open, render, bind, save, hasSaved, retryLoad, refreshSavedName, statusForJJum };
+    global.HAEMA_INTRODUCTION_MODAL = { button, open, render, bind, save, hasSaved, retryLoad, refreshSavedName, statusForJJum, preparationDialog };
 })(window);
