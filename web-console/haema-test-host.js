@@ -601,9 +601,15 @@ window.HAEMA_TEST_HOST = (() => {
                     observer.text !== sample.text || result.inputId !== sample.inputId || result.revision !== sample.revision ||
                     result.storageId !== session.scope.storageId || result.ownerId !== session.scope.ownerId ||
                     result.hostId !== session.scope.hostId || result.conversationId !== session.scope.conversationId ||
-                    !['paused', 'inactive'].includes(observer.state) || observer.revision !== sample.revision && observer.revision !== sample.revision + 1 ||
+                    !['editing', 'composing', 'paused', 'inactive'].includes(observer.state) ||
+                    observer.revision !== sample.revision ||
                     !Array.isArray(result.tentativeScores) || !result.tentativeScores.every(it =>
                         typeof it?.jjumId === 'string' && Number.isFinite(it.score) && it.score >= 0 && it.score <= 1)) return;
+                // Local matches have IDs even when no numeric score has been computed.
+                if (Array.isArray(result.tentativeCandidates)) {
+                    observer.matchIds = result.tentativeCandidates.map(item => item?.jjumId)
+                        .filter(id => typeof id === 'string' && id.length > 0);
+                }
                 session.draftRecall = {inputId: sample.inputId, text: sample.text, values: result.tentativeScores};
                 app.updateHostDraftScores?.(session);
             })
@@ -627,8 +633,11 @@ window.HAEMA_TEST_HOST = (() => {
             session.observer = observer;
         }
         if (observer.text === text && observer.state === state) return;
-        session.draftRecall = null;
-        globalThis.HAEMA_CONSOLE?.updateHostDraftScores?.(session);
+        if (observer.text !== text) {
+            observer.matchIds = undefined;
+            session.draftRecall = null;
+            globalThis.HAEMA_CONSOLE?.updateHostDraftScores?.(session);
+        }
         const editedAt = Date.now();
         Object.assign(observer, { text, state, at: editedAt, composing: state === 'composing', revision: observer.revision + 1 });
         if (session.collectTurns && session.queue.length && !session.queuePaused) {
@@ -670,6 +679,7 @@ window.HAEMA_TEST_HOST = (() => {
         clearTimeout(observer.idleTimer);
         Object.assign(observer, { text: text ?? observer.text, state, at: Date.now(), revision: observer.revision + 1 });
         capture(session, observer);
+        observer.matchIds = undefined;
         session.draftRecall = null;
         globalThis.HAEMA_CONSOLE?.updateHostDraftScores?.(session);
         session.inputSnapshot = null;

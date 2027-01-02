@@ -282,6 +282,7 @@ HAEMA_CONSOLE.render = function() {
 
     this.syncTopicSession();
     this.paintTopics();
+    this.paintDraftJJums();
     this.attachEventListeners(liveModal);
     this.bindConversationScroll();
     this.observeSeonLayout();
@@ -1091,6 +1092,25 @@ HAEMA_CONSOLE.renderSoloGuide = function() {
     return '<span class="haema-guide-placeholder">자리표시자 (가이드 전달용)</span>';
 };
 
+HAEMA_CONSOLE.renderTopicGuide = function(host) {
+    const loading = this.memoryListStatus === 'loading' || host?.memoryRefreshing;
+    const scope = this.getConversationScope();
+    let label = loading ? '쩜 수 확인 중' : '쩜 수 확인 전';
+    if (this.memoryListStatus === 'unavailable' || host?.memoryNotice) label = '쩜 수 확인 필요';
+    else if (!loading && this.memoryListStatus === 'ready' && scope?.ownerId && this.isStorageReady()) {
+        const view = this.topicView;
+        const api = HAEMA_CONVERSATION_SESSION;
+        const count = view?.rows === this.allJJums && view.read === this.memoryListReadId && view.key === this.currentJJumWriteScope()
+            ? view.count : api.topicRowCount(this.allJJums, scope.ownerId, this.selectedTestHost || '');
+        label = api.conversationStage(count).canSuggest
+            ? '쩜 ' + count + '개 · 먼저 꺼내는 회상 가능'
+            : '쩜 ' + count + '/37개 · 먼저 꺼내는 회상은 대기 중';
+    }
+    return '<div class="haema-topic-guide" id="topicGuide" tabindex="0" aria-describedby="topicGuideHelp">' +
+        '<span id="topicGuideLabel" role="status">' + label + '</span><span data-draft-jjum-status></span>' +
+        '<span id="topicGuideHelp" role="tooltip">이 대화에서 쓸 수 있는 쩜이 37개 이상이면 해마.ai가 먼저 화제를 꺼낼 수 있어요. 그전에도 입력 중 관련 쩜을 찾고 전송 후 기존 쩜을 갱신해요.</span></div>';
+};
+
 HAEMA_CONSOLE.soloFailure = function(processing) {
     if (processing?.status !== 'failed') return '';
     if (processing.result?.code === 'AI_NOT_CONFIGURED') return 'AI 연결을 확인한 뒤 기억 처리를 다시 시도해 주세요.';
@@ -1138,16 +1158,44 @@ HAEMA_CONSOLE.soloResult = function(message, entry) {
         guide: verified ? preview.guide || null : null };
 };
 
+// Count only read-only search results for the current editor. No score is inferred from a name match.
+HAEMA_CONSOLE.paintDraftJJums = function() {
+    const field = document.querySelector('[data-draft-jjum-status]');
+    if (!field) return;
+    const editor = document.getElementById('userInput');
+    const current = this.getConversationScope();
+    const host = this.selectedTestHost && globalThis.HAEMA_TEST_HOST?.state;
+    const local = this.incrementalState;
+    const scope = host ? host.scope : local?.scope;
+    let ids;
+    if (editor?.value.trim() && current?.storageId && current.storageId === scope?.storageId &&
+        current.ownerId === scope.ownerId && this.isConversationReady()) {
+        if (this.selectedTestHost) {
+            const observer = host?.observer;
+            if (scope.hostId === this.selectedTestHost && observer?.text === editor.value) ids = observer.matchIds;
+        } else {
+            const draft = local?.draft, session = local?.session;
+            if (draft?.text === editor.value && session?.draft?.text === editor.value &&
+                draft.inputId === session.draft.inputId && draft.revision === session.draft.revision &&
+                this.currentInputRecall().status === 'ready') ids = session.retrievedIds;
+        }
+    }
+    const label = Array.isArray(ids) ? ' · 입력 중 관련 쩜 ' + new Set(ids).size + '개' : '';
+    if (field.textContent !== label) field.textContent = label;
+};
+
 HAEMA_CONSOLE.hostDraftScoreText = function(host) {
     const result = host?.draftRecall;
     if (!result || host.observer?.inputId !== result.inputId || host.observer.text !== result.text) return '';
+    if (!result.values.length) return '';
     const names = new Map((this.allJJums || []).map(j => [j.jjumId, j.jjumName || j.name]));
     const values = result.values.map(item => (names.get(item.jjumId) || '목록 밖의 쩜') + ' ' + item.score);
-    return '입력 중 잠정 탐색 점수 · ' + (values.join(' · ') || '해당 쩜 없음');
+    return '입력 중 잠정 탐색 점수 · ' + values.join(' · ');
 };
 
 HAEMA_CONSOLE.updateHostDraftScores = function(host) {
     if (this.selectedTestHost !== host.scope?.hostId) return;
+    this.paintDraftJJums();
     const field = document.querySelector('[data-host-draft-scores]');
     if (field) field.textContent = this.hostDraftScoreText(host);
 };
@@ -1220,7 +1268,7 @@ HAEMA_CONSOLE.renderHostPreview = function() {
         '<div class="haema-preview-guide-content" id="previewGuideContent">' + this.renderSoloGuide() + '</div>';
     return '<div class="haema-preview-group' + (result ? ' is-selected' : '') + (selected ? ' is-history-selected' : '') + '" data-result-tone="' + this.getResultTone(result) + '"><div class="haema-preview' + (meter ? ' has-token-meter' : '') + '" data-preview-state="' + state + '" data-live-preview-state="' + this.previewState + '"><span class="haema-preview-background" aria-hidden="true"></span>' +
         '<span class="haema-preview-avatar" aria-hidden="true"><img src="Resources/haema-design/haema-preview-character.png" width="244" height="441" alt=""></span>' +
-        '<div class="haema-preview-content">' + content +
+        '<div class="haema-preview-content">' + content + this.renderTopicGuide(host) +
         '<div class="haema-preview-controls">' + liveUsage + '</div></div></div></div>';
 };
 
@@ -1937,9 +1985,13 @@ HAEMA_CONSOLE.attachEventListeners = function(liveModal) {
         userInput.addEventListener("input", (e) => {
             if (document.getElementById('userInput') !== userInput) return;
             if (!this.selectedTestHost) this.draftVersion += 1;
-            if (this.isComposing && this.selectedTestHost) {
+            if (this.isComposing || e.isComposing) {
                 if (userInput.dataset?.editor && userInput.dataset.editor !== this.chatEditorKey()) return;
-                globalThis.HAEMA_TEST_HOST.observeComposition(e.target.value);
+                if (this.selectedTestHost) globalThis.HAEMA_TEST_HOST.observeComposition(e.target.value);
+                else if (this.isConversationReady()) {
+                    this.incrementalController?.sample(e.target.value);
+                    this.paintDraftJJums();
+                }
                 this.updateInputAvailability();
                 this.showTyping(e.target.value);
             } else if (!this.isComposing) this.handleInput(e.target.value);
@@ -2528,6 +2580,8 @@ HAEMA_CONSOLE.receiveIncrementalState = function(controller, state) {
     if (signature === this.incrementalStateSignature) return;
     this.incrementalStateSignature = signature;
     this.incrementalState = state;
+    // A Korean composition defers the full render, but not the preview beside it.
+    if (this.isComposing || this.compositionPointer) this.paintDraftJJums();
     const submissions = state.session?.submissions || [];
     if (!this.selectedTestHost) this.observeJJumWrites(state.session?.memoryProgress,
         new Map(submissions.map(input => [input.inputId, input.processing.status])));
@@ -2886,6 +2940,7 @@ HAEMA_CONSOLE.handleInput = function(inputValue) {
         this.lastInputValue = inputValue;
         try { sessionStorage.setItem(this.memoryDraftKey(), inputValue); } catch {}
         if (this.isConversationReady()) this.incrementalController?.sample(inputValue);
+        this.paintDraftJJums();
     }
     this.showTyping(inputValue);
     this.clearTopicPrompt();
@@ -3616,7 +3671,7 @@ HAEMA_CONSOLE.syncTopicSession = function() {
     if (view.rows !== this.allJJums || view.read !== this.memoryListReadId) {
         view.rows = this.allJJums;
         view.read = this.memoryListReadId;
-        view.count = api.conversationRows(view.rows, scope.ownerId, scope.hostId).length;
+        view.count = api.topicRowCount(view.rows, scope.ownerId, scope.hostId);
         view.stage = api.conversationStage(view.count);
     }
     if (!view.stage.canSuggest) {

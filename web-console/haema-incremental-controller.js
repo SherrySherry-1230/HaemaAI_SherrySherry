@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-27
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-21
@@ -240,7 +241,7 @@
             if (!result.ok) { remoteFailure(result); return false; }
             return applySession(result.session);
         }
-        function schedulePoll() {
+        function schedulePoll(delay = pollMs) {
             cancel(pollTimer);
             pollTimer = null;
             if (!active || blocked()) return;
@@ -250,7 +251,7 @@
             pollTimer = later(async () => {
                 if (!active || blocked()) return;
                 await refresh(); schedulePoll();
-            }, pollMs);
+            }, delay);
         }
         async function refresh() {
             if (!active || busy || (blocked() && status !== 'response-error') || !data.sessionId) return unavailable();
@@ -293,6 +294,7 @@
             if (!active || busy || blocked() || !session) return;
             busy = true;
             const token = epoch;
+            let pendingPreview = false;
             try {
                 while (active && token === epoch && !blocked()) {
                     const first = data.entries.find(entry => entry.delivery !== 'accepted');
@@ -327,6 +329,7 @@
                             break;
                         }
                         if (!applySession(result.session)) break;
+                        pendingPreview = method === 'snapshot' && session.recallScores?.status === 'pending';
                     } else {
                         if (method !== 'snapshot') {
                             const next = copy(data), entry = next.entries.find(item => item.input.inputId === input.inputId);
@@ -339,7 +342,12 @@
                         if (method !== 'snapshot') break;
                     }
                 }
-            } finally { busy = false; schedulePoll(); }
+            } finally {
+                busy = false;
+                // A snapshot acknowledges before local searching finishes. Read its result once
+                // before the next edit can postpone the normal poll. Never resubmit for a preview.
+                schedulePoll(pendingPreview && visible ? 60 : pollMs);
+            }
         }
         async function start() {
             if (starting) return starting;
@@ -378,6 +386,7 @@
             visible = value;
             if (!visible) {
                 cancel(sampleTimer);
+                lastSampleAt = null;
                 sampleTimer = null;
                 snapshotReady = false;
             } else {
@@ -416,6 +425,7 @@
             }
             return draft;
         }
+        let lastSampleAt = null;
         function sample(text) {
             if (!active || !session || blocked()) return unavailable();
             if (typeof text !== 'string') return failure('INVALID_INCREMENTAL_INPUT', '입력 내용을 확인해 주세요.');
@@ -423,11 +433,16 @@
             const next = copy(data);
             next.draft = draftFor(text);
             if (!persist(next)) return unavailable();
-            if (sampleTimer === null) sampleTimer = later(() => {
-                sampleTimer = null;
-                snapshotReady = !!data.draft && data.draft.text.length <= 8192;
-                if (snapshotReady) void pump();
-            }, sampleMs);
+            if (sampleTimer === null && visible) {
+                const elapsed = lastSampleAt === null ? sampleMs : now() - lastSampleAt;
+                const delay = elapsed < 0 || elapsed >= sampleMs ? sampleMs : sampleMs - elapsed;
+                sampleTimer = later(() => {
+                    sampleTimer = null;
+                    lastSampleAt = now();
+                    snapshotReady = !!data.draft && data.draft.text.length <= 8192;
+                    if (snapshotReady) void pump();
+                }, delay);
+            }
             return { ok: true, changed: true, input: copy(data.draft) };
         }
         function enqueue(text, at) {
@@ -439,7 +454,7 @@
             next.entries.push({ input, delivery: 'queued', processing: null, retry: null, error: null });
             next.nextSequence++; next.draft = null;
             if (!persist(next)) return unavailable();
-            cancel(sampleTimer); sampleTimer = null; snapshotReady = false;
+            cancel(sampleTimer); lastSampleAt = null; sampleTimer = null; snapshotReady = false;
             notify(); void pump();
             return { ok: true, input: copy(input) };
         }
