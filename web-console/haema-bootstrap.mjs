@@ -13,20 +13,20 @@
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-23: load current launcher and chat controls
 // @editedBy SherrySherry 2026-11-22
-import { connection } from './haema-local-connection.mjs?v=20270102-flow-a3745785';
+import { connection } from './haema-local-connection.mjs?v=20270102-restart-4b33eb56';
 import { createConnectionPanel } from './haema-connection-panel.mjs?v=20261224-recovery';
 globalThis.HAEMA_CONNECTION_PANEL = createConnectionPanel(connection);
-import { detectDownloadPlatform, loadConsoleInstallers, launcherHandles } from './storage-downloads.mjs?v=20270102-flow-a3745785';
+import { detectDownloadPlatform, loadConsoleInstallers, launcherHandles } from './storage-downloads.mjs?v=20270102-restart-4b33eb56';
 const maintenanceDownloads = {
     "windows": {
-        "fileName": "haema-ai-update-official-windows-x64-20270102-a3745785.zip",
-        "url": "https://drive.google.com/uc?export=download&id=1fdX-ADkw0NLDfna2xaE6W4nYTnnjVb1y",
-        "version": "20270102-a3745785"
+        "fileName": "haema-ai-update-official-windows-x64-20270102-4b33eb56.zip",
+        "url": "https://drive.google.com/uc?export=download&id=1CM4yH5iuxTdFAhMJfW9eYQ0wAAWZdFlU",
+        "version": "20270102-4b33eb56"
     },
     "macos": {
-        "fileName": "haema-ai-update-official-macos-20270102-a3745785.zip",
-        "url": "https://drive.google.com/uc?export=download&id=18wzxlZyas4fhST4zj137Q_OV6swJTCcf",
-        "version": "20270102-a3745785"
+        "fileName": "haema-ai-update-official-macos-20270102-4b33eb56.zip",
+        "url": "https://drive.google.com/uc?export=download&id=1OGGGWFQ5NznmzKar2NhmDNG9zmNAY7s5",
+        "version": "20270102-4b33eb56"
     }
 };
 globalThis.HAEMA_STORAGE_DOWNLOADS = Object.freeze({ edition: 'official',
@@ -69,7 +69,7 @@ globalThis.HAEMA_RECONNECT_LOCAL = () => {
 };
 import { conversationSession } from "./haema-conversation-session.js?v=20261220-chat";
 globalThis.HAEMA_CONVERSATION_SESSION = conversationSession;
-const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20270102-api-form", "web-console/haema-incremental-client.js?v=20261227-chat", "web-console/haema-incremental-controller.js?v=20261227-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20270102-flow-a3745785", "web-console/haema-test-host.js?v=20270102-flow-a3745785", "web-console/haema-seon.js?v=20270102-intro", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20270102-flow-a3745785", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20270102-flow-a3745785"];
+const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20270102-api-form", "web-console/haema-incremental-client.js?v=20261227-chat", "web-console/haema-incremental-controller.js?v=20261227-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20270102-restart-4b33eb56", "web-console/haema-test-host.js?v=20270102-restart-4b33eb56", "web-console/haema-seon.js?v=20270102-intro", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20270102-restart-4b33eb56", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20270102-restart-4b33eb56"];
 for (const source of scripts) {
     await new Promise((resolve, reject) => {
         const script = document.createElement('script');
