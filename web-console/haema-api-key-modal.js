@@ -300,7 +300,6 @@ function renderApiKeyModalContent(data = {}) {
         <section class="form-group" aria-label="현재 쩜통의 API 설정">
             <strong class="form-label">현재 쩜통의 API 설정</strong>
             <div class="form-hint" id="currentApiSettings" role="status">저장된 설정 확인 중…</div>
-            <button class="btn btn-ghost" type="button" id="apiDisconnect" hidden>API 연결 해제</button>
         </section>
         <form id="modalApiForm" autocomplete="off" method="dialog" novalidate>
             ${apiKeyNameInput}
@@ -326,11 +325,9 @@ function renderApiKeyModalContent(data = {}) {
 // 목록이 없으면 안내 문구를 표시한다.
 async function renderSavedKeysList() {
     const keys = await getSavedKeys();
-    if (!keys || keys.length === 0) {
-        return '<div class="saved-keys-empty">저장된 연결 설정이 없습니다.</div>';
-    }
-
-    return keys.map(item => {
+    const disconnect = '<button type="button" class="btn btn-small btn-ghost" id="apiDisconnect">API 연결 해제</button>';
+    let activeRow = false;
+    const cards = keys.map(item => {
         const displayProvider = item.provider || "제공자 없음";
         const displayModel = item.model || "모델 없음";
         const state = savedProfileState(item);
@@ -339,26 +336,30 @@ async function renderSavedKeysList() {
         const maskedKey = receipt ? keyHint(receipt) + " · 저장된 키" :
             item.requiresKey ? "키 입력 필요" : isLocalProvider(item.provider) ? "키 없이 연결" : "";
         const isSelected = state === "active" || (!item.requiresKey && item.keyId === activeId());
-        const useLabel = state === "active" ? "선택됨" : "사용";
+        const connected = isSelected && !activeRow && sameConnection(item, confirmedProfile());
+        if (connected) activeRow = true;
         return `
             <div class="saved-key-item ${isSelected ? "selected" : ""}" data-key-id="${escapeAttr(item.keyId)}">
                 <button type="button" class="saved-key-main edit-key-btn" data-key-id="${escapeAttr(item.keyId)}">
                     <span class="saved-key-dot"></span>
                     <span class="saved-key-info">
                         <span class="saved-key-name">${escapeHtml(item.name || "이름 없음")}</span>
-                        <span class="saved-key-provider">${escapeHtml(displayProvider)}</span>
+                        <span class="saved-key-provider">${connected ? '<span class="saved-key-status">선택됨</span>' : ''}${escapeHtml(displayProvider)}</span>
                         <span class="saved-key-model">${escapeHtml(displayModel)}</span>
                     </span>
                     <span class="saved-key-value">${escapeHtml(maskedKey)}</span>
                 </button>
                 <div class="saved-key-actions">
-                    <button type="button" class="btn btn-small btn-ghost use-key-btn" data-key-id="${escapeAttr(item.keyId)}">${useLabel}</button>
+                    ${connected ? disconnect : `<button type="button" class="btn btn-small btn-ghost use-key-btn" data-key-id="${escapeAttr(item.keyId)}">사용</button>`}
                     <button type="button" class="btn btn-small btn-ghost edit-key-btn" data-key-id="${escapeAttr(item.keyId)}">편집</button>
                     <button type="button" class="btn btn-small btn-ghost delete-key-btn" data-key-id="${escapeAttr(item.keyId)}">삭제</button>
                 </div>
             </div>
         `;
     }).join("");
+    // Older launchers may have an active configuration without a list entry.
+    if (confirmedProfile() && !activeRow) return cards + `<div class="saved-key-actions">${disconnect}</div>`;
+    return cards || '<div class="saved-keys-empty">저장된 연결 설정이 없습니다.</div>';
 }
 
 // =========================================================
@@ -719,14 +720,28 @@ async function disconnectApi() {
 // 서버 저장 실패 시 같은 폼의 프로필 ID를 유지해 수동 재시도할 수 있다.
 let editingKeyId = "";
 let profileActionBusy = false;
+let savingApiKey = false;
 
 function newProfileId() {
     return "key_" + crypto.randomUUID();
 }
 
-function setProfileActionBusy(busy) {
+function setProfileActionBusy(busy, saving = busy && savingApiKey) {
     profileActionBusy = busy;
+    savingApiKey = saving;
     if (!document.getElementById("modalApiProvider")) return;
+    const save = document.getElementById("modalSave");
+    if (saving) {
+        save?.setAttribute("aria-busy", "true");
+        save?.setAttribute("aria-label", "저장 중");
+    } else {
+        save?.removeAttribute("aria-busy");
+        save?.removeAttribute("aria-label");
+    }
+    for (const id of ["modalClose", "modalCancel"]) {
+        const button = document.getElementById(id);
+        if (button) button.disabled = saving;
+    }
     document.querySelectorAll('#modalBody input, #modalBody select, #savedKeysList button, #modalRefreshModels, #modalSave')
         .forEach(control => { control.disabled = busy; });
     syncOpenForm();
@@ -766,7 +781,7 @@ async function saveApiKeyModal() {
     }
     const serverProfile = confirmedProfile();
     if (savedKey && sameConnection({ provider, model, baseURL }, serverProfile)) {
-        setProfileActionBusy(true);
+        setProfileActionBusy(true, true);
         try {
             const target = targetKeyId ? (await getSavedKeys()).find(item => item.keyId === targetKeyId) : serverProfile;
             const needsNameSave = profileStore()?.canSaveNames && name &&
@@ -788,7 +803,7 @@ async function saveApiKeyModal() {
     }
     const modalSaveButton = document.getElementById("modalSave");
     if (modalSaveButton?.disabled) return false;
-    setProfileActionBusy(true);
+    setProfileActionBusy(true, true);
     let serverSaved = false;
 
     try {
@@ -1370,7 +1385,11 @@ async function bindEvents() {
     let savedListUpdate = Promise.resolve();
     if (savedKeysList) {
         savedKeysList.addEventListener("click", async (event) => {
-            if (!isReady()) return;
+            if (!isReady() || profileActionBusy || unconfirmedWrite) return;
+            if (event.target?.closest("#apiDisconnect")) {
+                await disconnectApi();
+                return;
+            }
             const useBtn = event.target?.closest(".use-key-btn");
             if (useBtn) {
                 const keyId = useBtn.getAttribute("data-key-id");
@@ -1402,6 +1421,7 @@ async function bindEvents() {
     let previousBaseUrl = baseUrlInput.value.trim();
     let modelRequestVersion = 0;
     let modelRefreshTimer = null;
+    let typedLookup = null;
 
     function clearConnectionSelection() {
         apiKeyInput.value = "";
@@ -1427,6 +1447,7 @@ async function bindEvents() {
 
     function cancelLookup() {
         ++modelRequestVersion;
+        typedLookup = null;
         clearTimeout(modelRefreshTimer);
         modelRefreshTimer = null;
         modelController?.abort();
@@ -1547,8 +1568,12 @@ async function bindEvents() {
     }
 
     function scheduleModelRefresh(intent = "auto") {
-        cancelLookup();
         const snapshot = connectionSnapshot();
+        // Autofill and blur can repeat the input event. Do not clear a pending or
+        // completed list for the same value. Manual refresh always takes priority.
+        if (intent === "auto" && typedLookup && snapshot.apiKey === typedLookup.apiKey &&
+            snapshot.provider === typedLookup.provider && snapshot.baseUrl === typedLookup.baseUrl) return;
+        cancelLookup();
         const discover = canDiscover(snapshot);
         modelGroup.hidden = !isReady() || (!discover && !modelSelect.dataset.selectedModel && !modelSelect.value);
         resetOptions();
@@ -1560,12 +1585,12 @@ async function bindEvents() {
         else if (safeBaseUrl(snapshot.baseUrl) === null) connectionStatus.textContent = baseUrlNotice;
         else if (!discover) connectionStatus.textContent = "API 키를 입력하면 모델을 고를 수 있어요.";
         else if (manualModel) connectionStatus.textContent = selectionHint();
-        else if (snapshot.apiKey && intent !== "now") connectionStatus.textContent = "키 입력을 마치면 ‘모델 다시 조회’를 눌러 주세요.";
         else {
             const version = modelRequestVersion;
+            if (snapshot.apiKey) typedLookup = snapshot;
             if (intent === "now") return void refreshModelOptions(version, snapshot);
             connectionStatus.textContent = "모델 조회를 준비하고 있어요.";
-            modelRefreshTimer = setTimeout(() => refreshModelOptions(version, snapshot), 300);
+            modelRefreshTimer = setTimeout(() => refreshModelOptions(version, snapshot), snapshot.apiKey ? 600 : 300);
         }
         syncControls();
     }
@@ -1578,10 +1603,12 @@ async function bindEvents() {
         refreshKeyHint();
         scheduleModelRefresh();
     });
-    apiKeyInput.addEventListener("input", () => {
+    apiKeyInput.addEventListener("input", event => {
+        if (event.isComposing) { cancelLookup(); syncControls(); return; }
         scheduleModelRefresh();
         refreshKeyHint();
     });
+    apiKeyInput.addEventListener("compositionend", () => scheduleModelRefresh());
     apiKeyInput.addEventListener("change", () => scheduleModelRefresh());
     baseUrlInput.addEventListener("input", () => {
         if (baseUrlInput.value.trim() !== previousBaseUrl) clearConnectionSelection();
@@ -1609,8 +1636,6 @@ async function bindEvents() {
     });
 
     const next = document.getElementById("apiOnboardingNext");
-    const disconnect = document.getElementById("apiDisconnect");
-    disconnect.addEventListener("click", disconnectApi);
     const currentSettings = document.getElementById("currentApiSettings");
     let formEdited = !!editingKeyId;
     let hydratedProfile = null;
@@ -1650,8 +1675,8 @@ async function bindEvents() {
         if (currentSettings.textContent !== summary) currentSettings.textContent = summary;
         next.hidden = !profile || unsavedEdits || unconfirmedWrite || !!editingKeyId && !savedProfileState(draft);
         next.disabled = !profile || profileActionBusy;
-        disconnect.hidden = !profile;
-        disconnect.disabled = profileActionBusy || unconfirmedWrite;
+        const disconnect = savedKeysList?.querySelector("#apiDisconnect");
+        if (disconnect) disconnect.hidden = !profile;
         for (const button of modalBody.querySelectorAll("#savedKeysList button")) {
             button.disabled = profileActionBusy || !available || unconfirmedWrite;
         }

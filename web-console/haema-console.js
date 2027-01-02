@@ -3249,6 +3249,7 @@ HAEMA_CONSOLE.openEditModal = function(jjumId) {
 };
 
 HAEMA_CONSOLE.closeModal = function() {
+    if (this.modalMode === "apiKey" && document.getElementById("modalSave")?.getAttribute("aria-busy") === "true") return;
     if (this.modalMode === "apiKey" && typeof HAEMA_API_KEY_MODAL !== "undefined") HAEMA_API_KEY_MODAL.cancelLookup?.();
     const overlay = document.getElementById("modalOverlay");
     if (overlay) {
