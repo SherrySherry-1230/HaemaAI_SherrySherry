@@ -16,7 +16,7 @@
 import { connection } from './haema-local-connection.mjs?v=20270102-thunder-greeting';
 import { createConnectionPanel } from './haema-connection-panel.mjs?v=20270102-thunder-memory';
 globalThis.HAEMA_CONNECTION_PANEL = createConnectionPanel(connection);
-import { detectDownloadPlatform, loadDownloads, launcherHandles } from './storage-downloads.mjs?v=20270102-thunder-layout';
+import { detectDownloadPlatform, loadDownloads, launcherHandles } from './storage-downloads.mjs?v=20270102-thunder-release-c2a846d7';
 globalThis.HAEMA_STORAGE_DOWNLOADS = Object.freeze({ detectPlatform: detectDownloadPlatform, load: loadDownloads, launcherHandles, windowsLauncherHandles: launcherHandles });
 const connectionStarted = connection.start();
 // Refresh the open installation guide when setup finishes in another console tab.
