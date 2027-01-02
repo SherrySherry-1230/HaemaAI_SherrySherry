@@ -31,7 +31,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-thunder-maintenance-17941deb";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-thunder-flow-5669a77e";
         document.body.append(entry);
     }, { once: true });
 })();

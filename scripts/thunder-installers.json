@@ -1,12 +1,12 @@
 {
   "macos": {
-    "fileName": "haema-ai-thunder-test-macos-20270102-17941deb.zip",
-    "sha256": "4b89f21c3a7060c655babeefd3682aeb485c6310cc52e36ddbd6eb0d03e3f2d7",
-    "url": "https://drive.google.com/uc?export=download&id=1de1l-Nzi-_9Ccy-5tIyoDI4-ISNPoaJq"
+    "fileName": "haema-ai-thunder-test-macos-20270102-5669a77e.zip",
+    "sha256": "9ba59fb3b79188495b8250a1a5e5be43450f8eab3358283223367b940d299f45",
+    "url": "https://drive.google.com/uc?export=download&id=1O7j4ZyRTUi46Z15FLB-KIrYrOGwnnJCJ"
   },
   "windows": {
-    "fileName": "haema-ai-thunder-test-windows-x64-20270102-17941deb.zip",
-    "sha256": "9dbfb33e3a3828d8f805c2516f179d4efbd4a4ad7ffb02a4c3bf976452ca1efc",
-    "url": "https://drive.google.com/uc?export=download&id=1tniFLX7Z64yhtetbjIhW9xPn2pdXOi8s"
+    "fileName": "haema-ai-thunder-test-windows-x64-20270102-5669a77e.zip",
+    "sha256": "26e5e217d144a5a3c4720bafda53d522580eca90675645c6a4c567ffb11f112f",
+    "url": "https://drive.google.com/uc?export=download&id=1UTzWFdbQJz1P9zDYXlZ5slKV_bW0UHJw"
   }
 }
