@@ -1,3 +1,7 @@
+// @editedBy SherrySherry 2027-01-02
+// @editedBy SherrySherry 2026-12-27
+// @editedBy YAONG1230 2026-12-27
+// @editedBy YAONG1230 2026-12-23
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-16
@@ -62,9 +66,12 @@ window.HAEMA_STORAGE_MODAL = (function () {
             if (pendingInit || folderPhase === "checking") return waiting("저장 폴더 확인 중", "실행기에 연결했어요. 선택한 쩜통을 확인하고 있어요.");
             if (reloadRequired) return notice("waiting", "쩜통 불러오기 대기", "이어서 사용할 쩜통을 다시 불러와 주세요.", "쩜통 확인");
             if (consoleRef?.isStorageReady?.()) {
+                if (!consoleRef.storageIdentity?.bucketPath) return notice("waiting", "쩜통 경로 미확인",
+                    "이 실행기는 장기기억저장소만 알려줘요. 기존 설치 폴더에서 실행기를 업데이트해 주세요.", "연결 정보");
                 const next = !consoleRef.apiStatusUnconfirmed && !consoleRef.apiConfigured ? "② API 연결에서 대화할 모델을 설정해 주세요." :
                     state.runtimeMode === "setup-only" && consoleRef.apiConfigured ? "상단의 ‘🤖AI🤖시작하기▶️’를 누르면 대화를 시작해요." : "";
-                return notice("ready", "쩜통 연결 완료", state.rememberNoticeCode ? "현재 연결은 사용할 수 있어요. 다음에 다시 연결해야 할 수 있어요." : next, "연결 정보");
+                return notice("ready", "쩜통 연결 완료", consoleRef.storageIdentity.pathChanged ? "이 브라우저에서 직전에 사용한 저장소와 경로가 달라요." :
+                    state.rememberNoticeCode ? "현재 연결은 사용할 수 있어요. 다음에 다시 연결해야 할 수 있어요." : next, "연결 정보");
             }
             if (folderPhase === "unavailable") return notice("error", "저장 폴더 확인 실패", "실행기에 연결했지만 쩜통을 읽지 못했어요. 저장 폴더 연결을 다시 확인해 주세요.", "폴더 확인");
             if (folderPhase === "select") return notice("waiting", "저장 폴더 선택 필요", "저장할 폴더를 선택한 뒤 ‘생성 + 연결’을 눌러 주세요.", "폴더 선택");
@@ -253,9 +260,28 @@ window.HAEMA_STORAGE_MODAL = (function () {
         localStorage.removeItem(STORAGE_PATH_KEY);
     }
 
+    function absoluteFolder(value) {
+        if (typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value) ||
+            !/^(?:[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+\\|\/)[^\\/]/i.test(value)) return false;
+        return !value.split(/[\\/]/).some(part => part === "." || part === "..");
+    }
+
+    function checkedFolders(status) {
+        if (!absoluteFolder(status.storageRoot)) return false;
+        // An older launcher can provide a usable list without confirming the exact bucket.
+        if (status.bucketPath === undefined) return true;
+        const separator = status.storageRoot.startsWith("/") ? "/" : "\\";
+        const parent = status.storageRoot.replace(/[\\/]$/, "") + separator;
+        return absoluteFolder(status.bucketPath) && status.bucketPath.startsWith(parent) &&
+            /^[^\\/]+$/.test(status.bucketPath.slice(parent.length)) &&
+            Number.isSafeInteger(status.jjumCount) && status.jjumCount >= 0 &&
+            (!status.jjums || status.jjumCount === status.jjums.length);
+    }
+
     // 서버가 확인한 저장소 상태만 연결 상태로 사용한다.
     async function applyStorageStatus(status, refreshSettings = false) {
         const connected = status.connected === true;
+        if (connected && !checkedFolders(status)) throw safeError("쩜통의 전체 경로를 확인하지 못했어요.");
         folderPhase = connected ? "ready" : "select";
         const previousPath = getStoredPath();
         let readSettings = false;
@@ -278,14 +304,20 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 typeof status.storageId === "string" && status.storageId.length > 0 &&
                 status.storageId.length <= 512 && status.storageId.trim() === status.storageId;
             consoleRef.storageIdentity = hasIdentity
-                ? { storageRoot: status.storageRoot, storageId: status.storageId, launcherId: status.launcherId }
+                ? { storageRoot: status.storageRoot, storageId: status.storageId, launcherId: status.launcherId,
+                    bucketPath: status.bucketPath, pathChanged: sameStore ? consoleRef.storageIdentity.pathChanged :
+                        !!previousPath && previousPath.normalize("NFC") !== status.storageRoot.normalize("NFC") }
                 : null;
             rememberLauncherTarget(consoleRef.storageIdentity);
             const suffix = targetSuffix(consoleRef.storageIdentity);
             if (stopTarget && suffix && suffix !== stopTarget) setStopTarget("");
             if (!sameStore || !wasReady || !hasIdentity) {
                 // A provider or a late status response from another store cannot unlock this one.
-                if (typeof HAEMA_API_KEY_MODAL !== "undefined") HAEMA_API_KEY_MODAL.invalidateAiConnection();
+                if (typeof HAEMA_API_KEY_MODAL !== "undefined") {
+                    HAEMA_API_KEY_MODAL.invalidateAiConnection();
+                    if (!sameStore && hasIdentity) HAEMA_API_KEY_MODAL.resetConnectionForm?.();
+                }
+                consoleRef.apiProfileStore = null;
                 consoleRef.apiStatusRequest = (consoleRef.apiStatusRequest || 0) + 1;
                 consoleRef.confirmedApiProfile = null;
                 consoleRef.apiConfigured = false;
@@ -491,7 +523,8 @@ window.HAEMA_STORAGE_MODAL = (function () {
         const downloads = globalThis.HAEMA_STORAGE_DOWNLOADS;
         let release = { state: "loading" };
         const reset = overlay.querySelector('#storageResetAction');
-        installPlatform ||= downloads?.detectPlatform?.() || "";
+        // The user can select a platform before the connected panel's toggle event fires.
+        installPlatform = platform.value || installPlatform || downloads?.detectPlatform?.() || "";
         platform.value = installPlatform;
 
         function renderStep() {
@@ -519,13 +552,13 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 state?.connection !== "awaiting-permission";
             if (launcherControls) launcherControls.hidden = (!managingStore && !offerLauncher) ||
                 installPlatform !== downloads?.detectPlatform?.();
-            title.textContent = download ? (updatingInstall ? "1. 새 설치 파일 다운로드" : "1. 설치 파일 다운로드") : unpack ? "2. 새 폴더에 압축 풀기" :
+            title.textContent = download ? (updatingInstall ? "1. 전체 설치 파일 다운로드" : "1. 설치 파일 다운로드") : unpack ? "2. 새 폴더에 압축 풀기" :
                 run ? "3. 압축을 푼 폴더의 실행 파일 열기" : "웹콘솔 연결 확인";
             overlay.querySelector("#storageDownloadChoice").hidden = !download;
             overlay.querySelector(".storage-download-location").hidden = !asset || !(download || unpack);
             showLauncherFiles(overlay, asset ? installPlatform : "");
             overlay.querySelector("#storageInstalledOptions").hidden = !download || managingStore;
-            overlay.querySelector("#storageUpdateGuide").textContent = updatingInstall ? "처음 설치 안내" : "새 버전 설치 안내";
+            overlay.querySelector("#storageUpdateGuide").textContent = updatingInstall ? "처음 설치 안내" : "새 폴더에 전체 설치";
             const resetNeeded = verify && !!bridge?.canResetRememberedConnection?.();
             reset.hidden = !resetNeeded;
             reset.querySelector("button").disabled = checking;
@@ -541,14 +574,14 @@ window.HAEMA_STORAGE_MODAL = (function () {
                 state?.rememberNoticeCode === "REMEMBERED_CONNECTION_STORE_UNAVAILABLE";
             retry.textContent = state?.connection === "awaiting-permission" ? "웹 연결 허용" : "연결 다시 확인";
             instructions.textContent = "";
-            link.textContent = asset?.restricted ? "Windows 테스트용 쩜통 다운로드" : "설치 파일 다운로드";
+            link.textContent = "설치 파일 다운로드";
             link.removeAttribute("download");
             if (asset) {
                 link.href = asset.url;
                 link.setAttribute("aria-disabled", "false");
                 if (!asset.restricted) link.download = asset.fileName;
-                notice.textContent = asset.restricted ? "공유받은 Google 계정으로 다운로드해 주세요." :
-                    "다운로드 파일 · " + asset.fileName;
+                notice.textContent = "다운로드 파일 · " + asset.fileName +
+                    (asset.restricted ? " · 권한이 있는 Google 계정으로 받아 주세요." : "");
             } else {
                 link.removeAttribute("href");
                 link.setAttribute("aria-disabled", "true");
@@ -657,14 +690,15 @@ window.HAEMA_STORAGE_MODAL = (function () {
     }
 
     const connectLabel = "🪣쩜통🪣_연결🖇️";
+    const aiStartAction = { id: "header-launcher-ai-start", handle: "aiStart", label: "🤖AI🤖시작하기▶️", name: "AI 대화 시작" };
     const launcherActions = [
         { id: "storageStartHaema", handle: "start", label: connectLabel, name: "준비 모드 연결" },
         { id: "header-launcher-power", handle: "power", label: connectLabel },
-        { id: "header-launcher-ai-start", handle: "aiStart", label: "🤖AI🤖시작하기▶️", name: "AI 대화 시작" },
+        aiStartAction,
         { id: "header-launcher-stop", handle: "stop", label: "🛑모두 정지🛑", name: "현재 쩜통의 해마.ai 종료" },
     ];
     const registrationHint = "현재 쩜통의 준비 모드를 열어요. 실행기 확인 창에서 쩜통 위치를 확인해 주세요.";
-    const updateHint = "현재 실행기에서는 쩜통 위치를 확인할 수 없어요. 쩜통 설치 안내에 따라 실행기를 업데이트해 주세요.";
+    const updateHint = "쩜통은 연결됐어요. 이 탭에서는 실행기를 제어할 수 없어 시작·정지는 실행기에서 해 주세요. 다시 연결할 때는 같은 설치 폴더의 연결 파일을 열어 주세요.";
     const storageHint = "① 쩜통 연결과 ② 🔑API 🔑연결을 마치면 실행할 수 있어요.";
     const apiHint = "② 🔑API 🔑연결에서 이 쩜통의 설정을 확인하면 실행할 수 있어요.";
     const checkingHint = "실행기와 쩜통 위치를 확인하고 있어요. 연결을 확인한 뒤 다시 눌러 주세요.";
@@ -1050,6 +1084,75 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '<p class="form-hint" id="storageWindowsHint" role="status">' + launcherTarget().hint + '</p></div>';
     }
 
+    function renderStorageDetails(confirmed, status) {
+        const group = (parent, tag, style, text) => {
+            const el = document.createElement(tag);
+            el.className = style;
+            if (text !== undefined) el.textContent = text;
+            parent.append(el);
+            return el;
+        };
+        const paths = group(confirmed, "div", "storage-locations");
+        function location(icon, label, path) {
+            const row = group(paths, "div", "storage-location");
+            const heading = group(row, "strong", "storage-location-title");
+            group(heading, "span", "storage-location-icon", icon).setAttribute("aria-hidden", "true");
+            heading.append(label);
+            const value = group(row, "div", "storage-location-path");
+            value.dir = "ltr";
+            if (!path) {
+                value.textContent = "경로 미확인";
+                return;
+            }
+            // Keep folder names together while allowing an oversized segment to wrap.
+            for (const segment of path.split(/(?<=[\\/])/)) {
+                group(value, "span", "storage-segment", segment);
+            }
+            const feedback = group(heading, "span", "storage-copy-result");
+            feedback.setAttribute("role", "status");
+            const copy = group(row, "button", "storage-copy");
+            copy.type = "button";
+            copy.title = label + " 경로 복사";
+            copy.setAttribute("aria-label", copy.title);
+            let timer;
+            copy.addEventListener("click", async () => {
+                try {
+                    await navigator.clipboard.writeText(path);
+                    feedback.textContent = "복사했어요";
+                } catch {
+                    if (!value.isConnected) return;
+                    const range = document.createRange();
+                    range.selectNodeContents(value);
+                    const selection = window.getSelection();
+                    selection?.removeAllRanges();
+                    selection?.addRange(range);
+                    feedback.textContent = "직접 복사해 주세요";
+                }
+                clearTimeout(timer);
+                timer = setTimeout(() => { feedback.textContent = ""; }, 2500);
+            });
+        }
+        location("🧠", "장기기억저장소", status.storageRoot);
+        location("🪣", "쩜통", status.bucketPath);
+
+        const count = Number.isSafeInteger(status.jjumCount) && status.jjumCount >= 0 ?
+            status.jjumCount : status.jjums?.length;
+        const version = typeof status.launcherVersion === "string" && /^[\w.-]{1,64}$/.test(status.launcherVersion) ?
+            status.launcherVersion : "확인 불가";
+        const details = group(confirmed, "dl", "storage-facts");
+        details.setAttribute("aria-live", "polite");
+        function fact(label, value) {
+            const item = group(details, "div", "storage-fact");
+            group(item, "dt", "storage-fact-label", label);
+            group(item, "dd", "storage-fact-value", value);
+        }
+        fact("저장된 쩜", count === undefined ? "개수 미확인" : count.toLocaleString("ko-KR") + "개");
+        fact("연결 상태", !status.bucketPath ? "실행기 업데이트 필요" :
+            status.storageCreated === true ? "새 쩜통 생성 후 연결됨" :
+            status.storageCreated === false ? "기존 쩜통 연결됨" : "쩜통 연결됨");
+        fact("실행기 버전", version);
+    }
+
     function openModal(previous) {
         const app = document.getElementById("app");
         if (!app) return;
@@ -1075,7 +1178,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '          <option value="windows">Windows (x64)</option>',
             '          <option value="macos">macOS</option>',
             '        </select>',
-            '        <a class="btn" id="storageDownloadLink" role="link" tabindex="0" target="_blank" rel="noopener noreferrer" aria-disabled="true" aria-describedby="storageDownloadNotice">쩜통 다운로드</a>',
+            '        <a class="btn" id="storageDownloadLink" role="link" tabindex="0" target="_blank" rel="noopener noreferrer" aria-disabled="true" aria-describedby="storageDownloadNotice">설치 파일 다운로드</a>',
             '        </div>',
             '        <p class="form-hint" id="storageDownloadNotice" role="status"><img src="Resources/haema-design/crying-haema.png" width="32" height="32" alt=""><span id="storageDownloadReason"></span></p>',
             '        </div>',
@@ -1092,7 +1195,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '        </div>',
             '        <details id="storageInstalledOptions"><summary>이미 설치하셨나요?</summary>',
             '          <button class="btn" id="storageUseInstalled" type="button">설치된 쩜통 연결 확인</button>',
-            '          <button class="btn" id="storageUpdateGuide" type="button">새 버전 설치 안내</button>',
+            '          <button class="btn" id="storageUpdateGuide" type="button">새 폴더에 전체 설치</button>',
             '        </details>',
         ].join("\n");
         const body = !connected ? [
@@ -1100,7 +1203,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             downloadControls,
             '      </div>',
         ].join("\n") : [
-            '      <p class="form-hint" id="storageConfirmedPath" role="status"></p>',
+            '      <div id="storageConfirmedPath" role="group" aria-label="저장소 정보"></div>',
             '      <p id="storageContinueAction" hidden><button class="btn btn-create" id="storageNextApi" type="button">다음 · ② API 연결</button></p>',
             '      <p id="storageRetryAction" hidden><button class="btn" id="storageRetryStatus" type="button">연결 다시 확인</button></p>',
             '      <details id="storageManageOptions">',
@@ -1135,7 +1238,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
 
             '      </details>',
             '      <details id="storageDownloadOptions">',
-            '        <summary>새 버전 설치 안내</summary>',
+            '        <summary>새 폴더에 전체 설치</summary>',
             downloadControls,
             '      </details>',
         ].join("\n");
@@ -1269,17 +1372,15 @@ window.HAEMA_STORAGE_MODAL = (function () {
         state.showStatus = status => {
             const ready = status?.connected === true && !!consoleRef?.isStorageReady?.() && !!consoleRef.storageIdentity &&
                 status.storageRoot === consoleRef.storageIdentity.storageRoot && status.storageId === consoleRef.storageIdentity.storageId;
-            continueAction.hidden = !ready;
+            continueAction.hidden = !ready || !status.bucketPath;
             retryAction.hidden = !["reload-required", "unavailable"].includes(status?.state);
             overlay.querySelector("#storageRetryStatus").textContent = reloadRequired ? "쩜통 다시 불러오기" : "저장 폴더 연결 다시 확인";
             confirmed.hidden = !ready;
+            confirmed.replaceChildren();
             if (ready) {
-                const folder = status.storageRoot.trim().split(/[\\/]/).filter(Boolean).at(-1) || status.storageRoot;
-                confirmed.textContent = "저장 폴더 · " + folder;
-                confirmed.title = status.storageRoot;
+                renderStorageDetails(confirmed, status);
                 if (!state.draft) setInitialPath(status.storageRoot);
             } else {
-                confirmed.removeAttribute("title");
                 if (status?.connected === false && retryAction.hidden) options.open = true;
             }
             refreshFeedback();
@@ -1544,6 +1645,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
         renderConnectionFeedback,
         bindHeaderLauncher,
         refreshLauncherControls,
+        canStartAiFromWeb() { return !launcherControl(aiStartAction, launcherTarget()).disabled; },
         setConsole: setConsole,
         open: openModal,
         resumeOnboarding,

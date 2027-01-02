@@ -1,14 +1,20 @@
+// @editedBy SherrySherry 2027-01-02
+// @editedBy SherrySherry 2026-12-27
+// @editedBy YAONG1230 2026-12-27
+// @editedBy SherrySherry 2026-12-24
+// @editedBy SherrySherry 2026-12-21
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-16
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { createContext, runInContext, runInNewContext } from 'node:vm';
 
 import {
   detectDownloadPlatform,
   launcherHandles,
+  loadConsoleInstallers,
   loadDownloads,
   parseInstallerRelease,
   windowsLauncherHandles,
@@ -17,6 +23,297 @@ import {
 const release = { tag_name: 'console-installers', draft: false, prerelease: false, assets: [] };
 const unavailable = { state: 'unavailable', downloads: {} };
 const unpublished = { state: 'unpublished', downloads: {} };
+
+test('setup and paused prompts follow whether the toolbar can start AI', async () => {
+  const scripts = await Promise.all(['haema-console.js', 'haema-storage-modal.js'].map(
+    name => readFile(new URL('../web-console/' + name, import.meta.url), 'utf8')
+  ));
+  const state = { connection: 'connected', runtimeMode: 'setup-only', apiConfigured: true };
+  const messages = [];
+  const browser = createContext({
+    document: { querySelector: () => null },
+    HAEMA_STORAGE_DOWNLOADS: { launcherHandles, detectPlatform: () => 'windows' },
+    HAEMA_LOCAL_CONNECTION: { status: () => state },
+    HAEMA_API_KEY_MODAL: { confirmedProfile: () => ({}) },
+    HAEMA_DIALOG: { alert: message => messages.push(message) },
+  });
+  browser.window = browser;
+  for (const script of scripts) runInContext(script, browser);
+
+  const app = browser.HAEMA_CONSOLE;
+  const modal = browser.HAEMA_STORAGE_MODAL;
+  app.isStorageReady = () => true;
+  app.isApiKeyReady = () => false;
+  app.localConnectionState = state;
+  app.storageIdentity = { storageId: 'file:' + '1'.repeat(64) };
+  modal.setConsole(app);
+
+  assert.equal(modal.canStartAiFromWeb(), false);
+  const launcher = modal.renderHeaderLauncher();
+  assert.match(launcher, /id="header-launcher-ai-start"[^>]* disabled>/);
+  assert.match(launcher, /같은 설치 폴더의 연결 파일을 열어 주세요/);
+  await app.handleInputAreaClick();
+  assert.match(messages.at(-1), /실행기에서 대화 모드를 열어 주세요/);
+
+  app.storageIdentity.launcherId = 'file:' + '2'.repeat(64);
+  assert.equal(modal.canStartAiFromWeb(), true);
+  await app.handleInputAreaClick();
+  assert.match(messages.at(-1), /상단의 .*버튼을 누르고/);
+
+  state.runtimeMode = 'full';
+  state.aiPaused = true;
+  await app.handleInputAreaClick();
+  assert.match(messages.at(-1), /시작하기.*를 누르면/);
+
+  delete app.storageIdentity.launcherId;
+  assert.equal(modal.canStartAiFromWeb(), false);
+  await app.handleInputAreaClick();
+  assert.match(messages.at(-1), /실행기에서 AI 대화를 다시 시작해 주세요/);
+});
+
+test('earlier messages are read once, never submitted, and isolated by conversation and storage', async () => {
+  const browser = { setTimeout, clearTimeout };
+  for (const file of ['haema-incremental-client.js', 'haema-incremental-controller.js']) {
+    runInNewContext(await readFile(new URL('../web-console/' + file, import.meta.url), 'utf8'), { window: browser });
+  }
+  const scope = { ownerId: 'test', storageId: 'store', storageRoot: '/test' };
+  const history = [{ inputId: 'first', text: 'earlier', at: 10, saved: 1 }];
+  const session = { ...scope, conversationId: 'chat', sessionId: 'new', disposed: false, submittedCount: 0,
+    nextSequence: 1, analysisGeneration: 0, processGeneration: 0, submissions: [], turns: [], draft: null,
+    hostHandoff: 'policy_pending', retrievedIds: [], candidates: [], carryoverFragments: [],
+    recallScores: { status: 'uncomputed', values: null, generation: 0, inputId: null, revision: null } };
+  const response = (extra = {}) => Response.json({ success: true, session: { ...session, ...extra } });
+  const factory = request => browser.HAEMA_INCREMENTAL_CLIENT.create({ request, restoreHistory: true });
+  for (const extra of [{ storageId: 'another' }, { ownerId: 'another' }, { conversationId: 'another' },
+    { history: [...history, ...history] }, { history: [{ ...history[0], text: null }] }]) {
+    assert.equal((await factory(() => response(extra)).open(scope, 'chat')).ok, false);
+  }
+  const oldInput = { sessionId: 'old', inputId: 'first', sequence: 1, revision: 1, text: 'earlier', at: 10 };
+  for (const restart of [false, true]) {
+    const calls = [];
+    const client = factory((name, data) => {
+      calls.push([name, data.restoreHistory]);
+      if (data.sessionId === 'old') return Response.json({ code: 'SESSION_REQUIRED' }, { status: 409 });
+      return response(data.restoreHistory ? { history } : {});
+    });
+    let raw = restart ? JSON.stringify({ version: 1, scope, conversationId: 'chat', sessionId: 'old',
+      nextSequence: 3, draft: { ...oldInput, inputId: 'draft', sequence: 3, text: 'draft' }, reported: {},
+      entries: [{ input: oldInput, delivery: 'accepted' }, { delivery: 'queued',
+        input: { ...oldInput, inputId: 'pending', text: 'unsent', sequence: 2 } }] }) : null;
+    const seen = [];
+    const controller = browser.HAEMA_INCREMENTAL_CONTROLLER.create({ scope, conversationId: 'chat', client,
+      storage: { getItem: () => raw, setItem: (key, value) => { raw = value; } },
+      onHistory: archive => seen.push(archive.rows[0].text), onResult: () => seen.push('unexpected') });
+    try {
+      assert.equal((await controller.start()).ok, true);
+      await controller.refresh();
+      assert.deepEqual(seen, ['earlier']);
+      assert.ok(!raw.includes('earlier'));
+      assert.deepEqual(calls, [...(restart ? [['conversation.session.get', true]] : []),
+        ['conversation.session.create', true], ['conversation.session.get', undefined]]);
+      if (restart) {
+        assert.equal(controller.getState().entries[0].delivery, 'uncertain');
+        assert.equal(controller.getState().draft.text, 'draft');
+      }
+    } finally { controller.stop(); }
+  }
+});
+
+test('relationship thickness preserves raw values in both memory formats', async () => {
+  const source = await readFile(new URL('../web-console/haema-console.js', import.meta.url), 'utf8');
+  const app = runInNewContext(source + '\nHAEMA_CONSOLE;', {});
+  const labels = jjum => Array.from(app.displayRelations(jjum), row => app.seonDisplay(row.weight).label);
+  assert.deepEqual(labels({seons: [{weight: 1}, {weight: 0}, {}]}), ['두께 1', '두께 0', '두께 확인 전']);
+  assert.deepEqual(labels({schemaVersion: 5, seons: {
+    general: [{targetId: 'a', weight: 0.25}], parentChild: [{targetId: 'b', weight: 2}],
+    upperLower: [{targetId: 'c', receivedWeight: 8.5}],
+  }}), ['두께 0.25', '두께 2', '두께 8.5']);
+});
+
+test('an introduction review cannot refresh a different store or reload the foreground list twice', async () => {
+  const source = await readFile(new URL('../web-console/haema-console.js', import.meta.url), 'utf8');
+  const scope = { ownerId: 'test', storageRoot: '/one', storageId: 'one' };
+  let current = scope, reloads = 0, release, deadline;
+  const app = runInNewContext(source + '\nHAEMA_CONSOLE;', {
+    HAEMA_LOCAL_CONNECTION: { request: () => new Promise(resolve => { release = state => resolve(Response.json({state})); }) },
+    HAEMA_CONVERSATION_SESSION: { sameScope: (a, b) => a === b },
+    setTimeout: (fn, ms) => { assert.equal(ms, 30000); deadline = fn; }, clearTimeout() {},
+  });
+  Object.assign(app, {isStorageReady: () => true, getConversationScope: () => current,
+    loadLocalServerData: async () => { reloads++; }});
+  assert.equal(await app.refreshSelfReview(scope, true), 'skipped');
+  app.selfReviewSupported = true;
+  for (const state of ['reviewed', 'failed']) {
+    const result = app.refreshSelfReview(scope, true);
+    release(state);
+    assert.equal(await result, state);
+  }
+  const stale = app.refreshSelfReview(scope, true);
+  current = { ...scope, storageId: 'two' };
+  release('reviewed');
+  assert.equal(await stale, 'stale');
+  assert.equal(reloads, 0);
+  current = scope;
+  let finish;
+  const foreground = new Promise(resolve => { finish = resolve; });
+  const deferred = app.refreshSelfReview(scope, true, foreground);
+  deadline();
+  assert.equal(await deferred, 'pending');
+  release('reviewed');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reloads, 0);
+  app.statusText = '자기소개 검토 대기';
+  finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reloads, 1);
+  assert.equal(app.statusText, '자기소개 검토 완료');
+});
+
+test('solo mode separates confirmed writes, skipped candidates and sanitized failure details', async () => {
+  const source = await readFile(new URL('../web-console/haema-console.js', import.meta.url), 'utf8');
+  const app = runInNewContext(source + '\nHAEMA_CONSOLE;', {});
+  const result = payload => app.soloResult({ inputId: 'test' }, { processing: { result: payload } });
+  const saved = result({ receipts: [{ status: 'applied', jjumId: 'first' }], heldNames: 1 });
+  assert.match(saved.storageOutcome, /저장된 쩜 1개/);
+  assert.match(saved.storageOutcome, /1개 보류/);
+  assert.match(result({ receipts: [] }).storageOutcome, /저장된 쩜 0개/);
+  assert.match(result({}).storageOutcome, /미확인/);
+  assert.match(result({ receipts: [{ status: 'already-applied', jjumId: 'first' }] }).storageOutcome, /저장된 쩜 1개/);
+  assert.match(result({ receipts: [{status:'applied',jjumId:'test'}], failedSummaries: 1 }).storageOutcome, /저장된 쩜 1개 · 요약 실패 1건/);
+  assert.match(app.hostMemorySummary({status:'partial',storedCount:1,failedSummaries:1}), /요약 실패 1건/);
+  assert.equal(app.processingTimes({memoryMs:2345,replyMs:100,totalMs:2445,raw:'ignored'}), '쩜 처리 2.35초 · 답변 생성 0.10초 · 전체 2.44초');
+  assert.equal(app.processingTimes({memoryMs:-12,replyMs:'untrusted'}), '');
+  for (const [reason, label] of Object.entries({LOCAL_QUEUE_LIMIT:/이 컴퓨터/,RATE_LIMITED:/해마.ai 서버/,
+      UPSTREAM_RATE_LIMITED:/연결한 AI 서비스/,UPSTREAM_QUOTA_EXCEEDED:/소진/,LIMIT_UNCLASSIFIED:/미확인/})) {
+    assert.match(app.soloFailure({ status:'failed',reason }),label);
+  }
+  assert.match(app.soloFailure({ status: 'failed', reason: 'STORAGE' }), /저장/);
+  assert.equal(app.soloFailure({ status: 'failed', reason: 'unknown raw response' }), '');
+  assert.equal(app.soloFailure({ status: 'completed', reason: 'LIMIT' }), '');
+  assert.match(app.renderSoloGuide(saved), /자리표시자 \(가이드 전달용\)/);
+});
+
+test('saved API profiles stay inside the connected store, including duplicate IDs and delayed reads', async () => {
+  const source = await readFile(new URL('../web-console/haema-api-key-modal.js', import.meta.url), 'utf8');
+  const a = { ownerId: 'sample', storageRoot: '/first', storageId: 'one' };
+  const b = { ...a, storageRoot: '/second', storageId: 'two' };
+  const row = (name, scope, keyId = 'same') => ({
+    name, scope, keyId, provider: 'openai', model: 'test', requiresKey: false, metadataOnly: true,
+  });
+  const metadata = 'haema_api_profile_metadata_v1';
+  const storage = new Map([
+    [metadata, JSON.stringify([row('One', a), row('Two', b), row('Unknown'), row('Only first', a, 'unique')])],
+    ['haema_api_keys', JSON.stringify([row('Legacy first', a, 'old'), row('Legacy unknown', undefined, 'orphan')])],
+  ]);
+  const modal = runInNewContext(source + '\nHAEMA_API_KEY_MODAL;', {
+    URL, document: { readyState: 'complete', getElementById: () => null, querySelectorAll: () => [] },
+    localStorage: { getItem: id => storage.get(id), setItem: (id, value) => storage.set(id, value) },
+  });
+  let scope = a;
+  const app = { isStorageReady: () => !!scope, getConversationScope: () => scope };
+  modal.setConsole(app);
+  const names = async () => Array.from(await modal.getSavedKeys(), item => item.name).sort();
+  assert.deepEqual(await names(), ['Legacy first', 'One', 'Only first']);
+  const pending = names();
+  scope = b;
+  assert.deepEqual(await pending, []);
+  assert.deepEqual(await names(), ['Two']);
+  assert.equal(await modal.deleteKey('unique'), false);
+  assert.equal(await modal.deleteKey('same'), true);
+  assert.deepEqual(await names(), []);
+  for (scope of [null, { ...a, storageRoot: '/new' }, { ...a, storageId: 'new' }, { ...a, ownerId: 'new' }]) {
+    assert.deepEqual(await names(), []);
+  }
+  scope = a;
+  assert.deepEqual(await names(), ['Legacy first', 'One', 'Only first']);
+  assert.ok(JSON.parse(storage.get(metadata)).some(item => item.name === 'Unknown'));
+});
+
+test('selecting a saved profile uses its local reference and keeps the credential out of the form', async () => {
+  const source = await readFile(new URL('../web-console/haema-api-key-modal.js', import.meta.url), 'utf8');
+  const storage = new Map();
+  const scope = { ownerId: 'owner', storageRoot: '/test', storageId: 'local' };
+  const masks = { first: 'abcd****wxyz', second: 'sk-proj-••...Js4A' };
+  const rows = Object.entries(masks).map(([keyId, maskedKey]) => ({ keyId, provider: 'openai', model: 'demo', baseUrl: '', maskedKey }));
+  const inputs = { modalApiKey: { value: '' }, modalApiKeyHint: {}, modalApiBaseUrl: { value: '' } };
+  const writes = [];
+  let active = 'first';
+  const document = { readyState: 'complete', getElementById: id => inputs[id], querySelectorAll: () => [] };
+  const modal = runInNewContext(source + '\nHAEMA_API_KEY_MODAL;', {
+    URL, document, AbortController, setTimeout, clearTimeout,
+    localStorage: { getItem: id => storage.get(id), setItem: (id, value) => storage.set(id, value) },
+    HAEMA_LOCAL_CONNECTION: {
+      status: () => ({ connection: 'connected', runtimeMode: 'full' }),
+      request: async (operation, input) => {
+        writes.push([operation, input]);
+        active = input.profileId;
+        return Response.json({ success: true });
+      },
+    },
+  });
+  const app = {
+    apiConfigured: true, isStorageReady: () => true, getConversationScope: () => scope,
+    refreshApiStatus() {
+      this.apiProfileStore = modal.readProfileStore({ activeProfileId: active, savedProfiles: rows }, scope);
+      return this.confirmedApiProfile = { scope, profileId: active, provider: 'openai', model: 'demo', baseURL: '', maskedKey: masks[active] };
+    },
+    render() {
+      modal.renderApiKeyModalContent(this.modalData);
+      inputs.modalApiProvider = { value: this.modalData.provider };
+      modal.refreshKeyHint();
+    },
+  };
+  modal.setConsole(app);
+  app.refreshApiStatus();
+  assert.equal(modal.displayMaskedKey('sk-proj-synthetic-raw-value'), undefined);
+  assert.equal(modal.displayMaskedKey('abcd••••••...Js4A'), undefined);
+  assert.equal(modal.displayMaskedKey('••••••'), '••');
+  assert.equal(modal.displayMaskedKey('••'), '••');
+  assert.equal(modal.displayMaskedKey('sk-proj-••...Js4A'), masks.second);
+  assert.equal(modal.displayMaskedKey('sk-proj-••••••...Js4A'), masks.second);
+  assert.equal(modal.displayMaskedKey('abcd****wxyz'), masks.first);
+  assert.equal(await modal.startEditingKey('first'), true);
+  assert.equal(inputs.modalApiKey.placeholder, '••...wxyz');
+  app.confirmedApiProfile.maskedKey = 'sk-p****Js4A';
+  modal.refreshKeyHint();
+  assert.equal(inputs.modalApiKey.placeholder, 'sk-••...Js4A');
+  app.confirmedApiProfile.maskedKey = '****';
+  modal.refreshKeyHint();
+  assert.equal(inputs.modalApiKey.placeholder, '••');
+  app.refreshApiStatus();
+  assert.equal(await modal.startEditingKey('second'), true);
+  assert.equal(inputs.modalApiKey.placeholder, masks.second);
+  assert.equal(inputs.modalApiKey.value, '');
+  assert.equal(writes.length, 0);
+  inputs.modalApiBaseUrl.value = 'https://another.invalid/v1';
+  modal.refreshKeyHint();
+  assert.equal(inputs.modalApiKey.placeholder, 'API 키 입력');
+  inputs.modalApiBaseUrl.value = '';
+  assert.equal(await modal.switchToKey('second'), true);
+  assert.deepEqual(JSON.parse(JSON.stringify(writes)), [['settings.save', {
+    provider: 'openai', model: 'demo', baseUrl: '', savedKeyStorageId: scope.storageId, profileId: 'second',
+  }]]);
+  assert.doesNotMatch(modal.renderApiKeyModalContent({ apiKey: 'synthetic-value' }), /synthetic-value/);
+  assert.doesNotMatch(JSON.stringify([...storage]), /abcd|wxyz|Js4A|••|\*\*\*\*/);
+});
+
+test('the console offers one restricted full installer per desktop platform', () => {
+  const { state, downloads } = loadConsoleInstallers();
+  assert.equal(state, 'available');
+  assert.deepEqual(Object.keys(downloads).sort(), ['macos', 'windows']);
+  assert.notEqual(downloads.windows.url, downloads.macos.url);
+  for (const [os, name, extension] of [['windows', 'windows-x64', 'cmd'], ['macos', 'macos', 'command']]) {
+    const asset = downloads[os];
+    assert.equal(asset.restricted, true);
+    assert.ok(asset.fileName.startsWith('haema-ai-' + name + '-'));
+    assert.match(asset.fileName, /-\d{8}-[0-9a-f]+\.zip$/);
+    assert.doesNotMatch(asset.fileName, /update|patch/i);
+    assert.match(asset.sha256, /^[a-f0-9]{64}$/);
+    assert.match(asset.url, /^https:\/\/drive\.google\.com\/uc\?export=download&id=[\w-]+$/);
+    assert.equal(asset.registrationFile, '🪣쩜통🪣_연결🖇️.' + extension);
+    assert.ok(asset.readyMessage);
+  }
+});
 
 test('an unreachable or malformed release never produces a download link', async () => {
   const responses = [
@@ -41,12 +338,12 @@ test('only the published release and independently listed assets can provide dow
 
 const officialAssets = [
   {
-    name: 'haema-ai-windows-x64-20261220.zip',
-    digest: 'sha256:e16afffe4cdd1eb39dc9a383d87f775db5ee4cf2f46fa6458d87783a12ae8a72',
+    name: 'haema-ai-windows-x64-20261227-1138.zip',
+    digest: 'sha256:959a38763aded246b04f7ed181b811aad95d762cb62578726bb02bdd8c6661b0',
   },
   {
-    name: 'haema-ai-macos-20261220.zip',
-    digest: 'sha256:8d17676669bf97f700d3edfa444e2c242f0af606eec54186e5a5e07065a1ee03',
+    name: 'haema-ai-macos-20261227-1138.zip',
+    digest: 'sha256:637dfe15868b1208e733f672d09d687ab0aeeeda9d2784cfb151053f1dfa4aef',
   },
 ].map(asset => ({
   ...asset, state: 'uploaded', size: 1234,
@@ -228,7 +525,10 @@ test('a stale store check cannot hide a verified connection or reveal a local pa
   const late = Promise.withResolvers();
   bridge.request = () => late.promise;
   const pending = modal.autoConnect();
-  bridge.request = async () => Response.json({ connected: true, storageId: 'sample', storageRoot: 'private-folder', jjums: [] });
+  bridge.request = async () => Response.json({
+    connected: true, storageId: 'sample', storageRoot: '/fixture/private-folder',
+    bucketPath: '/fixture/private-folder/bucket', jjumCount: 0, jjums: [],
+  });
   await modal.autoConnect();
   late.resolve(Response.json({ connected: false }));
   assert.equal((await pending).stale, true);
@@ -236,4 +536,192 @@ test('a stale store check cannot hide a verified connection or reveal a local pa
   assert.doesNotMatch(detail.textContent, /private-folder/);
   assert.deepEqual(update({ recovering: true }), ['checking', '쩜통 다시 연결 중']);
   assert.deepEqual(update({ recovering: false, connection: 'disconnected', firstFailure: { stage: 'resume' } }), ['error', '웹콘솔 연결 실패']);
+});
+
+async function hostFixture(t, store = new Map(), friendTurns = false) {
+  const source = await readFile(new URL('../web-console/haema-test-host.js', import.meta.url), 'utf8');
+  const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  const calls = [], turns = [], scope = { storageId: 'fixture', ownerId: 'demo' };
+  const ok = value => Response.json({ success: true, ...value });
+  let host, revision = 1;
+  const context = {
+    crypto, Response, AbortSignal, setTimeout, clearTimeout, window: {}, localStorage: storage, sessionStorage: storage,
+    HAEMA_CONVERSATION_SESSION: { sameScope: (a, b) => a.storageId === b.storageId && a.ownerId === b.ownerId },
+    HAEMA_API_KEY_MODAL: {
+      beginReplyCheck() { revision++; },
+      captureAiConnection: () => ({ revision, profile: { provider: 'fixture', model: 'sample' } })
+    },
+    HAEMA_LOCAL_CONNECTION: {
+      status: () => ({ connection: 'connected', aiReady: true }),
+      request(operation, input) {
+        if (operation === 'host.list') return ok({ defaultMode: 'haema-only', hosts: host.hosts,
+          modes: [{id:'haema-only',name:'local',hostReply:false},{id:'host',name:'chat',hostReply:true}] });
+        if (operation === 'host.status') return ok({ ...input, ready: true, friendTurns });
+        if (operation === 'host.conversation.get') return ok({ ...input, turns });
+        assert.equal(operation, 'host.conversation.send');
+        return new Promise(resolve => {
+          calls.push({ input, finish(state = 'complete') {
+            turns.push({turnId: input.turnId, text: input.text, state, reply: {text: 'ok'}});
+            resolve(ok({ ...input, turns }));
+          } });
+        });
+      }
+    }
+  };
+  runInNewContext(source, context);
+  host = context.window.HAEMA_TEST_HOST;
+  t.after(() => host.reset());
+  await new Promise(resolve => host.activate(scope, 'friend', () => {
+    if (host.state.ready && !host.state.loading) resolve();
+  }));
+  return { host, calls, store, scope, changeProfile: () => revision++, send(text) { host.setDraft(text); return host.send(text); } };
+}
+
+test('switching to solo flushes submitted friend inputs once and keeps the draft separate', async t => {
+  const { host, calls, scope, send } = await hostFixture(t, new Map(), true);
+  const friend = host.state;
+  await send('하나');
+  await send('둘');
+  host.setDraft('초안');
+  assert.equal(calls.length, 0);
+  host.leaveForSolo(scope);
+  assert.notEqual(host.state, friend);
+  assert.deepEqual(calls.map(c => c.input.text), ['하나\n둘']);
+  calls[0].finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(friend.pending, null);
+  assert.equal(friend.draft, '초안');
+  assert.equal(friend.queue.length, 0);
+  assert.equal(friend.records.length, 1);
+  assert.equal(calls.length, 1);
+});
+
+test('leaving a friend conversation for another store never submits its queue', async t => {
+  const { host, calls, scope, send } = await hostFixture(t, new Map(), true);
+  const friend = host.state;
+  await send('하나');
+  host.leaveForSolo({ ...scope, storageId: 'other' });
+  assert.equal(calls.length, 0);
+  assert.equal(friend.queuePaused, true);
+  assert.equal(friend.queue[0].text, '하나');
+});
+
+test('host turns wait in order while a new draft stays editable', async t => {
+  const { host, calls, send } = await hostFixture(t);
+  const first = send('하나');
+  await send('둘');
+  await send('셋');
+  host.setDraft('다음 글');
+  assert.equal(calls.length, 1);
+  calls[0].finish();
+  await first;
+  assert.equal(calls[1].input.text, '둘');
+  calls[1].finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls[2].input.text, '셋');
+  calls[2].finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(new Set(calls.map(x => x.input.turnId)).size, 3);
+  assert.equal(host.state.queue.length, 0);
+  assert.equal(host.state.draft, '다음 글');
+  assert.equal(host.state.sending, false);
+});
+
+test('a failed reply holds the queue across reload until explicit resume', async t => {
+  const f = await hostFixture(t);
+  const first = f.send('하나');
+  await f.send('둘');
+  f.host.setDraft('수정 중');
+  const id = f.host.state.queue[0].turnId;
+  f.calls[0].finish('failed');
+  await first;
+  assert.equal(f.calls.length, 1);
+  f.host.reset();
+  const restored = await hostFixture(t, f.store);
+  assert.equal(restored.calls.length, 0);
+  assert.equal(restored.host.state.queuePaused, true);
+  const done = restored.host.resumeQueue();
+  assert.equal(restored.calls[0].input.turnId, id);
+  restored.calls[0].finish();
+  await done;
+  assert.equal(restored.host.state.draft, '수정 중');
+});
+
+test('a settings change never automatically forwards queued text to another profile', async t => {
+  const f = await hostFixture(t);
+  const first = f.send('하나');
+  await f.send('둘');
+  f.changeProfile();
+  f.calls[0].finish();
+  await first;
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.host.state.queuePaused, true);
+  assert.equal(f.host.state.queue[0].text, '둘');
+});
+
+test('a friend reads a burst once and leaves an unsent draft out', async t => {
+  const f = await hostFixture(t, new Map(), true);
+  const lines = ['오늘', '비가 와서', '집에 있었어.\n따뜻해.'];
+  for (const line of lines) await f.send(line);
+  f.host.setDraft('아직 쓰는 중');
+  assert.equal(f.calls.length, 0);
+  const sending = f.host.resumeQueue();
+  assert.equal(f.calls.length, 1);
+  const { turnId, text } = f.calls[0].input;
+  assert.equal(text, lines.join('\n'));
+  assert.deepEqual([...f.host.fragments(turnId, text)], lines);
+  f.calls[0].finish();
+  await sending;
+  assert.equal(f.host.state.draft, '아직 쓰는 중');
+  assert.equal(f.host.state.queue.length, 0);
+});
+
+test('a failed friend turn is not replayed when resuming three later fragments', async t => {
+  const f = await hostFixture(t, new Map(), true);
+  await f.send('처음');
+  const first = f.host.resumeQueue();
+  for (const text of ['하나', '둘', '셋']) await f.send(text);
+  f.host.setDraft('초안');
+  f.calls[0].finish('failed');
+  await first;
+  assert.equal(f.host.state.queuePaused, true);
+  assert.equal(f.calls.length, 1);
+  f.host.reset();
+  const next = await hostFixture(t, f.store, true);
+  assert.equal(next.host.state.queuePaused, true);
+  assert.equal(next.calls.length, 0);
+  const resumed = next.host.resumeQueue();
+  assert.equal(next.calls[0].input.text, '하나\n둘\n셋');
+  next.calls[0].finish();
+  await resumed;
+  assert.equal(next.host.state.draft, '초안');
+});
+
+test('a standalone draft accepts a short wait marker and isolates stale assessments', async () => {
+  const context = { window: {} };
+  runInNewContext(await readFile(new URL('../web-console/haema-incremental-client.js', import.meta.url), 'utf8'), context);
+  const scope = {ownerId:'owner', storageId:'store', storageRoot:'sample'};
+  const session = { ...scope, conversationId:'example', sessionId:'local', disposed:false, submittedCount:0,
+    nextSequence:1, analysisGeneration:1, processGeneration:0, turns:[], submissions:[], draft:null,
+    candidates:[], retrievedIds:[], carryoverFragments:[], hostHandoff:'policy_pending',
+    recallScores:{status:'uncomputed',generation:1,inputId:null,revision:null,values:null},
+    responseReadiness:{status:'wait',provisional:true,executeHost:false} };
+  const client = context.window.HAEMA_INCREMENTAL_CLIENT.create({
+    request: async () => Response.json({success:true,session})
+  });
+  const read = () => client.read(scope, 'example', 'local');
+  assert.equal((await read()).ok, true);
+  session.responseReadiness.executeHost = true;
+  assert.equal((await read()).ok, false);
+  session.responseReadiness = {status:'ready',provisional:true,executeHost:false};
+  assert.equal((await read()).ok, false);
+  Object.assign(session.responseReadiness, {source:'content_heuristic',reasons:[],
+    basis:{sessionId:'local',processGeneration:0,analysisGeneration:0,inputIds:[]}});
+  const late = await read();
+  assert.equal(late.ok, true);
+  assert.equal(late.session.responseReadiness, undefined);
+  session.responseReadiness.basis.analysisGeneration = 2;
+  assert.equal((await read()).ok, false);
+  session.storageId = 'different';
+  assert.equal((await read()).code, 'INCREMENTAL_SCOPE_MISMATCH');
 });

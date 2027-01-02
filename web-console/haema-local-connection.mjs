@@ -1,11 +1,14 @@
+// @editedBy SherrySherry 2027-01-02
+// @editedBy SherrySherry 2026-12-27
+// @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-03
 // @editedBy SherrySherry 2026-11-30
 // @editedBy YAONG1230 2026-11-30
 // @editedBy SherrySherry 2026-11-24
 // @editedBy SherrySherry 2026-11-19
-import { consumeConnectionFragment, createLocalConnectionClient, createRememberedKey, LocalConnectionError } from './local-connection-client.mjs?v=20261203-connection-edition';
-import { createRememberedConnectionStore } from './remembered-connection-store.mjs?v=20261203-connection-edition';
+import { consumeConnectionFragment, createLocalConnectionClient, createRememberedKey, LocalConnectionError } from './local-connection-client.mjs?v=20261224-recovery';
+import { createRememberedConnectionStore } from './remembered-connection-store.mjs?v=20261224-recovery';
 
 const connectionFailures = new Set(['CONNECTION_REQUIRED', 'CONNECTION_EXPIRED', 'CONNECTION_CLOSED', 'CONNECTION_REJECTED',
   'CONNECTION_UNAVAILABLE', 'CONNECTION_TRANSPORT_UNAVAILABLE', 'INVALID_CONNECTION_RESPONSE']);
@@ -31,29 +34,34 @@ export function createConsoleConnection(options = {}) {
   const history = options.history ?? globalThis.history;
   const permissions = options.permissions ?? globalThis.navigator?.permissions;
   const document = options.document ?? globalThis.document;
+  const window = options.window ?? document?.defaultView;
+  const activeWindow = 5 * 60_000;
+  let lastActivity = -Infinity;
   const clientFactory = options.clientFactory ?? createLocalConnectionClient;
   const keyFactory = options.createRememberedKey ?? createRememberedKey;
   const now = options.now ?? options.clientOptions?.now ?? Date.now;
   const setTimer = options.setTimeout ?? globalThis.setTimeout, clearTimer = options.clearTimeout ?? globalThis.clearTimeout;
   const listeners = new Set(), calendarNavigations = new Set(), clients = new Set(), diagnosticEntries = [];
+  const progressListeners = new Set();
   let client = null, descriptor = null, generation = 0, starting = null, recovering = null, streamController = null;
   let pendingEnvelope = null, binding = null, failureError = null, permissionChecked = false, storeLoaded = false;
   let store, storeQueue = Promise.resolve(), renewalTimer = null, sessionExpiresAt = null, deferRenewalUntil = 0;
   let enrollmentGrant = null, storeObservation = null, blocked = false, closed = false, settingsRevision = 0;
   let settingsWrites = 0, preparedProfile = null, announcedProfile = null, preparedRevision = -1;
   let resumeSettingsEvent = null;
-  let preparation = 'unknown', needsSettingsRead = false;
+  let preparation = 'unknown', preparationIssue = '', needsSettingsRead = false;
   let state = Object.freeze({ connectionOnly: false, connection: 'disconnected', events: 'idle', permission: 'unknown', runtimeMode: 'unknown',
-    apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, rolePreparation: 'unknown', settingsUpdating: false, noticeCode: 'CONNECTION_REQUIRED', firstFailure: null, eventFailure: null,
+    apiConfigured: false, aiPaused: false, aiPauseSupported: false, aiReady: false, rolePreparation: 'unknown', preparationIssue: '', settingsUpdating: false, noticeCode: 'CONNECTION_REQUIRED', firstFailure: null, eventFailure: null,
     remembered: false, rememberNoticeCode: '', recovering: false });
 
   function publish(next) {
     const current = { ...state, ...next };
     const connected = !closed && current.connection === 'connected' && !current.recovering;
     const settingsUpdating = connected && (settingsWrites > 0 || needsSettingsRead);
-    const rolePreparation = connected && !settingsUpdating && current.aiReady && current.runtimeMode === 'full' &&
-      current.apiConfigured && !current.aiPaused ? preparation : 'unknown';
-    next = { ...next, rolePreparation, settingsUpdating };
+    const showPreparation = connected && !settingsUpdating && current.apiConfigured && !current.aiPaused;
+    const rolePreparation = showPreparation && (preparation !== 'ready' || current.aiReady && current.runtimeMode === 'full')
+      ? preparation : 'unknown';
+    next = { ...next, rolePreparation, preparationIssue: rolePreparation === 'failed' ? preparationIssue : '', settingsUpdating };
     if (Object.keys(next).every(key => Object.is(next[key], state[key]))) return state;
     state = Object.freeze({ ...state, ...next });
     for (const listener of [...listeners]) { try { listener(state); } catch { /* A view cannot interrupt cleanup. */ } }
@@ -82,7 +90,7 @@ export function createConsoleConnection(options = {}) {
     settingsWrites = 0; preparedProfile = null; announcedProfile = null;
     streamController?.abort(); streamController = null;
     client?.close(); clients.delete(client); client = null; descriptor = null; sessionExpiresAt = null;
-    deferRenewalUntil = 0; calendarNavigations.clear();
+    deferRenewalUntil = 0; lastActivity = -Infinity; calendarNavigations.clear();
   }
   function unavailable(error, stage, { setup = false } = {}) {
     preparedProfile = null; announcedProfile = null;
@@ -168,6 +176,7 @@ export function createConsoleConnection(options = {}) {
   function applySettings(value) {
     preparedProfile = null;
     preparation = 'unknown';
+    preparationIssue = '';
     if (!settingsWrites) needsSettingsRead = false;
     if (!value || typeof value.configured !== 'boolean' ||
         (value.mode !== undefined && !['setup-only', 'full'].includes(value.mode)) ||
@@ -182,13 +191,15 @@ export function createConsoleConnection(options = {}) {
     const aiReady = value.aiPaused !== true && !setupOnly && apiConfigured && value.configured && value.aiReady !== false;
     const runtimeMode = setupOnly ? 'setup-only' : 'full';
     if (!settingsWrites) {
-      if (value.rolePreparation === 'ready' && value.mode === 'full' && value.providerConfigured === true && value.aiPaused === false && aiReady) {
+      if (value.memoryRulesReady === true && value.rolePreparation === 'ready' && value.mode === 'full' && value.providerConfigured === true && value.aiPaused === false && aiReady) {
         preparedProfile = JSON.stringify([value.provider, value.model, value.baseUrl].map(item => typeof item === 'string' ? item : ''));
         preparedRevision = settingsRevision;
         preparation = 'ready';
       } else {
         announcedProfile = null;
         if (value.rolePreparation === 'pending' || value.rolePreparation === 'failed') preparation = value.rolePreparation;
+        if (preparation === 'failed' && ['authentication', 'permission', 'timeout', 'busy', 'invalid', 'local', 'unavailable'].includes(value.preparationIssue))
+          preparationIssue = value.preparationIssue;
       }
     }
     publish({ connectionOnly: value.connectionOnly === true, runtimeMode, apiConfigured, aiReady, aiPaused: value.aiPaused === true, aiPauseSupported: typeof value.aiPaused === 'boolean', noticeCode: value.aiPaused === true ? 'AI_PAUSED' : settingsNotice(runtimeMode, apiConfigured, aiReady) });
@@ -227,18 +238,60 @@ export function createConsoleConnection(options = {}) {
   function expiry() {
     const value = client?.status?.();
     if (Number.isSafeInteger(value?.expiresAt)) sessionExpiresAt = value.expiresAt;
-    return { expiresAt: sessionExpiresAt, state: value?.state };
+    return { expiresAt: sessionExpiresAt, state: value?.state, renewable: value?.renewable === true };
   }
   function needsRecovery() {
     const value = expiry();
     return value.state === 'disconnected' || value.state === 'closed'
       || Number.isSafeInteger(value.expiresAt) && value.expiresAt <= now() + 60_000 && now() >= deferRenewalUntil;
   }
+  function renewActive() {
+    if (recovering) return recovering;
+    if (closed || blocked || binding || !client || state.connection !== 'connected') return;
+    const value = expiry();
+    if (!Number.isSafeInteger(value.expiresAt)) return;
+    const left = value.expiresAt - now();
+    if (left <= 0) {
+      unavailable(new LocalConnectionError('CONNECTION_EXPIRED', null, 'operation'));
+      return;
+    }
+    if (!value.renewable || left > activeWindow || document?.visibilityState !== 'visible' ||
+        now() < lastActivity || now() - lastActivity > activeWindow) return;
+    const selected = client, activeGeneration = generation;
+    stopTimer();
+    // Keep the current input enabled while requests wait for this single token rotation.
+    return reservedFlight('recover', {}, async () => {
+      try {
+        if (generation !== activeGeneration || client !== selected || closed) return state;
+        const result = await selected.renew();
+        if (generation !== activeGeneration || client !== selected || closed) return state;
+        sessionExpiresAt = result.expiresAt;
+        publish({ recovering: false });
+        scheduleRenewal();
+        if (state.events === 'disconnected') watchEvents(selected, activeGeneration);
+      } catch (error) {
+        if (generation === activeGeneration && client === selected && !closed) {
+          diagnostic('resume', error?.status);
+          unavailable(new LocalConnectionError('CONNECTION_EXPIRED', null, 'resume'));
+        }
+      }
+      return state;
+    });
+  }
   function scheduleRenewal() {
     stopTimer();
-    if (!binding || blocked || closed || !client || state.connection !== 'connected') return;
-    const expiresAt = expiry().expiresAt;
+    if (blocked || closed || !client || state.connection !== 'connected') return;
+    const { expiresAt, renewable } = expiry();
     if (!Number.isSafeInteger(expiresAt)) return;
+    if (!binding) {
+      const due = renewable && expiresAt - now() > activeWindow ? expiresAt - activeWindow : expiresAt;
+      renewalTimer = setTimer(() => {
+        renewalTimer = null;
+        if (!renewActive()) scheduleRenewal();
+      }, Math.max(1, due - now()));
+      renewalTimer?.unref?.();
+      return;
+    }
     const due = deferRenewalUntil > now() ? deferRenewalUntil : expiresAt - 60_000;
     renewalTimer = setTimer(() => { renewalTimer = null; void recover('timer'); }, Math.max(1_000, due - now()));
     renewalTimer?.unref?.();
@@ -287,6 +340,20 @@ export function createConsoleConnection(options = {}) {
           publish({ events: 'connected' });
           let value;
           try { value = JSON.parse(event.data); } catch { continue; }
+          if (value?.event?.type === 'memory.progress' && value.status === 'streaming' && Number.isFinite(value.timestamp)) {
+            // Progress belongs to the live view only, never to connection state or diagnostics.
+            const progress = value.event;
+            if (['friend', 'haema-only'].includes(progress.hostId) &&
+                typeof progress.runId === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(progress.runId) &&
+                ['extracting', 'checking', 'saving', 'complete', 'failed'].includes(progress.stage) &&
+                Array.isArray(progress.names) && [progress.names, progress.saved, progress.held].every(list => list === undefined ||
+                  Array.isArray(list) && list.every(name => typeof name === 'string' && name.trim() && !/[\r\n\u0000]/u.test(name)))) {
+              for (const listener of progressListeners) {
+                try { listener(progress, value.timestamp); } catch { /* Keep the event stream available. */ }
+              }
+            }
+            continue;
+          }
           if (value?.status === 'streaming' && Number.isFinite(value.timestamp)) continue;
           if (value?.status === 'settings-changed' && Object.keys(value).length === 1) {
             if (!firstSettingsEvent || preparedProfile === null) {
@@ -442,6 +509,10 @@ export function createConsoleConnection(options = {}) {
     current();
     if (starting) { await starting; current(); }
     if (recovering) { await recovering; current(); }
+    if (!binding) {
+      const renewal = renewActive();
+      if (renewal) { await renewal; current(); }
+    }
     if (client && state.connection === 'connected' && needsRecovery()) {
       if (binding && !blocked) { await recover('preflight'); current(); }
       else if (sessionExpiresAt !== null && sessionExpiresAt <= now()) unavailable(new LocalConnectionError('CONNECTION_EXPIRED', null, 'operation'));
@@ -454,7 +525,7 @@ export function createConsoleConnection(options = {}) {
     }
     const stage = operation === 'settings.status' ? 'settings-status' : 'operation';
     const readRevision = operation === 'settings.status' ? ++settingsRevision : null;
-    const changesSettings = operation === 'settings.save' || operation === 'settings.clear' || operation === 'settings.ai-state';
+    const changesSettings = operation === 'settings.save' || operation === 'settings.clear' || operation === 'settings.disconnect' || operation === 'settings.ai-state';
     if (changesSettings) {
       settingsRevision++; settingsWrites++; preparedProfile = null;
       preparation = 'unknown'; needsSettingsRead = true; publish({});
@@ -614,7 +685,15 @@ export function createConsoleConnection(options = {}) {
     if (selected.code === 'CONNECTION_SETUP_REQUIRED' || terminalFailures.has(selected.code)) return '쩜통 버튼에서 이 컴퓨터에 맞는 설치·연결 안내를 확인해 주세요. 이미 설치했다면 압축을 푼 폴더에서 쩜통 연결 파일을 다시 열어 주세요.';
     if (selected.code === 'CONNECTION_PERMISSION_DENIED') return 'Chrome 주소창의 사이트 설정에서 로컬 네트워크 접근을 허용한 뒤 연결 버튼을 눌러 주세요.';
     if (selected.code === 'CONNECTION_PERMISSION_REQUIRED') return '연결 버튼을 눌러 주세요. Chrome이 로컬 네트워크 접근을 물으면 허용해 주세요.';
-    if (selected.code === 'CONNECTION_EXPIRED') return '내 컴퓨터 연결의 인증 시간이 끝났어요. 연결 버튼을 눌러 다시 연결해 주세요.';
+    const reopen = '같은 폴더의 쩜통 연결 파일을 다시 실행한 뒤 새로 열린 탭에서 이어가세요.';
+    if (!binding && !pendingEnvelope && client && !closed && !blocked &&
+        ['disconnected', 'setup-required'].includes(state.connection) &&
+        selected.code === 'CONNECTION_UNAVAILABLE' && selected.status === null) {
+      return '해마.ai 실행기에 연결할 수 없어요. 실행 창을 닫았다면 ' + reopen;
+    }
+    if (selected.code === 'CONNECTION_EXPIRED') return binding
+      ? '내 컴퓨터 연결의 인증 시간이 끝났어요. 연결 버튼을 눌러 다시 연결해 주세요.'
+      : '이 탭의 인증 시간이 끝났어요. 실행기가 켜져 있다면 종료해 주세요. ' + reopen;
     const phase = phases[selected.stage];
     if (!phase) return null;
     const http = selected.status === null ? '' : `(HTTP ${selected.status})`;
@@ -623,10 +702,20 @@ export function createConsoleConnection(options = {}) {
   const onVisibility = () => {
     if (closed || document?.visibilityState !== 'visible') return;
     if (state.connection === 'setup-required' && !blocked && !binding) void start();
+    else if (state.connection === 'connected' && !binding) void renewActive();
     else if (state.connection === 'connected' && binding && needsRecovery()) void recover('visibility');
     else if (state.connection === 'disconnected' && binding && !blocked) void recover('visibility');
   };
+  const onActivity = event => {
+    if (!event.isTrusted || closed || binding || state.connection !== 'connected' || document?.visibilityState !== 'visible') return;
+    lastActivity = now();
+    if (sessionExpiresAt !== null && sessionExpiresAt - lastActivity <= activeWindow) void renewActive();
+  };
   document?.addEventListener?.('visibilitychange', onVisibility);
+  document?.addEventListener?.('resume', onVisibility);
+  window?.addEventListener?.('pageshow', onVisibility);
+  window?.addEventListener?.('focus', onVisibility);
+  for (const type of ['pointerdown', 'keydown']) document?.addEventListener?.(type, onActivity, true);
   function canResetRememberedConnection() {
     return Boolean(binding || storeObservation) &&
       (terminalFailures.has(state.firstFailure?.code) || terminalFailures.has(state.rememberNoticeCode));
@@ -635,14 +724,25 @@ export function createConsoleConnection(options = {}) {
     acceptsLocalNavigation: value => calendarNavigations.has(value) && isCurrentRuntimeUrl(value),
     status: () => state,
     diagnostics: () => Object.freeze(diagnosticEntries.slice()),
+    subscribeMemoryProgress(listener) {
+      if (typeof listener !== 'function') throw new TypeError('A progress listener is required.');
+      if (!closed) progressListeners.add(listener);
+      return () => progressListeners.delete(listener);
+    },
     subscribe(listener) {
       if (typeof listener !== 'function') throw new TypeError('A connection listener is required.');
       listeners.add(listener); listener(state); return () => listeners.delete(listener);
     },
     close() {
       if (closed) return;
-      closed = true; document?.removeEventListener?.('visibilitychange', onVisibility); stopCurrent();
+      closed = true; document?.removeEventListener?.('visibilitychange', onVisibility);
+      document?.removeEventListener?.('resume', onVisibility);
+      window?.removeEventListener?.('pageshow', onVisibility);
+      window?.removeEventListener?.('focus', onVisibility);
+      for (const type of ['pointerdown', 'keydown']) document?.removeEventListener?.(type, onActivity, true);
+      stopCurrent();
       for (const selected of clients) selected.close(); clients.clear();
+      progressListeners.clear();
       publish({ connection: 'disconnected', events: 'idle', recovering: false, noticeCode: 'CONNECTION_CLOSED' });
     },
   });

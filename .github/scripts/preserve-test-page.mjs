@@ -1,3 +1,5 @@
+// @editedBy SherrySherry 2027-01-02
+// @editedBy SherrySherry 2026-12-21
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-14
@@ -18,53 +20,40 @@ if (commit !== publishedCommit) throw new Error('Review the new test release bef
 
 const builder = await import(pathToFileURL(join(source, 'scripts/build-thunder-page.mjs')).href);
 const names = await builder.approvedSiteFiles();
-// Verify the published base before applying the reviewed UI and installer catalog.
-// The reviewed UI inputs are data only. Never import a second release's build scripts.
-const reviewedUI = '523281b6dffbf5142b8e952425dfe5561f6fda53';
-const reviewedManifest = 'b3fb1d23a975119305ed68c07ea1d8f39590653fcc8d7161646b985e8a5c080e';
-const reviewedInstallers = {
-  "macos": {
-    "fileName": "haema-ai-thunder-test-macos-20261220.zip",
-    "sha256": "8679fcaf9f43065f47afc0bddc6b7d5bf715c4c1caec859255e32ee8cbc2e57c"
-  },
-  "windows": {
-    "fileName": "haema-ai-thunder-test-windows-x64-20261220.zip",
-    "sha256": "ed92296e19055700127105393d842225ea42d5ea6e3cb0af08fbea8c3a6e7192"
-  }
-};
-const uiFiles = new Set([
-  'index.html',
-  'web-console/haema-entry.js',
-  'web-console/haema-conversation-session.js',
-  'web-console/haema-console.js',
-  'web-console/haema-test-host.js',
-  'web-console/haema-local-connection.mjs',
-  'web-console/haema-introduction-modal.js',
-  'web-console/haema-bootstrap.mjs',
-  'web-console/haema-api-key-modal.js',
-  'web-console/haema-responsive-controls.css',
-  'web-console/haema-storage-modal.js',
-]);
+// Verify the archived release independently. The trial page is built from a
+// separate immutable checkout with its own pinned, dependency-free builder.
+const reviewedUI = '578215b134ccbc7f2d421b9b09a74876df2309c0';
+const reviewedManifest = 'c36ef9134aecfb055c742c748d912f45903ab7cf24c102f296bbfdb6f183d629';
+const builderDigest = '79b25af03842b2947650976982f446471b983ec6e91e7849327789c876c372be';
 const ui = resolve(process.argv[4]);
-const git = (...args) => execFileSync('git', ['-C', ui, ...args]);
+const git = (...args) => execFileSync('git', ['-C', ui, ...args], { maxBuffer: 16 * 1024 * 1024 });
 if (git('rev-parse', 'HEAD').toString().trim() !== reviewedUI) throw new Error('Wrong UI revision.');
-if ([...uiFiles].some(name => !names.includes(name))) throw new Error('Unexpected UI input.');
+const script = join(ui, 'scripts/build-thunder-page.mjs');
+if (createHash('sha256').update(await readFile(script)).digest('hex') !== builderDigest) throw new Error('Wrong trial builder.');
+const trial = await import(pathToFileURL(script).href);
+const reviewedNames = await trial.approvedSiteFiles();
+const allowed = new Set([...names, 'web-console/haema-connection-panel.mjs']);
+if (trial.TEST_DIRECTORY !== builder.TEST_DIRECTORY || allowed.size !== reviewedNames.length ||
+    new Set(reviewedNames).size !== allowed.size || reviewedNames.some(name => !allowed.has(name))) {
+  throw new Error('Unexpected trial assets.');
+}
 
 async function assemble(withUI, expected) {
   const stage = await mkdtemp(join(dirname(site), 'test-pages-'));
   try {
-    for (const name of names) {
+    const inputs = withUI ? reviewedNames : names;
+    for (const name of inputs) {
       const target = join(stage, name);
       await mkdir(dirname(target), { recursive: true });
       if (name === '.nojekyll') await writeFile(target, '');
-      else if (withUI && uiFiles.has(name)) await writeFile(target, git('show', reviewedUI + ':' + name));
+      else if (withUI) await writeFile(target, git('show', reviewedUI + ':' + name));
       else await copyFile(join(source, name), target);
     }
-    await builder.buildThunderPage(stage, withUI ? { installers: reviewedInstallers } : {});
+    await (withUI ? trial : builder).buildThunderPage(stage);
     const isolated = join(stage, builder.TEST_DIRECTORY);
     // The published Pages archive excludes hidden files.
     await rm(join(isolated, '.nojekyll'));
-    const publishedNames = names.filter(name => name !== '.nojekyll');
+    const publishedNames = inputs.filter(name => name !== '.nojekyll');
     const hashes = new Map();
     async function inspect(relative) {
       for (const entry of await readdir(join(isolated, relative), { withFileTypes: true })) {

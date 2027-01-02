@@ -1,3 +1,6 @@
+// @editedBy SherrySherry 2026-12-27
+// @editedBy SherrySherry 2026-12-24
+// @editedBy SherrySherry 2026-12-21
 // @editedBy YAONG1230 2026-10-22
 // Acceptance is not processing completion.
 // The caller owns scope verification, ordering, persistence, polling and explicit retries.
@@ -36,10 +39,14 @@
     }
     function validReadiness(value, session, records) {
         if (value === undefined) return true;
+        // A draft can carry a provisional wait marker before the full assessment.
+        if (object(value) && value.status === 'wait' && value.provisional === true &&
+            value.executeHost === false && Object.keys(value).length === 3) return true;
         return object(value) && ['wait', 'ready', 'uncertain'].includes(value.status) && value.source === 'content_heuristic' &&
             value.provisional === true && value.executeHost === false && object(value.basis) &&
-            value.basis.sessionId === session.sessionId && value.basis.processGeneration === session.processGeneration &&
-            value.basis.analysisGeneration === session.analysisGeneration && ids(value.basis.inputIds) &&
+            value.basis.sessionId === session.sessionId && integer(value.basis.processGeneration) &&
+            value.basis.processGeneration <= session.processGeneration && integer(value.basis.analysisGeneration) &&
+            value.basis.analysisGeneration <= session.analysisGeneration && ids(value.basis.inputIds) &&
             value.basis.inputIds.every(inputId => records.has(inputId)) &&
             (value.basis.meaningUnitId === undefined || id(value.basis.meaningUnitId)) && strings(value.reasons);
     }
@@ -101,6 +108,14 @@
         return matchesInput(record, input, action === 'submit' && payload.accepted);
     }
     const serverErrors = {
+        LOCAL_QUEUE_LIMIT: [429, '입력 확인 단계 · 이 컴퓨터에서 처리 대기 중인 요청이 너무 많아요. (429)'],
+        RATE_LIMITED: [429, '입력 확인 단계 · 해마.ai 서버의 요청 제한에 걸렸어요. (429)'],
+        UPSTREAM_RATE_LIMITED: [429, '입력 확인 단계 · 연결한 AI 서비스의 요청 제한에 걸렸어요. (429)'],
+        UPSTREAM_QUOTA_EXCEEDED: [429, '입력 확인 단계 · 연결한 AI 서비스의 사용 가능량을 소진했어요. (429)'],
+        LIMIT_UNCLASSIFIED: [429, '입력 확인 단계 · 요청이 제한됐어요. 어느 서비스에서 제한했는지는 미확인이에요. (429)'],
+        LIMIT: [429, '입력 확인 단계 · 요청이 제한됐어요. 제한 위치는 미확인이에요. (429)'],
+        TIMEOUT: [408, '입력 확인 단계 · 서버 응답 대기 시간이 끝났어요.'],
+        TOO_LARGE: [413, '입력 확인 단계 · 요청 크기가 처리 한도를 넘었어요.'],
         INVALID_INCREMENTAL_INPUT: [400, '입력 형식을 확인하지 못했어요. 보관한 입력은 유지했어요.'],
         INPUT_CONFLICT: [409, '입력 순서나 내용이 서버 기록과 달라요. 현재 세션을 다시 확인해 주세요.'],
         SESSION_REQUIRED: [409, '기존 입력 세션을 확인하지 못했어요. 보관한 입력은 유지했어요.'],
@@ -108,6 +123,7 @@
         SESSION_UNAVAILABLE: [503, '입력 세션을 사용할 수 없어요. 잠시 뒤 다시 확인해 주세요.']
     };
     function create(options = {}) {
+        let loadHistory = options.restoreHistory === true;
         const requestOperation = options.request || ((...args) => global.HAEMA_LOCAL_CONNECTION.request(...args));
         const operations = {
             open: 'conversation.session.create', read: 'conversation.session.get', close: 'conversation.session.delete',
@@ -126,7 +142,9 @@
                 sequence: inputOrSessionId.sequence, revision: inputOrSessionId.revision, text: inputOrSessionId.text,
                 ...(inputOrSessionId.at === undefined ? {} : { at: inputOrSessionId.at }) } : null;
             const sessionId = input?.sessionId ?? inputOrSessionId;
-            const requestInput = { ownerId: expected.ownerId, conversationId, ...(input || {}),
+            const initial = loadHistory && (action === 'open' || action === 'read');
+            const requestInput = { ownerId: expected.ownerId, storageId: expected.storageId, conversationId, ...(input || {}),
+                ...(initial ? { restoreHistory: true } : {}),
                 ...(['read', 'close'].includes(action) ? { sessionId } : {}),
                 ...(action === 'retry' ? { retryId } : {}) };
             let response;
@@ -155,6 +173,21 @@
                 if (!validSession(payload.session, expected, action === 'open' ? undefined : sessionId, action === 'close') ||
                     (isInput && !validAcceptance(payload, action, input, status))) return invalid(status);
                 const session = clone(payload.session);
+                if (session.history !== undefined) {
+                    const live = new Set(session.submissions.map(item => item.inputId));
+                    if (!initial || !Array.isArray(session.history) || !ids(session.history.map(row => row?.inputId)) ||
+                        session.history.some(row => live.has(row.inputId) || typeof row.text !== 'string' || !row.text.trim() ||
+                            !time(row.at) || row.at > 8640000000000000 || (row.saved !== undefined && !integer(row.saved)) ||
+                            (row.held !== undefined && !integer(row.held)) || (row.failed !== undefined && row.failed !== true) ||
+                            (row.failed && row.saved !== undefined))) return invalid(status);
+                    session.history = session.history.map(({ inputId, text, at, saved, held, failed }) =>
+                        ({ inputId, text, at, saved, held, failed }));
+                }
+                if (initial) loadHistory = false;
+                // The previous assessment can still be present while a new one is pending.
+                const basis = session.responseReadiness?.basis;
+                if (basis && (basis.processGeneration !== session.processGeneration ||
+                    basis.analysisGeneration !== session.analysisGeneration)) delete session.responseReadiness;
                 // Do not pass additional HTTP envelope fields to the UI or token ledger.
                 return { ok: true, session, ...(isInput ? { accepted: payload.accepted, replayed: payload.replayed, stale: payload.stale } : {}) };
             } catch { return invalid(status); }

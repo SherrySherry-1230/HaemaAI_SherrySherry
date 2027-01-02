@@ -1,3 +1,7 @@
+// @editedBy SherrySherry 2027-01-02
+// @editedBy SherrySherry 2026-12-27
+// @editedBy SherrySherry 2026-12-24
+// @editedBy SherrySherry 2026-12-21
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-16
@@ -9,11 +13,11 @@
 // @editedBy SherrySherry 2026-11-24
 // @editedBy YAONG1230 2026-11-23: load current launcher and chat controls
 // @editedBy SherrySherry 2026-11-22
-import { connection } from './haema-local-connection.mjs?v=20261220-mounted';
-import { createConnectionPanel } from './haema-connection-panel.mjs?v=20261203-connection-edition';
+import { connection } from './haema-local-connection.mjs?v=20270102-greeting';
+import { createConnectionPanel } from './haema-connection-panel.mjs?v=20261224-recovery';
 globalThis.HAEMA_CONNECTION_PANEL = createConnectionPanel(connection);
-import { detectDownloadPlatform, loadDownloads, launcherHandles } from './storage-downloads.mjs?v=20261220-installers';
-globalThis.HAEMA_STORAGE_DOWNLOADS = Object.freeze({ detectPlatform: detectDownloadPlatform, load: loadDownloads, launcherHandles, windowsLauncherHandles: launcherHandles });
+import { detectDownloadPlatform, loadConsoleInstallers, launcherHandles } from './storage-downloads.mjs?v=20270102-release-67da74c2';
+globalThis.HAEMA_STORAGE_DOWNLOADS = Object.freeze({ detectPlatform: detectDownloadPlatform, load: loadConsoleInstallers, launcherHandles, windowsLauncherHandles: launcherHandles });
 const connectionStarted = connection.start();
 // Refresh the open installation guide when setup finishes in another console tab.
 const consoleRoot = new URL('../', import.meta.url);
@@ -49,7 +53,7 @@ globalThis.HAEMA_RECONNECT_LOCAL = () => {
 };
 import { conversationSession } from "./haema-conversation-session.js?v=20261220-chat";
 globalThis.HAEMA_CONVERSATION_SESSION = conversationSession;
-const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20261220-mounted", "web-console/haema-incremental-client.js?v=1", "web-console/haema-incremental-controller.js?v=20261130-memory-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20261220-mounted", "web-console/haema-test-host.js?v=20261220-mounted", "web-console/haema-seon.js?v=20261202", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20261220-mounted", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20261220-models"];
+const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20270102-next", "web-console/haema-incremental-client.js?v=20261227-chat", "web-console/haema-incremental-controller.js?v=20261227-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20270102-greeting", "web-console/haema-test-host.js?v=20270102-greeting", "web-console/haema-seon.js?v=20270102-intro", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20270102-greeting", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20270102-folders"];
 for (const source of scripts) {
     await new Promise((resolve, reject) => {
         const script = document.createElement('script');
@@ -82,7 +86,10 @@ if (connectionState.connection === 'awaiting-permission') {
     }
 }
 await globalThis.HAEMA_CONSOLE.mount();
-const resumed = !connection.status().connectionOnly && globalThis.HAEMA_STORAGE_MODAL.resumeOnboarding();
+const updateRequested = new URLSearchParams(location.search).get('update') === '1' &&
+    !connection.status().connectionOnly && !location.hash;
+const resumed = !connection.status().connectionOnly && (updateRequested || globalThis.HAEMA_STORAGE_MODAL.resumeOnboarding());
+if (updateRequested) globalThis.HAEMA_STORAGE_MODAL.open();
 const restoreIssue = resettable.has(connectionState.firstFailure?.code) || resettable.has(connectionState.rememberNoticeCode);
 if (!connection.status().connectionOnly && !resumed && !restoreIssue && (connectionState.firstFailure || connectionState.connection === 'permission-denied' ||
     (connectionState.connection === 'setup-required' && connectionState.rememberNoticeCode))) {

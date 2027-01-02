@@ -1,3 +1,6 @@
+// @editedBy SherrySherry 2027-01-02
+// @editedBy SherrySherry 2026-12-27
+// @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-16
 // @editedBy SherrySherry 2026-12-02
@@ -9,21 +12,47 @@ const repository = 'SherrySherry-1230/HaemaAI_SherrySherry';
 const tag = 'console-installers';
 const releaseApi = 'https://api.github.com/repos/' + repository + '/releases/tags/' + tag;
 const downloadBase = 'https://github.com/' + repository + '/releases/download/' + tag + '/';
+
 // Published assets are pinned by name and SHA-256.
 const installers = Object.freeze({
     windows: {
-        fileName: 'haema-ai-windows-x64-20261220.zip',
-        sha256: 'e16afffe4cdd1eb39dc9a383d87f775db5ee4cf2f46fa6458d87783a12ae8a72',
+        fileName: 'haema-ai-windows-x64-20261227-1138.zip',
+        sha256: '959a38763aded246b04f7ed181b811aad95d762cb62578726bb02bdd8c6661b0',
         registrationFile: '🪣쩜통🪣_연결🖇️.cmd',
         readyMessage: '해마.ai 연결 준비가 끝났어요.',
     },
     macos: {
-        fileName: 'haema-ai-macos-20261220.zip',
-        sha256: '8d17676669bf97f700d3edfa444e2c242f0af606eec54186e5a5e07065a1ee03',
+        fileName: 'haema-ai-macos-20261227-1138.zip',
+        sha256: '637dfe15868b1208e733f672d09d687ab0aeeeda9d2784cfb151053f1dfa4aef',
         registrationFile: '🪣쩜통🪣_연결🖇️.command',
         readyMessage: '해마.ai 연결 준비가 끝났어요.',
     },
 });
+
+// The console uses complete, access-controlled builds. Public release checks stay independent.
+export function loadConsoleInstallers() {
+    return {
+        state: 'available',
+        downloads: {
+            windows: {
+                fileName: 'haema-ai-windows-x64-20270102-67da74c2.zip',
+                sha256: '05b3c0f5c1c629f1dff36df731819934af694008a7c1b844078e4c96b56b38b4',
+                url: 'https://drive.google.com/uc?export=download&id=1wEJa3Pmo3QKqQUFMNba7o5HF8EWprgRF',
+                restricted: true,
+                registrationFile: installers.windows.registrationFile,
+                readyMessage: installers.windows.readyMessage,
+            },
+            macos: {
+                fileName: 'haema-ai-macos-20270102-67da74c2.zip',
+                sha256: 'fac0b924f8f1a5ac2b7a815e3918ac31b904bc649a6b7da489b60f7fb58b6fdc',
+                url: 'https://drive.google.com/uc?export=download&id=1yK2L97TXuT08uITI9JXQ_jV863ztmaVQ',
+                restricted: true,
+                registrationFile: installers.macos.registrationFile,
+                readyMessage: installers.macos.readyMessage,
+            },
+        },
+    };
+}
 
 // Unpaired setup uses these handles. Paired controls also pin the active store and launcher.
 export const launcherHandles = Object.freeze({
