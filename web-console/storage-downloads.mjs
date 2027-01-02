@@ -35,17 +35,17 @@ export function loadConsoleInstallers() {
         state: 'available',
         downloads: {
             windows: {
-                fileName: 'haema-ai-windows-x64-20270102-236ba4a7.zip',
-                sha256: 'c9d2657b4da1623072bd6181385e5d92f50bc1417f46859f7be47af45ab6d81b',
-                url: 'https://drive.google.com/uc?export=download&id=1zOEu5MLF7DzpKYXSBtbl4YOP8DAMJVCg',
+                fileName: 'haema-ai-windows-x64-20270102-a3745785.zip',
+                sha256: '0afbcd1d4d0d64dd1ae8311220f4e312c677967d590fa1458600784c40f75404',
+                url: 'https://drive.google.com/uc?export=download&id=16w4xe3OsydPUjV51_ci6dhA5JenfS_wq',
                 restricted: true,
                 registrationFile: installers.windows.registrationFile,
                 readyMessage: installers.windows.readyMessage,
             },
             macos: {
-                fileName: 'haema-ai-macos-20270102-236ba4a7.zip',
-                sha256: 'cd9fd3a84b902e551f664641e38f820e19b1432c37ccd136d6e6da509b74f351',
-                url: 'https://drive.google.com/uc?export=download&id=1HK746auF2nkoYUm8TXSIOdGuXYAL0iLs',
+                fileName: 'haema-ai-macos-20270102-a3745785.zip',
+                sha256: 'be30c80e325c51e5a28de239a4feceffb76608819ac9c7f6b7bfad3dd11c6e74',
+                url: 'https://drive.google.com/uc?export=download&id=14YkPcOMH8KbCEYNoSNx4TVXUlTceWONO',
                 restricted: true,
                 registrationFile: installers.macos.registrationFile,
                 readyMessage: installers.macos.readyMessage,
