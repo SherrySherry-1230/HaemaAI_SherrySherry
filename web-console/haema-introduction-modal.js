@@ -88,6 +88,13 @@
         const record = currentRecord(consoleApp);
         return id && record.binding?.jjumId === id ? selfStatus(consoleApp, record)?.label : null;
     }
+    function reviewNotice(review) {
+        if (review?.tooLong) return '글이 길어 쩜 반영을 완료하지 못했어요. 내용을 줄여 다시 저장해 주세요.';
+        if (review?.state === 'failed') return '자아쩜 추가 검토는 완료하지 못했어요.' +
+            (review.detail ? ' ' + review.detail : '');
+        if (review?.waitingForSetup) return '자아쩜 추가 검토를 위해 AI 설정을 확인해 주세요.';
+        return review?.state === 'pending' ? '자아쩜 추가 검토가 아직 끝나지 않았어요.' : '';
+    }
     function message(consoleApp, record) {
         if (!record.scope || !identified(consoleApp, record)) return '저장소를 연결한 뒤 자기소개를 저장할 수 있어요. 입력은 이 탭에 보관해요.';
         if (!isCurrent(consoleApp, record)) return '연결된 저장소가 바뀌었어요. 입력은 이전 저장소의 초안으로 보관해요.';
@@ -103,7 +110,9 @@
             const state = selfStatus(consoleApp, record);
             if (state) {
                 const name = record.displayName === '사용자' ? '호칭 미확인' : '저장된 호칭 · ' + record.displayName;
-                return name + ' · ' + state.detail + (detail ? ' · ' + detail : '');
+                const review = consoleApp.selfReviewRequest;
+                const notice = !state.confirmed && review?.key === record.key ? reviewNotice(review) : '';
+                return [name, state.detail, detail, notice].filter(Boolean).join(' · ');
             }
         }
         return detail || (consoleApp.introductionOnboarding ? '자기소개는 선택 사항이에요. 비워 두고 완료해도 돼요.'
@@ -342,13 +351,20 @@
                 !consoleApp.allJJums?.some(item => item.jjumId === record.binding.jjumId);
             if (record.listNeedsRefresh) {
                 record.error = '자기소개를 저장했어요. 목록에서 자아쩜을 찾지 못했어요. 저장된 소개를 다시 확인해 주세요.';
+            } else if (review === 'reviewed' && record.binding.contentSynced !== true) {
+                // A save may only have confirmed the binding. Read back the reviewed revision without replaying the save.
+                const latest = await wait(client().load(record.scope));
+                if (latest.ok && latest.introduction.revision === record.revision && latest.introduction.text === record.serverText &&
+                    latest.userSelfJJum?.jjumId === record.binding.jjumId) {
+                    acceptSaved(record, latest);
+                } else {
+                    record.error = '자기소개를 저장했어요. 최신 반영 상태는 저장된 소개 다시 확인을 눌러 확인해 주세요.';
+                }
             } else if (review === 'failed') {
-                record.error = consoleApp.selfReviewRequest?.tooLong
-                    ? '자기소개 원문을 저장했어요. 글이 길어 쩜 반영을 완료하지 못했어요. 내용을 줄여 다시 저장해 주세요.'
-                    : '자기소개를 저장했어요. 자아쩜 추가 검토는 완료하지 못했어요.';
+                record.error = '자기소개 원문을 저장했어요. ' + reviewNotice(consoleApp.selfReviewRequest);
             } else if (review === 'pending') {
-                record.notice = '자아쩜 추가 검토가 아직 끝나지 않았어요.';
-                consoleApp.statusText = '자기소개 검토 대기';
+                consoleApp.statusText = consoleApp.selfReviewRequest?.waitingForSetup
+                    ? '자기소개 검토 · AI 설정 확인 필요' : '자기소개 검토 대기';
             }
         } catch (error) {
             if (!current() || error.code === 'INTRODUCTION_STALE') {
