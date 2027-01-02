@@ -31,7 +31,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-thunder-memory";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-thunder-layout";
         document.body.append(entry);
     }, { once: true });
 })();
