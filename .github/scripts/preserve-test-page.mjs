@@ -22,8 +22,8 @@ const builder = await import(pathToFileURL(join(source, 'scripts/build-thunder-p
 const names = await builder.approvedSiteFiles();
 // Verify the archived release independently. The trial page is built from a
 // separate immutable checkout with its own pinned, dependency-free builder.
-const reviewedUI = '3a76df07ab9e84463f843135b18f7c21b4cf9d61';
-const reviewedManifest = 'c9da856456915df79485af11d2e8ed7d3576ca05d7c71f07985a30dd21e84831';
+const reviewedUI = '7e944bf51313ac54ea47cfdf81a69becf4aa99ea';
+const reviewedManifest = '37bf39fc2a23c854b38a57e153e1aa2c6daa806a94043efb848ec1823f0d0213';
 const builderDigest = '79b25af03842b2947650976982f446471b983ec6e91e7849327789c876c372be';
 const ui = resolve(process.argv[4]);
 const git = (...args) => execFileSync('git', ['-C', ui, ...args], { maxBuffer: 16 * 1024 * 1024 });

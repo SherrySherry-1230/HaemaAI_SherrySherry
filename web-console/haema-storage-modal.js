@@ -1084,6 +1084,75 @@ window.HAEMA_STORAGE_MODAL = (function () {
             '<p class="form-hint" id="storageWindowsHint" role="status">' + launcherTarget().hint + '</p></div>';
     }
 
+    function renderStorageDetails(confirmed, status) {
+        const group = (parent, tag, style, text) => {
+            const el = document.createElement(tag);
+            el.className = style;
+            if (text !== undefined) el.textContent = text;
+            parent.append(el);
+            return el;
+        };
+        const paths = group(confirmed, "div", "storage-locations");
+        function location(icon, label, path) {
+            const row = group(paths, "div", "storage-location");
+            const heading = group(row, "strong", "storage-location-title");
+            group(heading, "span", "storage-location-icon", icon).setAttribute("aria-hidden", "true");
+            heading.append(label);
+            const value = group(row, "div", "storage-location-path");
+            value.dir = "ltr";
+            if (!path) {
+                value.textContent = "경로 미확인";
+                return;
+            }
+            // Keep folder names together while allowing an oversized segment to wrap.
+            for (const segment of path.split(/(?<=[\\/])/)) {
+                group(value, "span", "storage-segment", segment);
+            }
+            const feedback = group(heading, "span", "storage-copy-result");
+            feedback.setAttribute("role", "status");
+            const copy = group(row, "button", "storage-copy");
+            copy.type = "button";
+            copy.title = label + " 경로 복사";
+            copy.setAttribute("aria-label", copy.title);
+            let timer;
+            copy.addEventListener("click", async () => {
+                try {
+                    await navigator.clipboard.writeText(path);
+                    feedback.textContent = "복사했어요";
+                } catch {
+                    if (!value.isConnected) return;
+                    const range = document.createRange();
+                    range.selectNodeContents(value);
+                    const selection = window.getSelection();
+                    selection?.removeAllRanges();
+                    selection?.addRange(range);
+                    feedback.textContent = "직접 복사해 주세요";
+                }
+                clearTimeout(timer);
+                timer = setTimeout(() => { feedback.textContent = ""; }, 2500);
+            });
+        }
+        location("🧠", "장기기억저장소", status.storageRoot);
+        location("🪣", "쩜통", status.bucketPath);
+
+        const count = Number.isSafeInteger(status.jjumCount) && status.jjumCount >= 0 ?
+            status.jjumCount : status.jjums?.length;
+        const version = typeof status.launcherVersion === "string" && /^[\w.-]{1,64}$/.test(status.launcherVersion) ?
+            status.launcherVersion : "확인 불가";
+        const details = group(confirmed, "dl", "storage-facts");
+        details.setAttribute("aria-live", "polite");
+        function fact(label, value) {
+            const item = group(details, "div", "storage-fact");
+            group(item, "dt", "storage-fact-label", label);
+            group(item, "dd", "storage-fact-value", value);
+        }
+        fact("저장된 쩜", count === undefined ? "개수 미확인" : count.toLocaleString("ko-KR") + "개");
+        fact("연결 상태", !status.bucketPath ? "실행기 업데이트 필요" :
+            status.storageCreated === true ? "새 쩜통 생성 후 연결됨" :
+            status.storageCreated === false ? "기존 쩜통 연결됨" : "쩜통 연결됨");
+        fact("실행기 버전", version);
+    }
+
     function openModal(previous) {
         const app = document.getElementById("app");
         if (!app) return;
@@ -1134,7 +1203,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             downloadControls,
             '      </div>',
         ].join("\n") : [
-            '      <div class="form-hint" id="storageConfirmedPath" role="status"></div>',
+            '      <div id="storageConfirmedPath" role="group" aria-label="저장소 정보"></div>',
             '      <p id="storageContinueAction" hidden><button class="btn btn-create" id="storageNextApi" type="button">다음 · ② API 연결</button></p>',
             '      <p id="storageRetryAction" hidden><button class="btn" id="storageRetryStatus" type="button">연결 다시 확인</button></p>',
             '      <details id="storageManageOptions">',
@@ -1309,24 +1378,7 @@ window.HAEMA_STORAGE_MODAL = (function () {
             confirmed.hidden = !ready;
             confirmed.replaceChildren();
             if (ready) {
-                const row = (label, value) => {
-                    const title = document.createElement("strong");
-                    title.textContent = label;
-                    const body = document.createElement("div");
-                    body.textContent = value;
-                    confirmed.append(title, body);
-                };
-                const count = Number.isSafeInteger(status.jjumCount) && status.jjumCount >= 0 ?
-                    status.jjumCount : status.jjums?.length;
-                const version = typeof status.launcherVersion === "string" && /^[\w.-]{1,64}$/.test(status.launcherVersion) ?
-                    status.launcherVersion : "확인 불가";
-                row("🧠 장기기억저장소", status.storageRoot);
-                row("🪣 쩜통", status.bucketPath || "경로 미확인");
-                row("쩜통 전체", count === undefined ? "개수 미확인" : "저장된 쩜 " + count + "개");
-                row("연결 상태", !status.bucketPath ? "실행기 업데이트 필요" :
-                    status.storageCreated === true ? "새 쩜통 생성 후 연결됨" :
-                    status.storageCreated === false ? "기존 쩜통 연결됨" : "쩜통 연결됨");
-                row("실행기 버전", version);
+                renderStorageDetails(confirmed, status);
                 if (!state.draft) setInitialPath(status.storageRoot);
             } else {
                 if (status?.connected === false && retryAction.hidden) options.open = true;
