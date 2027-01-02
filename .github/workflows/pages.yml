@@ -1,95 +1,31 @@
-# @editedBy SherrySherry 2026-12-14
-# @editedBy SherrySherry 2026-12-08
-name: Publish console
+# @editedBy SherrySherry 2027-01-02
+# Pages is deployed from main after review of this branch's isolated test page.
+name: Verify test console
 
 on:
   workflow_dispatch:
-    inputs:
-      runner:
-        description: Hosted build and deploy runner
-        type: choice
-        default: ubuntu-latest
-        options:
-          - ubuntu-latest
-          - ubuntu-24.04-arm
-          - macos-15
-          - windows-installer-test
 
 permissions:
   contents: read
-  pages: read
-
-env:
-  PRODUCTION_COMMIT: 002eba3fe6c968db5a8a1a69f246092e18163ada
 
 jobs:
-  windows-test:
-    if: github.ref == 'refs/heads/⚡썬더톡' && inputs.runner == 'windows-installer-test'
-    runs-on: windows-2022
+  build:
+    if: github.ref == 'refs/heads/⚡썬더톡'
+    runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Draft assets are visible to collaborators with push access. The token is scoped to the download step.
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Download and verify the reviewed test archive
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $asset = (Get-Content -Raw -Encoding utf8 scripts/thunder-installers.json | ConvertFrom-Json).windows
-          if (!$asset -or $asset.fileName -notmatch '^haema-ai-thunder-test-windows-x64-[0-9]{8}\.zip$' -or $asset.sha256 -notmatch '^[a-f0-9]{64}$') { throw 'Missing reviewed archive' }
-          $dir = Join-Path $env:RUNNER_TEMP 'haema-installer-test'
-          New-Item -ItemType Directory -Path $dir | Out-Null
-          gh release download thunder-test-installers-20261208 --repo $env:GITHUB_REPOSITORY --pattern $asset.fileName --dir $dir
-          if ($LASTEXITCODE -ne 0) { throw 'Reviewed test archive unavailable' }
-          $zip = Join-Path $dir $asset.fileName
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $asset.sha256) { throw 'Archive digest mismatch' }
-          Expand-Archive -LiteralPath $zip -DestinationPath $dir
-      - name: Exercise the installed Windows runtime and reload its local files
-        shell: pwsh
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP 'haema-installer-test/해마.ai_썬더톡_테스트'
-          & (Join-Path $root 'runtime/win-x64/node.exe') scripts/check-installer-runtime.mjs $root
-          exit $LASTEXITCODE
-
-  build:
-    if: github.ref == 'refs/heads/⚡썬더톡' && inputs.runner != 'windows-installer-test'
-    runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
-    timeout-minutes: 10
-    steps:
-      - name: Check out site
-        uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Check out production source
-        uses: actions/checkout@v6
-        with:
-          ref: main
-          path: .production-source
-          persist-credentials: false
-      - name: Use Node for both console checks
-        uses: actions/setup-node@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Validate SDK, console and synthetic search on both revisions
-        shell: bash
+      - name: Validate SDK, console and synthetic search
         run: |
-          set -euo pipefail
-          for folder in .production-source .; do
-            (
-              cd "$folder"
-              npm ci --ignore-scripts --no-audit --no-fund
-              npm test
-              npm run typecheck
-              npm run benchmark:korean > "$RUNNER_TEMP/korean-comparison.log"
-            )
-          done
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run typecheck
+          npm run benchmark:korean > "$RUNNER_TEMP/korean-comparison.log"
       - name: Collect test source files
         shell: python
         run: |
@@ -264,10 +200,8 @@ jobs:
               target.parent.mkdir(parents=True, exist_ok=True)
               shutil.copyfile(source, target)
           (destination / ".nojekyll").touch()
-      - name: Verify anonymous installer downloads
-        run: node scripts/check-thunder-downloads.mjs
-      - name: Preserve production and assemble test console
-        run: node scripts/assemble-thunder-site.mjs .production-source _test-site _site
+      - name: Build the isolated test console
+        run: node scripts/build-thunder-page.mjs _test-site
       - name: Record the reviewed test page inventory
         shell: bash
         run: |
@@ -278,42 +212,8 @@ jobs:
           const names = (await approvedSiteFiles()).filter(name => name !== '.nojekyll');
           const manifest = createHash('sha256');
           for (const name of names.toSorted()) {
-            const file = await readFile('_site/' + TEST_DIRECTORY + '/' + name);
+            const file = await readFile('_test-site/' + TEST_DIRECTORY + '/' + name);
             manifest.update(name + '\0' + createHash('sha256').update(file).digest('hex') + '\n');
           }
           console.log('Test page:', names.length, manifest.digest('hex'));
           NODE
-      - name: Verify production has not changed
-        shell: bash
-        run: |
-          set -euo pipefail
-          current=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)
-          test "$current" = "$PRODUCTION_COMMIT"
-      - name: Upload site
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: _site
-
-  deploy:
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    needs: build
-    runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Verify production before deployment
-        shell: bash
-        run: |
-          set -euo pipefail
-          current=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)
-          test "$current" = "$PRODUCTION_COMMIT"
-      - name: Deploy site
-        id: deployment
-        uses: actions/deploy-pages@v5

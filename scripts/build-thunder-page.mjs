@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-08
 // @editedBy SherrySherry 2026-12-03
 import { copyFile, lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
@@ -7,7 +8,6 @@ import { fileURLToPath } from 'node:url';
 export const TEST_DIRECTORY = 'thunder_test1230';
 export const STORAGE_PREFIX = `${TEST_DIRECTORY}__`;
 export const LAN_HOST_KEY = `${STORAGE_PREFIX}lan_host_v1`;
-const installerRelease = 'https://github.com/SherrySherry-1230/HaemaAI_SherrySherry/releases/download/thunder-test-installers-20261208/';
 // These earlier internal packages shared names with the test assets.
 const retiredDigests = new Set([
   '5a401ecdb78302511bc1f1846bafe2c40a13639a34c573a77cbc7c4d5db08c5d',
@@ -20,18 +20,21 @@ export function validateTestInstallers(catalog) {
     || Object.keys(catalog).some(platform => !['windows', 'macos'].includes(platform))) {
     throw new Error('Invalid test installer catalog');
   }
-  const downloads = {}, names = new Set();
+  const downloads = {}, urls = new Set(), hashes = new Set();
   for (const [platform, value] of Object.entries(catalog)) {
+    const filePattern = platform === 'windows'
+      ? /^haema-ai-thunder-test-windows-x64-[0-9]{8}-[0-9a-f]{8}\.zip$/
+      : /^haema-ai-thunder-test-macos-[0-9]{8}-[0-9a-f]{8}\.zip$/;
     if (!value || typeof value !== 'object' || Array.isArray(value)
-      || Object.keys(value).sort().join(',') !== 'fileName,sha256'
-      || typeof value.fileName !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.zip$/.test(value.fileName)
-      || !value.fileName.includes(platform === 'windows' ? '-windows-' : '-macos-')
-      || typeof value.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.sha256)
-      || retiredDigests.has(value.sha256) || names.has(value.fileName)) throw new Error('Invalid test installer asset');
-    names.add(value.fileName);
+      || Object.keys(value).sort().join(',') !== 'fileName,sha256,url'
+      || typeof value.fileName !== 'string' || !filePattern.test(value.fileName)
+      || typeof value.url !== 'string' || !/^https:\/\/drive\.google\.com\/uc\?export=download&id=[a-zA-Z0-9_-]{15,128}$/.test(value.url)
+      || urls.has(value.url) || typeof value.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.sha256)
+      || retiredDigests.has(value.sha256) || hashes.has(value.sha256)) throw new Error('Invalid test installer asset');
+    urls.add(value.url);
+    hashes.add(value.sha256);
     downloads[platform] = {
-      fileName: value.fileName, sha256: value.sha256,
-      url: installerRelease + value.fileName,
+      fileName: value.fileName, sha256: value.sha256, url: value.url, restricted: true,
       registrationFile: platform === 'windows' ? '🪣쩜통🪣_연결🖇️.cmd' : '🪣쩜통🪣_연결🖇️.command',
     };
   }
@@ -40,16 +43,18 @@ export function validateTestInstallers(catalog) {
 
 export function transformInstallerConsole(name, source, downloads) {
   if (name === 'storage-downloads.mjs') {
-    const handles = "export const launcherHandles = Object.freeze({\n"
-      + "    aiStart: 'haema-ai://ai-start',\n    start: 'haema-ai://start',\n    stop: 'haema-ai://stop',\n});";
-    source = replaceExpected(source, handles, 'export const launcherHandles = Object.freeze({});', name);
-    const loader = source.match(/export async function loadDownloads\(fetcher = globalThis\.fetch\) \{[\s\S]*?\n\}\s*$/)?.[0];
-    if (!loader) throw new Error('Test installer loader changed');
-    return replaceExpected(source, loader, `// This page uses only its reviewed test installers. No production fallback.\n`
-      + `const testDownloads = ${JSON.stringify(downloads)};\n`
-      + `export function loadDownloads() {\n`
-      + `    return { state: Object.keys(testDownloads).length ? 'available' : 'unpublished',\n`
-      + `        downloads: Object.fromEntries(Object.entries(testDownloads).map(([platform, asset]) => [platform, { ...asset }])) };\n}\n`, name);
+    // Emit only the platform detector and the test catalog. No official protocols, release API or fallback URL.
+    const detector = source.match(/export function detectDownloadPlatform\([\s\S]*?\n\}/g);
+    if (detector?.length !== 1) throw new Error('Test platform detector changed');
+    return `export const launcherHandles = Object.freeze({});
+export const windowsLauncherHandles = launcherHandles;
+${detector[0]}
+const testDownloads = ${JSON.stringify(downloads)};
+export function loadDownloads() {
+    return { state: Object.keys(testDownloads).length ? 'available' : 'unpublished',
+        downloads: Object.fromEntries(Object.entries(testDownloads).map(([platform, asset]) => [platform, { ...asset }])) };
+}
+`;
   }
   if (name === 'haema-local-connection.mjs') {
     const heartbeat = "if (value?.status === 'streaming' && Number.isFinite(value.timestamp)) continue;";
@@ -175,13 +180,6 @@ ${readiness}
             catch { release = { state: "unavailable" }; }
             if (isOpen(overlay)) renderStep();
         })();`, ''],
-    ['asset?.restricted ? "Windows 테스트용 쩜통 다운로드" : "설치 파일 다운로드"', '"쩜통 다운로드"'],
-    ['if (!asset.restricted) link.download = asset.fileName;', 'link.download = asset.fileName;'],
-    ['id="storageDownloadLink" role="link" tabindex="0" target="_blank" rel="noopener noreferrer"',
-      'id="storageDownloadLink" role="link" tabindex="0" rel="noreferrer"'],
-    [`notice.textContent = asset.restricted ? "공유받은 Google 계정으로 다운로드해 주세요." :
-                    "다운로드 파일 · " + asset.fileName + (windows ? " · 처음 연결할 때는 인터넷에 연결해 주세요." :
-                        " · 처음 연결할 때 인터넷과 Google Chrome이 필요해요.");`, 'notice.textContent = "다운로드 파일 · " + asset.fileName;'],
     ['"작업 중입니다. " + (windows ? "Windows" : "macOS") + " 설치 파일은 아직 공개되지 않았어요."',
       '(windows ? "Windows" : "macOS") + " 테스트용 설치 파일이 아직 준비되지 않았어요."'],
     ['next.textContent = run ? "준비 문구를 확인했어요 · 웹 연결" : "압축을 풀었어요";',
@@ -190,8 +188,6 @@ ${readiness}
       'next.disabled = !asset || (run && !asset.registrationFile);'],
     ['if (installStep !== "run" || !release.downloads?.[installPlatform]?.readyMessage) return;',
       'if (installStep !== "run" || !release.downloads?.[installPlatform]?.registrationFile) return;'],
-    ['const prefix = readyMessageSeen ? "실행기 준비 문구를 확인했어요. " : "";',
-      'const prefix = readyMessageSeen ? "테스트 실행 파일을 열었어요. " : "";'],
     ['const registrationHint = "현재 쩜통의 준비 모드를 열어요. 실행기 확인 창에서 쩜통 위치를 확인해 주세요.";',
       'const registrationHint = "테스트 ZIP의 쩜통 연결 파일을 열어 이 테스트본에 연결해 주세요.";'],
     ['const confirmationHint = "브라우저에서 실행기 열기를 허용한 뒤 표시된 쩜통과 동작을 확인해 주세요. 창이 열리지 않으면 쩜통 설치 안내에서 등록 파일을 확인해 주세요.";',
@@ -206,16 +202,6 @@ ${readiness}
       '<span class="form-label">테스트 ZIP의 쩜통 연결 파일로 실행</span>'],
   ];
   for (const [before, after] of edits) source = replaceExpected(source, before, after, name);
-  const runInstructions = 'instructions.textContent = "압축을 푼 폴더에서 " + entry + "를 열고 " +\n'
-    + '                    (updatingInstall ? "기존 쩜통 폴더" : "사용할 쩜통 폴더") + "를 선택하세요. " +\n'
-    + '                    (asset.readyMessage ? terminal + "에 ‘" + asset.readyMessage + "’가 뜨면 창을 열어 둔 채 연결하세요." : "실행기가 연 Chrome 탭에서 연결하세요.");';
-  source = replaceExpected(source, runInstructions,
-    'instructions.textContent = "압축을 푼 폴더에서 " + entry + "를 여세요. 이 설치본의 테스트 쩜통을 컴퓨터에 저장하고 테스트 웹콘솔을 엽니다.";', name);
-  const unpackInstructions = 'instructions.textContent = updatingInstall && windows\n'
-    + '                    ? "기존 폴더에서 🛑모두 정지🛑.cmd(구판은 Stop.cmd)를 실행한 뒤 새 ZIP을 별도 폴더에 풀어 주세요."\n'
-    + '                    : "내려받은 ZIP 파일의 압축을 원하는 폴더에 모두 풀어 주세요.";';
-  source = replaceExpected(source, unpackInstructions,
-    'instructions.textContent = "내려받은 테스트 ZIP 파일의 압축을 새 폴더에 모두 풀어 주세요.";', name);
   const filesGuide = source.match(/    function renderLauncherFiles\(\) \{[\s\S]*?\n    \}/)?.[0];
   if (!filesGuide) throw new Error('Test installer guide changed');
   return replaceExpected(source, filesGuide, `    function renderLauncherFiles() {
@@ -394,6 +380,7 @@ export async function buildThunderPage(siteDirectory = '_site', options = {}) {
   }
   const catalog = options.installers ?? JSON.parse(await readFile(join(repositoryRoot, 'scripts/thunder-installers.json'), 'utf8'));
   const downloads = validateTestInstallers(catalog);
+  if (!downloads.windows || !downloads.macos) throw new Error('Both test installers are required for deployment');
   const transformed = new Map();
   for (const name of sourceFiles) {
     if (/^web-console\/[^/]+\.(?:js|mjs)$/.test(name)) {

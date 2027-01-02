@@ -1,10 +1,12 @@
 {
   "macos": {
-    "fileName": "haema-ai-thunder-test-macos-20261220.zip",
-    "sha256": "8679fcaf9f43065f47afc0bddc6b7d5bf715c4c1caec859255e32ee8cbc2e57c"
+    "fileName": "haema-ai-thunder-test-macos-20270102-99c4a7cd.zip",
+    "sha256": "44b33c8466ad85a40d03974f81dfa0d4f484aa703a99d991c8878183a1ca2e8c",
+    "url": "https://drive.google.com/uc?export=download&id=1t2Y7YYtB0BKC26Yh99bkUAs76SXx75Ot"
   },
   "windows": {
-    "fileName": "haema-ai-thunder-test-windows-x64-20261220.zip",
-    "sha256": "ed92296e19055700127105393d842225ea42d5ea6e3cb0af08fbea8c3a6e7192"
+    "fileName": "haema-ai-thunder-test-windows-x64-20270102-99c4a7cd.zip",
+    "sha256": "401850a017d759fc9a980812376b9ef6762e5e4a7883c14d6011367e1c5809f0",
+    "url": "https://drive.google.com/uc?export=download&id=1ksmLeWSb7A5v_zlIL_dwhCDr3eYfUpWn"
   }
 }

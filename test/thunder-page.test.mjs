@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-19
 // @editedBy SherrySherry 2026-12-08
 // @editedBy SherrySherry 2026-12-03
@@ -15,8 +16,10 @@ import { approvedSiteFiles, buildThunderPage, LAN_HOST_KEY, STORAGE_LITERALS, ST
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 const quietConsole = { warn() {}, error() {}, log() {} };
 const syntheticInstallers = {
-  windows: { fileName: 'haema-test-windows-x64.zip', sha256: 'a'.repeat(64) },
-  macos: { fileName: 'haema-test-macos-arm64.zip', sha256: 'b'.repeat(64) },
+  windows: { fileName: 'haema-ai-thunder-test-windows-x64-20270102-abcde123.zip', sha256: 'a'.repeat(64),
+    url: 'https://drive.google.com/uc?export=download&id=synthetic_windows_1234' },
+  macos: { fileName: 'haema-ai-thunder-test-macos-20270102-abcde123.zip', sha256: 'b'.repeat(64),
+    url: 'https://drive.google.com/uc?export=download&id=synthetic_macos_1234' },
 };
 
 async function fixture(t) {
@@ -334,7 +337,7 @@ test('LAN copy changes fail closed when an expected source fragment changes', as
   assert.throws(() => transformLanConsole('haema-local-connection.mjs', manager.replace("name: 'loopback-network'", "name: 'changed'")), /source changed/);
 });
 
-test('test catalog embeds both public OS downloads without calling production releases or protocols', async t => {
+test('test catalog embeds both restricted OS downloads without calling production releases or protocols', async t => {
   const { root } = await fixture(t);
   await buildThunderPage(root, { installers: syntheticInstallers });
   const published = await import(pathToFileURL(join(root, TEST_DIRECTORY, 'web-console/storage-downloads.mjs')));
@@ -344,18 +347,22 @@ test('test catalog embeds both public OS downloads without calling production re
   assert.equal(loaded.state, 'available');
   assert.deepEqual(published.launcherHandles, {});
   assert.deepEqual(published.windowsLauncherHandles, {});
-  const releaseUrl = 'https://github.com/SherrySherry-1230/HaemaAI_SherrySherry/releases/download/thunder-test-installers-20261208/';
+  const downloadSource = await readFile(join(root, TEST_DIRECTORY, 'web-console/storage-downloads.mjs'), 'utf8');
+  assert.doesNotMatch(downloadSource, /github\.com|haema-ai:\/\/|console-installers/);
+  const bootstrap = await readFile(join(root, TEST_DIRECTORY, 'web-console/haema-bootstrap.mjs'), 'utf8');
+  assert.match(bootstrap, /load: loadDownloads,/);
+  assert.doesNotMatch(bootstrap, /loadConsoleInstallers/);
   for (const [os, entry] of [['windows', '🪣쩜통🪣_연결🖇️.cmd'], ['macos', '🪣쩜통🪣_연결🖇️.command']]) {
     const asset = loaded.downloads[os];
-    assert.equal(asset.url, releaseUrl + syntheticInstallers[os].fileName);
+    assert.equal(asset.url, syntheticInstallers[os].url);
     assert.equal(asset.fileName, syntheticInstallers[os].fileName);
     assert.equal(asset.sha256, syntheticInstallers[os].sha256);
-    assert.equal(asset.restricted, undefined);
+    assert.equal(asset.restricted, true);
     assert.equal(asset.registrationFile, entry);
   }
   loaded.downloads.windows.url = 'https://invalid.example';
   assert.equal((await published.loadDownloads()).downloads.windows.url,
-    releaseUrl + syntheticInstallers.windows.fileName);
+    syntheticInstallers.windows.url);
   const original = await import(pathToFileURL(join(root, 'web-console/storage-downloads.mjs')));
   assert.equal(original.launcherHandles.start, 'haema-ai://start');
   assert.equal((await original.loadDownloads(async () => { networkCalls += 1; return { status: 404 }; })).state, 'unpublished');
@@ -384,6 +391,11 @@ test('installer catalog and source drift fail closed before writing the test sub
     { macos: { ...syntheticInstallers.macos, sha256: '58b2fca7ef570d6c4ef243238401214d6a5afac0a41586d5bb3c1c42b0bc7843' } },
     { windows: { ...syntheticInstallers.windows, folderId: 'not-public' } },
     { windows: syntheticInstallers.macos },
+    { windows: { ...syntheticInstallers.windows, url: 'https://other.invalid/uc?export=download&id=synthetic_windows_1234' } },
+    { windows: { ...syntheticInstallers.windows, url: syntheticInstallers.windows.url + '&redirect=bad' } },
+    { windows: { ...syntheticInstallers.windows, fileName: 'haema-ai-windows-x64-20270102-abcde123.zip' } },
+    { ...syntheticInstallers, macos: { ...syntheticInstallers.macos, url: syntheticInstallers.windows.url } },
+    { ...syntheticInstallers, macos: { ...syntheticInstallers.macos, sha256: syntheticInstallers.windows.sha256 } },
     { windows: { ...syntheticInstallers.windows, fileName: 'test-windows-macos-combined.zip' },
       macos: { ...syntheticInstallers.macos, fileName: 'test-windows-macos-combined.zip' } }];
   for (const value of invalid) assert.throws(() => validateTestInstallers(value), /Invalid test installer/);
@@ -391,8 +403,9 @@ test('installer catalog and source drift fail closed before writing the test sub
   await assert.rejects(buildThunderPage(root, { installers: { linux: {} } }), /Invalid test installer/);
   await assert.rejects(stat(join(root, TEST_DIRECTORY)), { code: 'ENOENT' });
   const source = await readFile(join(repositoryRoot, 'web-console/storage-downloads.mjs'), 'utf8');
-  assert.throws(() => transformInstallerConsole('storage-downloads.mjs', source.replace('haema-ai://start', 'changed'), {}), /source changed/);
-  assert.throws(() => transformInstallerConsole('storage-downloads.mjs', source.replace('loadDownloads(', 'changed('), {}), /loader changed/);
+  await assert.rejects(buildThunderPage(root, { installers: { windows: syntheticInstallers.windows } }), /Both test installers/);
+  assert.throws(() => transformInstallerConsole('storage-downloads.mjs', source.replace('detectDownloadPlatform(', 'changed('), {}), /detector changed/);
+  assert.throws(() => transformInstallerConsole('storage-downloads.mjs', source + source, {}), /detector changed/);
 });
 
 function downloadGuide(source, downloads, platformName, bindInitially = true) {
@@ -425,14 +438,14 @@ function downloadGuide(source, downloads, platformName, bindInitially = true) {
   return { element, context };
 }
 
-test('both OS setup guides show the direct download and actual ZIP entry without ready-message or old launcher prerequisites', async () => {
+test('both OS setup guides show the restricted download and actual ZIP entry without ready-message or old launcher prerequisites', async () => {
   const raw = await readFile(join(repositoryRoot, 'web-console/haema-storage-modal.js'), 'utf8');
   const downloads = validateTestInstallers(syntheticInstallers);
   const source = transformInstallerConsole('haema-storage-modal.js', raw, downloads);
   new vm.Script(source);
-  assert.doesNotMatch(source, /id="storageDownloadLink"[^>]*target="_blank"/);
-  assert.match(source, /id="storageDownloadLink"[^>]*rel="noreferrer"/);
-  assert.doesNotMatch(source, /drive\.google\.com|Google 계정|Drive 화면|\/view\b/);
+  assert.match(source, /id="storageDownloadLink"[^>]*target="_blank"/);
+  assert.match(source, /id="storageDownloadLink"[^>]*rel="noopener noreferrer"/);
+  assert.doesNotMatch(source, /drive\.google\.com|Drive 화면|\/view\b/);
   assert.ok(!source.includes('Stop.cmd'));
   assert.ok(!source.includes('<dt>Start.command</dt>'));
   assert.ok(!source.includes('등록 파일을 확인해 주세요'));
@@ -457,9 +470,9 @@ test('both OS setup guides show the direct download and actual ZIP entry without
     await new Promise(resolve => setImmediate(resolve));
     const link = element('#storageDownloadLink'), next = element('#storageInstallNext');
     assert.equal(link.href, downloads[os].url);
-    assert.equal(link.textContent, '쩜통 다운로드');
-    assert.equal(link.download, downloads[os].fileName);
-    assert.equal(element('#storageDownloadReason').textContent, '다운로드 파일 · ' + downloads[os].fileName);
+    assert.equal(link.textContent, '설치 파일 다운로드');
+    assert.equal(link.download, undefined);
+    assert.equal(element('#storageDownloadReason').textContent, '다운로드 파일 · ' + downloads[os].fileName + ' · 권한이 있는 Google 계정으로 받아 주세요.');
     assert.match(element('#storageInstallInstructions').textContent, /기존 설치본은 바뀌지 않아요.*ZIP.*새 폴더.*덮어쓰지/);
     element('#storageUpdateGuide').listeners.click();
     link.listeners.click({ preventDefault() { assert.fail('Available download should be accessible'); } });
@@ -479,7 +492,7 @@ test('both OS setup guides show the direct download and actual ZIP entry without
     select.value = os;
     select.listeners.change();
     assert.equal(manualLink.href, downloads[os].url);
-    assert.equal(manualLink.textContent, '쩜통 다운로드');
+    assert.equal(manualLink.textContent, '설치 파일 다운로드');
   }
   const { element } = downloadGuide(source, { state: 'available', downloads: { windows: downloads.windows } }, 'macos');
   await new Promise(resolve => setImmediate(resolve));
@@ -529,37 +542,40 @@ test('the setup error confirmation starts the selected file in the confirming cl
   }
 });
 
-test('publishing requires both reviewed ZIPs to download without a session', async () => {
+test('both local installers must match the ZIP signatures and reviewed hashes without an external request', async t => {
   const { checkThunderDownloads } = await import('../scripts/check-thunder-downloads.mjs');
-  const zip = Buffer.from([0x50,0x4b,3,4,5,6]);
-  const sha256 = createHash('sha256').update(zip).digest('hex');
-  const catalog = Object.fromEntries(Object.entries(syntheticInstallers).map(([os,item])=>[os,{...item,sha256}]));
-  const headers = {'content-disposition':'attachment; filename="test.zip"'};
-  await assert.rejects(checkThunderDownloads({},()=>assert.fail()),/Both test installers/);
-  let count=0;
-  await checkThunderDownloads(catalog,(url,init)=>{
-    assert.equal(init.credentials,'omit');
-    assert.ok(url.startsWith('https://github.com/'));
-    count++;
-    return new Response(zip,{headers});
-  });
-  assert.equal(count,2);
-  await assert.rejects(checkThunderDownloads(catalog,()=>new Response('sign in')),/download unavailable/);
-  await assert.rejects(checkThunderDownloads(catalog,()=>new Response('sign in',{headers})),/differ/);
+  const root = await mkdtemp(join(tmpdir(), 'haema-test-archives-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const catalog = structuredClone(syntheticInstallers);
+  let id = 0;
+  for (const asset of Object.values(catalog)) {
+    const bytes = Buffer.from([0x50, 0x4b, 3, 4, ++id]);
+    asset.sha256 = createHash('sha256').update(bytes).digest('hex');
+    await writeFile(join(root, asset.fileName), bytes);
+  }
+  await assert.rejects(checkThunderDownloads({}, root), /Both test installers/);
+  await checkThunderDownloads(catalog, root);
+  await writeFile(join(root, catalog.windows.fileName), Buffer.from([0x50, 0x4b, 3, 4, 9]));
+  await assert.rejects(checkThunderDownloads(catalog, root), /differ/);
+  const html = Buffer.from('sign in');
+  await writeFile(join(root, catalog.windows.fileName), html);
+  catalog.windows.sha256 = createHash('sha256').update(html).digest('hex');
+  await assert.rejects(checkThunderDownloads(catalog, root), /differ/);
 });
-
 
 test('test console scopes follow the owner confirmed by the paired local store', async t => {
   const { root } = await fixture(t);
   await buildThunderPage(root);
   const modal = await readFile(join(root,TEST_DIRECTORY,'web-console/haema-storage-modal.js'),'utf8');
-  const content = modal.match(/async function applyStorageStatus\(status, refreshSettings = false\) \{[\s\S]*?\n    \}/)[0];
+  const content = modal.slice(modal.indexOf('    function absoluteFolder'), modal.indexOf('    async function applyStorageStatus')) + modal.match(/async function applyStorageStatus\(status, refreshSettings = false\) \{[\s\S]*?\n    \}/)[0];
   const consoleRef={conversationOwnerId:'demo', updateJJumList(){}};
-  const ctx={consoleRef,folderPhase:'idle',refreshFeedback(){},getStoredPath:()=>'',clearStoredPath(){},localStorage:{setItem(){},removeItem(){}},STORAGE_PATH_KEY:'test',rememberLauncherTarget(){},targetSuffix:()=>'',stopTarget:'',document:{getElementById:()=>null},isOpen:()=>false};
+  const ctx={consoleRef,safeError:message=>new Error(message),folderPhase:'idle',refreshFeedback(){},getStoredPath:()=>'',clearStoredPath(){},localStorage:{setItem(){},removeItem(){}},STORAGE_PATH_KEY:'test',rememberLauncherTarget(){},targetSuffix:()=>'',stopTarget:'',document:{getElementById:()=>null},isOpen:()=>false};
   vm.runInNewContext(content,ctx);
-  const status={connected:true,storageRoot:'fixture',storageId:'fixture-id',ownerId:'우리집',jjums:[]};
+  const status={connected:true,storageRoot:'/fixture',bucketPath:'/fixture/store',jjumCount:0,storageId:'fixture-id',ownerId:'우리집',jjums:[]};
   await ctx.applyStorageStatus(status);
   assert.equal(consoleRef.conversationOwnerId,'우리집');
+  assert.equal(consoleRef.storageIdentity.bucketPath, '/fixture/store');
+  await assert.rejects(ctx.applyStorageStatus({...status,bucketPath:'/foreign/store'}), /전체 경로/);
   await ctx.applyStorageStatus({...status,ownerId:'  '});
   assert.equal(consoleRef.storageConnected,false);
   const js=await readFile(join(root,TEST_DIRECTORY,'web-console/haema-console.js'),'utf8');
