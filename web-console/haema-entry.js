@@ -31,7 +31,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-folders";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-greeting";
         document.body.append(entry);
     }, { once: true });
 })();

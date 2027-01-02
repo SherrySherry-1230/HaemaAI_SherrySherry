@@ -1,3 +1,4 @@
+/* @editedBy SherrySherry 2027-01-02 */
 /* @editedBy SherrySherry 2026-12-21 */
 /* @editedBy YAONG1230 2026-11-17: use high-resolution artwork at native control size. */
 .tool-button .tool-button-content {
@@ -299,6 +300,16 @@
     padding: .5rem .75rem;
     border-inline-start: 3px solid #936a83;
     color: #533956;
+}
+#jjumLiveProgress {
+    flex: none;
+    margin-block: 0 .5rem;
+    max-height: min(25%, 7rem);
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: .875rem;
+    line-height: 1.45;
 }
 .jjum-write-badge {
     display: inline-block;
