@@ -67,9 +67,9 @@ globalThis.HAEMA_RECONNECT_LOCAL = () => {
     });
     return pending;
 };
-import { conversationSession } from "./haema-conversation-session.js?v=20261220-chat";
+import { conversationSession } from "./haema-conversation-session.js?v=20270102-recall-preview";
 globalThis.HAEMA_CONVERSATION_SESSION = conversationSession;
-const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20270102-api-form", "web-console/haema-incremental-client.js?v=20261227-chat", "web-console/haema-incremental-controller.js?v=20261227-history", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20270102-restart-4b33eb56", "web-console/haema-test-host.js?v=20270102-restart-4b33eb56", "web-console/haema-seon.js?v=20270102-intro", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20270102-restart-4b33eb56", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20270102-restart-4b33eb56"];
+const scripts = ["web-console/haema-dialog.js?v=2", "web-console/configStore.js?v=12", "web-console/haema-api-key-modal.js?v=20270102-api-form", "web-console/haema-incremental-client.js?v=20261227-chat", "web-console/haema-incremental-controller.js?v=20270102-recall-preview", "web-console/haema-token-usage.js?v=6", "web-console/haema-token-meter.js?v=5", "web-console/haema-introduction.js?v=20261119-intro-memory", "web-console/haema-introduction-modal.js?v=20270102-restart-4b33eb56", "web-console/haema-test-host.js?v=20270102-recall-preview", "web-console/haema-seon.js?v=20270102-intro", "web-console/haema-source-history.js?v=20261130-schema-headings", "web-console/haema-console.js?v=20270102-schema-five", "web-console/haema-storage-db.js?v=20261202", "web-console/haema-storage-modal.js?v=20270102-schema-five"];
 for (const source of scripts) {
     await new Promise((resolve, reject) => {
         const script = document.createElement('script');

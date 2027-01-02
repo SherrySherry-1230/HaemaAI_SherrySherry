@@ -1,3 +1,4 @@
+/* @editedBy YAONG1230 2027-01-02 */
 /* @editedBy SherrySherry 2027-01-02 */
 /* @editedBy SherrySherry 2026-12-20 */
 /* @editedBy SherrySherry 2026-12-19 */
@@ -453,6 +454,59 @@
 
 
 /* @editedBy SherrySherry 2026-12-14 */
+.haema-preview-content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+.haema-topic-guide {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 4px;
+    width: fit-content;
+    max-width: calc(100% - 12px);
+    padding: 2px 8px;
+    border: 1px solid #d6c5bb;
+    border-radius: 8px;
+    background: #fffdf5;
+    color: #594c59;
+    font: 400 11px/1.4 "Haema Guide Gowun Dodum", sans-serif;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    cursor: help;
+}
+.haema-topic-guide:focus-visible { outline: 2px solid #76618c; outline-offset: 1px; }
+.haema-topic-guide [data-draft-jjum-status] { color: #37655f; white-space: nowrap; }
+.haema-topic-guide [role="tooltip"] {
+    display: none;
+    position: absolute;
+    z-index: 4;
+    top: 100%;
+    left: 0;
+    width: min(330px, 65cqw);
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: #524657;
+    color: white;
+    font: 12px/1.5 Pretendard, sans-serif;
+    word-break: keep-all;
+}
+.haema-topic-guide:is(:hover, :focus) [role="tooltip"] { display: block; }
+.haema-preview-content:has(.haema-preview-usage-details[open]) .haema-topic-guide { visibility: hidden; }
+/* Keep the full guide and meter readable when the artwork scales down. */
+.haema-panel-scroll { container-name: haema-panel; }
+@container haema-panel (max-width: 540px) {
+    .haema-preview-group { box-sizing: content-box; padding-bottom: 42px; }
+    .haema-preview-content { grid-template-rows: auto minmax(0, 1fr) auto; }
+    .haema-topic-guide {
+        position: absolute;
+        top: calc(100% + 3cqw);
+        left: -19%;
+        max-width: 116%;
+        width: max-content;
+    }
+    .haema-topic-guide [role="tooltip"] { width: min(330px, 82cqw); }
+}
 .conversation-topics { flex: 0 0 auto; margin: 4px 10px; font-size: 12px; color: #565059; }
 .conversation-topics[hidden] { display: none; }
 .topic-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
@@ -735,3 +789,37 @@
     #storageSignalBar[hidden] { display: none; }
     #storageSignalAction { grid-column: 2; justify-self: start; }
 }
+
+.jjum-upgrade {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: .4rem .8rem;
+    margin: 0 clamp(.5rem, 4%, 2rem) .6rem;
+    max-height: min(30%, 8rem);
+    overflow: auto;
+    padding: .45rem .7rem;
+    border: 1px solid #ead9dc;
+    border-radius: 1rem;
+    background: #fff9f6;
+    color: #59404d;
+    font-size: .85rem;
+    line-height: 1.45;
+    text-align: center;
+    word-break: keep-all;
+}
+.jjum-upgrade button {
+    padding: .45rem .9rem;
+    border: 1px solid #e993a9;
+    border-radius: 2rem;
+    background: #ffb1c3;
+    color: #39232d;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 700;
+}
+.jjum-upgrade button:hover:enabled { background: #ff9fb6; }
+.jjum-upgrade button:focus-visible { outline: 2px solid #854255; outline-offset: 2px; }
+.jjum-upgrade button:disabled { background: #f7e9eb; cursor: wait; }

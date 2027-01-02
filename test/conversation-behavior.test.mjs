@@ -1,3 +1,4 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-20
 // @editedBy SherrySherry 2026-12-14
 import assert from 'node:assert/strict';
@@ -9,7 +10,7 @@ import test from 'node:test';
 import { conversationHints, createJJum, ensureEvidenceLink } from '../src/index.ts';
 import { preserveStoredV4Extensions } from '../src/adapters/preserveV4Extensions.ts';
 import {
-  conversationRows, conversationStage, notifyTopic, planMemoryActions, scheduleTopics,
+  conversationRows, topicRowCount, conversationStage, notifyTopic, planMemoryActions, scheduleTopics,
 } from '../web-console/haema-conversation-session.js';
 
 const scope = { ownerId: 'fixture', hostId: 'friend' };
@@ -33,6 +34,18 @@ test('only eligible, unambiguous rows affect the threshold', () => {
     row('duplicate'), { ...row('duplicate'), schemaVersion: 5, memoryAccess: { scope: 'private' } }];
   assert.equal(conversationRows(all, scope.ownerId, scope.hostId).length, 36);
   assert.equal(conversationRows(all, scope.ownerId, 'schedule').length, 37);
+});
+
+test('active projected rows count toward initiative without blocking early updates', () => {
+  const created = { ...row('added'), sourceService: 'haema-console-host:friend',
+    context: { hostAccess: { version: 1, conversationCreated: true } } };
+  const existing = [...rows.slice(0, 35), created, { ...row('resting'), status: 'resting' },
+    { ...row('self'), type: '사용자 자아쩜' }, { ...row('no-access'), memoryAccess: undefined },
+    { ...row('local'), sourceService: 'haema-console-host:haema-only', memoryAccess: { scope: 'private' } }];
+  assert.equal(topicRowCount(existing, scope.ownerId, 'friend'), 36);
+  assert.equal(topicRowCount(existing, scope.ownerId, ''), 37);
+  assert.deepEqual(planMemoryActions(existing, scope, [{ evidenceConfirmed: true, schemaVersion: 4, targetId: '1' }]), ['update']);
+  assert.equal(conversationStage(topicRowCount([...existing, row('extra')], scope.ownerId, 'friend')).canSuggest, true);
 });
 
 test('optional creation slows at 101 without discarding requests, updates or independent v4 items', () => {
@@ -115,8 +128,15 @@ test('reordered labels keep their own extension values when weights change', () 
 });
 
 const link = { ...scope, sourceId: 'a', targetId: 'b', label: '친구', weight: 7, at: 10, conversationId: 'c', utteranceId: 'u' };
-const fixture = () => ['a', 'b'].map(id => ({ ...createJJum({ ownerId: scope.ownerId, jjumName: id, now: 1 }),
-  jjumId: id, seons: [{ targetId: id === 'a' ? 'b' : 'a', label: '가족', weight: id === 'a' ? 6 : 3, lastActivated: 4 }] }));
+// Read the original v4 layout directly so this adapter test remains independent of the current constructor.
+const fixture = () => ['a', 'b'].map(id => ({
+  ...row(id, id), type: 'unknown', sourceService: 'unknown', aliases: [], jjtags: [], summary: '',
+  facts: [], events: [], responseFeedback: [], pinned: false, mergedFrom: [], meta: {},
+  mentionCount: 1, firstSeen: 1, lastMentioned: 1, recallCount: 0,
+  editHistory: [{ action: 'create', by: 'batch', date: 1 }],
+  layaTag: { state: 'pending', reason: 'Waiting for the first review of this memory.', timestamp: '1970-01-01T09:00:00.001+09:00' },
+  seons: [{ targetId: id === 'a' ? 'b' : 'a', label: '가족', weight: id === 'a' ? 6 : 3, lastActivated: 4 }],
+}));
 const evidence = { date: 9, action: 'update', by: 'ai', field: 'facts', evidence: { conversationId: 'c', utteranceIds: ['u'] } };
 
 test('both endpoints use fresh history and one atomic file replacement, even after a failed attempt', async t => {
@@ -171,4 +191,29 @@ test('repair only a missing direction after validating evidence and both grants'
   assert.equal(await ensureEvidenceLink(adapter, link), 1);
   assert.deepEqual(writes.map(items => items.map(item => item.jjumId)), [['b']]);
   assert.equal(data[0].seons[1].weight, 12);
+});
+
+test('new records retain a matching pair of relations and do not add a duplicate', async () => {
+  const records = ['a', 'b'].map(id => ({ ...createJJum({
+    ownerId: scope.ownerId, hostChatbotId: scope.hostId, jjumName: id, sourceService: 'haema-console',
+    type: ['sample'], summary: 'Item ' + id, facts: [{ text: 'Detail ' + id, source: 'batch', addedAt: 1 }],
+    jjumPower: 1.5, mentionSuitability: -1, now: 1, memoryAccess: { scope: 'public' },
+  }), jjumId: id }));
+  const data = new Map(records.map(row => [row.jjumId, row]));
+  const adapter = {
+    withOwnerLock: (_, run) => run(),
+    getJJum: async (_, id) => data.get(id),
+    putJJums: async (_, updates) => updates.forEach(item => data.set(item.jjumId, item)),
+  };
+  await assert.rejects(ensureEvidenceLink(adapter, link));
+  data.get('a').editHistory.push(evidence);
+  assert.equal(await ensureEvidenceLink(adapter, link), 2);
+  const first = data.get('a').seons.general[0];
+  assert.deepEqual(data.get('b').seons.general, [{ ...first, targetId: 'a' }]);
+  assert.equal(await ensureEvidenceLink(adapter, { ...link, weight: 8 }), 0);
+  delete data.get('b').seons;
+  assert.equal(await ensureEvidenceLink(adapter, link), 1);
+  assert.deepEqual(data.get('b').seons.general, [{ ...first, targetId: 'a' }]);
+  data.get('b').memoryAccess = { scope: 'private' };
+  await assert.rejects(ensureEvidenceLink(adapter, link));
 });

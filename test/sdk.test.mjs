@@ -1,18 +1,32 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-05
+// @editedBy SherrySherry 2026-12-02
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { createJJum, FileIntroductionStore, FileLayaJournal, setJournalEntry } from '../src/index.ts';
+import { createJJum, SCHEMA_VERSION, FileIntroductionStore, FileLayaJournal, setJournalEntry } from '../src/index.ts';
 
 test('the public entry creates a memory with a stable identity and creation record', () => {
   const now = 1700000000000;
-  const record = createJJum({ ownerId: 'example-user', jjumName: '예시', now });
+  const input = { ownerId: 'example-user', jjumName: '예시', now, sourceService: 'fixture', hostChatbotId: 'local',
+    type: ['sample', 'other'], summary: '시험 자료다.', facts: [{text: '확인한 내용이다.', addedAt: now, source: 'batch'}],
+    jjumPower: 2.25, mentionSuitability: 0, aliases: ['예시', '별칭'] };
+  const record = createJJum(input);
   assert.match(record.jjumId, /^[0-9a-f-]{36}$/);
   assert.equal(record.jjumName, '예시');
-  assert.equal(record.schemaVersion, 4);
+  assert.equal(SCHEMA_VERSION, 5);
+  assert.equal(record.schemaVersion, 5);
+  assert.deepEqual(record.type, input.type);
+  assert.deepEqual(record.aliases, ['별칭']);
+  assert.deepEqual(record.memoryAccess, { scope: 'private' });
+  assert.equal(record.mentionSuitability, 0);
+  assert.equal(record.jjumPower, 2.25);
+  for (const patch of [{ jjumPower: undefined }, { mentionSuitability: null }, { mentionSuitability: 14 },
+    { summary: '' }, { facts: [] }, { type: [] }, { hostChatbotId: '' }, { memoryAccess: {scope: 'restricted'} }])
+    assert.throws(() => createJJum({ ...input, ...patch }));
   assert.deepEqual(record.editHistory, [{ action: 'create', by: 'batch', date: now }]);
 });
 
