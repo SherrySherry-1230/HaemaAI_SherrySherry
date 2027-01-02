@@ -1,7 +1,8 @@
+// @editedBy SherrySherry 2027-01-02
 // @editedBy SherrySherry 2026-12-24
 // @editedBy SherrySherry 2026-12-03
 // @editedBy SherrySherry 2026-11-18
-import { LocalConnectionError, validateRememberedBinding } from './local-connection-client.mjs?v=20261224-recovery';
+import { LocalConnectionError, validateRememberedBinding } from './local-connection-client.mjs?v=20270102-maintenance-236ba4a7';
 
 const STORE = 'connections';
 const CHECK_SESSIONS = 'check-sessions';
