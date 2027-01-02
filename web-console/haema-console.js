@@ -616,9 +616,11 @@ HAEMA_CONSOLE.refreshHostMemoryList = async function(host, retry = false) {
         (globalThis.HAEMA_TEST_HOST.state === host && this.selectedTestHost === host.scope?.hostId ||
             !this.selectedTestHost && globalThis.HAEMA_TEST_HOST.isFinishing?.(host));
     const terminal = host.records?.findLast(turn => turn.state !== 'pending')?.turnId;
-    if (!current() || !terminal || host.memoryRefreshing || (host.memoryRefreshId === terminal && !retry)) return;
+    // The first friend history read can create a memory before any turn. Turn IDs are always strings.
+    const refreshId = terminal ?? (host.scope?.hostId === 'friend' && host.historyReady === true);
+    if (!current() || !refreshId || host.memoryRefreshing || (host.memoryRefreshId === refreshId && !retry)) return;
     host.memoryRefreshing = true;
-    host.memoryRefreshId = terminal;
+    host.memoryRefreshId = refreshId;
     try {
         await this.loadLocalServerData();
         host.memoryNotice = '';
