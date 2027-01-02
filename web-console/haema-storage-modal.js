@@ -332,6 +332,10 @@ window.HAEMA_STORAGE_MODAL = (function () {
             if (!sameStore) consoleRef.selectedJJumId = null;
             if (hasIdentity && Array.isArray(status.jjums)) {
                 consoleRef.updateJJumList(status.jjums);
+                // The connection snapshot contains rows, but only memory.list reports an upgrade offer.
+                if (status.jjums.some(row => row?.schemaVersion === 4 || row?.needsAssessment === true)) {
+                    void consoleRef.loadLocalServerData({ background: true }).catch(() => {});
+                }
             } else {
                 if (!hasIdentity || !sameStore) consoleRef.updateJJumList(null);
                 if (hasIdentity) {

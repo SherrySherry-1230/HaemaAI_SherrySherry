@@ -31,7 +31,7 @@
         }
         const entry = document.createElement("script");
         entry.type = "module";
-        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-thunder-total-count";
+        entry.src = "./web-console/haema-bootstrap.mjs?v=20270102-thunder-schema-five";
         document.body.append(entry);
     }, { once: true });
 })();

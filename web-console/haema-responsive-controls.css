@@ -789,3 +789,37 @@
     #storageSignalBar[hidden] { display: none; }
     #storageSignalAction { grid-column: 2; justify-self: start; }
 }
+
+.jjum-upgrade {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: .4rem .8rem;
+    margin: 0 clamp(.5rem, 4%, 2rem) .6rem;
+    max-height: min(30%, 8rem);
+    overflow: auto;
+    padding: .45rem .7rem;
+    border: 1px solid #ead9dc;
+    border-radius: 1rem;
+    background: #fff9f6;
+    color: #59404d;
+    font-size: .85rem;
+    line-height: 1.45;
+    text-align: center;
+    word-break: keep-all;
+}
+.jjum-upgrade button {
+    padding: .45rem .9rem;
+    border: 1px solid #e993a9;
+    border-radius: 2rem;
+    background: #ffb1c3;
+    color: #39232d;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 700;
+}
+.jjum-upgrade button:hover:enabled { background: #ff9fb6; }
+.jjum-upgrade button:focus-visible { outline: 2px solid #854255; outline-offset: 2px; }
+.jjum-upgrade button:disabled { background: #f7e9eb; cursor: wait; }
